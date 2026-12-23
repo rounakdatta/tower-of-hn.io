@@ -25,6 +25,7 @@ import { Director } from './director.ts';
 import { HallView, LAMP_Y, TABLE_TOP, TALL_TOP } from './hallview.ts';
 import { tableUnder } from './building.ts';
 import { clearest, hidden, reach, turnsTo, COMPANY } from './view.ts';
+import { Pacer, beatOf } from './pacer.ts';
 import { PlaceCards } from './placecards.ts';
 import { FloorMode } from './floormode.ts';
 import { FloorVoice } from './floorvoice.ts';
@@ -42,6 +43,10 @@ const DATA = params.get('data') ?? (import.meta.env.DEV ? `http://${location.hos
 const recording = params.has('record');
 const autopilot = (params.has('auto') || recording) && !params.has('manual');   // ?record&manual: recordings on foot
 let leanBack = autopilot;            // hands-free: floor to floor, table to table
+// the display's own beat, taken while the page gets ready and there's nothing to draw (pacer.ts)
+const beats: number[] = [];
+let timed = recording;
+if (!timed) requestAnimationFrame(function beat(t) { beats.push(t); if (!timed) requestAnimationFrame(beat); });
 
 // ---------------------------------------------------------------- renderer + post
 const renderer = new THREE.WebGPURenderer({ antialias: true, forceWebGL: params.has('webgl') });
@@ -2084,9 +2089,7 @@ if (recording) {
   arrive();
   (window as any).__ready = true;
 } else {
-  // Pacing: never more than 60 frames a second (a 120 Hz phone would draw everything twice), and 30 at a table on
-  // a phone (lips follow a 30 Hz track; the rest moves slowly), which halves the GPU's work for a long listen.
-  // If frames still come late, the resolution steps down a quarter at a time; with room to spare, back up.
+  // when to draw, and how sharp: pacer.ts
   // ?fps: what a real device manages, in a corner (median frames a second over the last two, and what's drawn): the
   // number to read on a phone when checking a big room by hand
   const fpsTag = params.has('fps') ? Object.assign(document.body.appendChild(document.createElement('div')), { id: 'fps' }) : null;
@@ -2101,29 +2104,17 @@ if (recording) {
     fpsAt = t;
     const s = gaps.slice().sort((a, b) => a - b), med = s[s.length >> 1] || 16.7;
     const people = room.stage ? audience.drawn().reduce((a, b) => a + b, 0) + crowd.people.filter((p) => !p.hidden).length : crowd.people.length;
-    fpsTag.textContent = `${Math.floor(1000 / med)} fps · ${people.toLocaleString('en-US')} drawn · ${Math.floor((audience.triangles() + crowd.triangles()) / 1000)}k tris`;
+    fpsTag.textContent = `${Math.round(1000 / med)} fps · ${people.toLocaleString('en-US')} drawn · ${Math.floor((audience.triangles() + crowd.triangles()) / 1000)}k tris`;
   };
-  let last = performance.now(), lastDraw = 0, slow = 0, quick = 0, settle = 3, ceil = Infinity;
-  // a pixel ratio that was too slow once isn't tried again (no flicking back and forth, no reallocating targets)
-  const to = (r: number) => { if (r < dpr) ceil = Math.min(ceil, dpr); dpr = r; renderer.setPixelRatio(dpr); slow = quick = 0; settle = 1.5; };
-  renderer.setAnimationLoop(() => {
-    const now = performance.now();
-    // a phone standing still on a floor needs no more than a table does (mouths move at 30 Hz): 60 only while moving
-    const gap = touch && (mode === 'table' || (mode === 'floor' && walk.enabled && !walk.busy)) ? 1000 / 30 : 1000 / 60;
-    if (now - lastDraw < gap - 4) return;
-    const interval = now - lastDraw;
-    lastDraw = now;
-    const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  const pacer = new Pacer(beatOf(beats), DPR_CAP, touch, (p) => { if (p.lite) goLite(); if (p.dpr !== dpr) renderer.setPixelRatio((dpr = p.dpr)); });
+  pacer.lite = lite; timed = true;
+  let shown = 0;
+  renderer.setAnimationLoop((t) => {
+    const dt = pacer.tick(t, mode === 'table' || (mode === 'floor' && walk.enabled && !walk.busy));
+    if (!dt) return;
     frame(dt);
-    if (fpsTag) fpsTick(interval);
-    settle -= dt;
-    if (settle > 0 || interval > 250) return;          // start-up, shader compiles, a backgrounded tab
-    if (interval > gap * 1.45) { slow += dt; quick = 0; } else if (interval < gap * 1.15) { quick += dt; slow = 0; }
-    if (slow > 2 && dpr > 1) to(Math.max(1, dpr - 0.25));
-    // still slow at 1x: the post effects go, then a little resolution
-    else if (slow > 3 && !lite) { goLite(); slow = 0; settle = 1.5; }
-    else if (slow > 3 && lite && dpr > 0.75) to(0.75);
-    else if (quick > 12 && dpr + 0.25 < ceil && dpr < (lite ? 1 : DPR_CAP)) to(Math.min(lite ? 1 : DPR_CAP, dpr + 0.25));
+    if (fpsTag) fpsTick(t - shown);
+    shown = t;
   });
   warmShaders();
   ui.splash(() => {
@@ -2137,6 +2128,6 @@ if (recording) {
   let bg = 0;
   document.addEventListener('visibilitychange', () => {
     if (document.hidden && (mode === 'table' || (mode === 'floor' && building && floorVoice.playing))) bg = window.setInterval(() => frame(0.25, false), 250);
-    else { clearInterval(bg); last = performance.now(); }
+    else clearInterval(bg);
   });
 }
