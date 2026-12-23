@@ -58,7 +58,9 @@ export function writeLook(to: Float32Array, o: number, l: Look) {
 // ------------------------------------------------------------------------------------------------------- the meshes
 
 /** what a vertex is part of */
-const ZONE = { torso: 0, arm: 1, skin: 2, leg: 3, shoe: 4, hood: 5 } as const;
+const ZONE = { torso: 0, arm: 1, skin: 2, leg: 3, shoe: 4, hood: 5, mug: 6 } as const;
+/** how much there is of someone: 0 up close, 1 across a table, 2 across the room, 3 across the hall */
+export type Lod = 0 | 1 | 2 | 3;
 interface Ring { y: number; x: number; z: number; cx?: number; cz?: number; /** share of the second bone */ b?: number; ao?: number }
 interface Part { zone: number; a: number; b?: number; /** the second bone's origin, in the first one's space */ off?: [number, number, number]; /** cross-section: 2 an ellipse, more a soft box */ round?: number; /** shaded as if it were vertical (it runs on into the legs) */ upright?: boolean }
 
@@ -103,9 +105,9 @@ class Shape {
 /** Every `n`th ring, the first and the last always (a level of detail) */
 const thin = (rings: Ring[], n: number) => rings.filter((_, i) => i % n === 0 || i === rings.length - 1);
 
-/** The body, from the collar down. `lod`: 0 up close, 1 across the room, 2 far. */
-export function bodyGeo(lod: 0 | 1 | 2): THREE.BufferGeometry {
-  const s = new Shape(), n = [1, 2, 3][lod], seg = [16, 10, 6][lod], limb = [9, 6, 4][lod];
+/** The body, from the collar down. */
+export function bodyGeo(lod: Lod): THREE.BufferGeometry {
+  const s = new Shape(), n = [1, 2, 3, 6][lod], seg = [16, 10, 6, 5][lod], limb = [9, 6, 4, 3][lod];
   s.tube([{ y: -0.085, x: 0.05, z: 0.055, ao: 0.8 }, { y: -0.055, x: 0.108, z: 0.083, ao: 0.82 }, { y: -0.01, x: 0.137, z: 0.1, ao: 0.84 }, { y: 0.07, x: 0.135, z: 0.102, ao: 0.74 }],
     seg, { zone: ZONE.leg, a: BONE.pelvis, round: 2.3, upright: true }, { end: true });
   // the top hangs from the shoulders to just over the hips
@@ -123,14 +125,14 @@ export function bodyGeo(lod: 0 | 1 | 2): THREE.BufferGeometry {
     const hand: Part = { zone: ZONE.skin, a: R ? BONE.handR : BONE.handL, round: 2.5 };
     const curl = (v: THREE.Vector3) => { const k = Math.max(0, -v.y - 0.045) / 0.08; v.z += 0.02 * k * k; };
     s.tube(thin([{ y: 0.012, x: 0.021, z: 0.019, ao: 0.75 }, { y: -0.012, x: 0.027, z: 0.0185 }, { y: -0.04, x: 0.036, z: 0.0185 }, { y: -0.068, x: 0.0385, z: 0.0165 }, { y: -0.094, x: 0.0355, z: 0.0135 }, { y: -0.114, x: 0.028, z: 0.0105 }, { y: -0.124, x: 0.014, z: 0.006 }], lod ? 3 : 1),
-      [10, 6, 4][lod], hand, {}, curl);
+      [10, 6, 4, 3][lod], hand, {}, curl);
     if (lod < 2) s.tube(thin([{ y: -0.014, x: 0.0135, z: 0.0125 }, { y: -0.035, x: 0.0145, z: 0.0125 }, { y: -0.058, x: 0.0125, z: 0.0115 }, { y: -0.074, x: 0.0065, z: 0.006 }], lod ? 3 : 1), lod ? 4 : 6, hand, {},
       (v) => { const k = Math.max(0, -v.y - 0.01) / 0.06; v.x += side * (0.02 + 0.026 * k); v.z += 0.006 + 0.012 * k; v.y -= 0.004; });
     s.tube(thin([{ y: 0.06, x: 0.05, z: 0.05, ao: 0.84 }, { y: 0.03, x: 0.071, z: 0.071, ao: 0.84 }, { y: -0.02, x: 0.0755, z: 0.0765, ao: 0.84 }, { y: -0.09, x: 0.0735, z: 0.0745, ao: 0.86 }, { y: -0.17, x: 0.068, z: 0.069, ao: 0.92 }, { y: -0.26, x: 0.061, z: 0.062 }, { y: -0.335, x: 0.056, z: 0.057, b: 0.18 },
       { y: -0.385, x: 0.054, z: 0.056, b: 0.5 }, { y: -0.435, x: 0.0525, z: 0.053, b: 0.82 }, { y: -0.52, x: 0.051, z: 0.052, b: 1 }, { y: -0.63, x: 0.049, z: 0.051, b: 1 }, { y: -0.71, x: 0.0515, z: 0.057, b: 1 }, { y: -0.748, x: 0.0535, z: 0.062, b: 1, ao: 0.8 }], n),
       limb + (lod ? 0 : 1), { zone: ZONE.leg, a: R ? BONE.thighR : BONE.thighL, b: R ? BONE.shinR : BONE.shinL, off: [0, -BODY.THIGH, 0] });
-    s.tube(thin([{ y: -0.055, x: 0.037, z: 0.091, cz: 0.043, ao: 0.6 }, { y: -0.052, x: 0.043, z: 0.097, cz: 0.043, ao: 0.75 }, { y: -0.034, x: 0.044, z: 0.095, cz: 0.043 }, { y: -0.014, x: 0.041, z: 0.082, cz: 0.033 }, { y: 0.006, x: 0.036, z: 0.056, cz: 0.01, ao: 0.85 }, { y: 0.03, x: 0.032, z: 0.04, cz: 0, ao: 0.6 }], lod ? 2 : 1),
-      [12, 8, 5][lod], { zone: ZONE.shoe, a: R ? BONE.footR : BONE.footL, round: 2.4 });
+    if (lod < 3) s.tube(thin([{ y: -0.055, x: 0.037, z: 0.091, cz: 0.043, ao: 0.6 }, { y: -0.052, x: 0.043, z: 0.097, cz: 0.043, ao: 0.75 }, { y: -0.034, x: 0.044, z: 0.095, cz: 0.043 }, { y: -0.014, x: 0.041, z: 0.082, cz: 0.033 }, { y: 0.006, x: 0.036, z: 0.056, cz: 0.01, ao: 0.85 }, { y: 0.03, x: 0.032, z: 0.04, cz: 0, ao: 0.6 }], lod ? 2 : 1),
+      [12, 8, 5, 4][lod], { zone: ZONE.shoe, a: R ? BONE.footR : BONE.footL, round: 2.4 });
   }
   if (lod < 2) {
     // a hood, down on the shoulders: a roll of cloth round the back of the neck, thinning to nothing at the collarbones
@@ -138,6 +140,15 @@ export function bodyGeo(lod: 0 | 1 | 2): THREE.BufferGeometry {
     s.tube(Array.from({ length: rows }, (_, k) => { const u = k / (rows - 1), w = Math.sin(Math.PI * u) ** 0.6; return { y: u, x: 0.012 + 0.032 * w, z: 0.01 + 0.03 * w, ao: 0.72 + 0.2 * w }; }), lod ? 5 : 8, { zone: ZONE.hood, a: BONE.chest }, {}, (v) => {
       const a = (v.y - 0.5) * 5.1, w = Math.cos((v.y - 0.5) * Math.PI), r = 0.078 + 0.028 * w + v.x;
       v.set(-Math.sin(a) * r * 1.12, 0.056 + 0.022 * w * w + v.z * 1.15, -Math.cos(a) * r - 0.004);
+    });
+  }
+  // a mug, in the hand (whoever isn't holding one has it shrunk to nothing): it stands along the hand's own x
+  if (lod < 2) {
+    const mug: Part = { zone: ZONE.mug, a: BONE.handR }, up = (v: THREE.Vector3) => { v.set(v.y, -0.066 + v.x, 0.05 + v.z); }, sides = lod ? 7 : 14;
+    s.tube([{ y: -0.045, x: 0.031, z: 0.031, ao: 0.7 }, { y: -0.041, x: 0.036, z: 0.036 }, { y: 0.045, x: 0.038, z: 0.038 }, { y: 0.043, x: 0.034, z: 0.034, ao: 0.8 }, { y: 0.028, x: 0.033, z: 0.033, ao: 0.45 }], sides, mug, {}, up);
+    if (!lod) s.tube(Array.from({ length: 8 }, (_, k) => ({ y: k / 7, x: 0.0055, z: 0.0075 })), 5, mug, {}, (v) => {
+      const a = (v.y - 0.5) * 2.9, q = 0.026 + v.x;                                      // its handle, round the far side
+      v.set(Math.sin(a) * q, -0.066 + v.z, 0.05 + 0.034 + Math.cos(a) * q);
     });
   }
   return s.done();
@@ -161,8 +172,8 @@ function skull(x: number, y: number, z: number, out: THREE.Vector3, bare = false
   return out;
 }
 /** A head: the skull, ears, and glasses (left out of whoever doesn't wear any). `kind`: 0 face, 1 ears, 2 glasses. */
-export function headGeo(lod: 0 | 1 | 2): THREE.BufferGeometry {
-  const geos: THREE.BufferGeometry[] = [], nu = [36, 18, 9][lod], nv = [28, 14, 7][lod];
+export function headGeo(lod: Lod): THREE.BufferGeometry {
+  const geos: THREE.BufferGeometry[] = [], nu = [36, 18, 9, 6][lod], nv = [28, 14, 7, 5][lod];
   const tag = (g: THREE.BufferGeometry, dirs: number[], second: number[], kind: number) => {
     const c = g.attributes.position.count, own = new Float32Array(c * 4);
     for (let i = 0; i < c; i++) own.set([dirs[i * 3], dirs[i * 3 + 1], dirs[i * 3 + 2], kind], i * 4);
@@ -175,7 +186,7 @@ export function headGeo(lod: 0 | 1 | 2): THREE.BufferGeometry {
     for (let j = 0; j <= nv; j++) for (let i = 0; i < nu; i++) {
       const a0 = (i / nu) * Math.PI * 2 - Math.PI, a = a0 - front * Math.sin(a0), t0 = (j / nv) * Math.PI, t = t0 + (lod ? 0 : 0.16) * Math.sin(2 * t0 - 0.35) * Math.sin(t0);
       const x = Math.sin(t) * Math.sin(a), y = Math.cos(t), z = Math.sin(t) * Math.cos(a);
-      skull(x, y, z, v, lod === 2); pos.push(v.x, v.y, v.z); dir.push(x, y, z);
+      skull(x, y, z, v, lod > 1); pos.push(v.x, v.y, v.z); dir.push(x, y, z);
     }
     for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) { const a = j * nu + i, b = j * nu + ((i + 1) % nu); idx.push(a, a + nu, b, b, a + nu, b + nu); }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
@@ -334,7 +345,8 @@ export const euler = (pitch: N, yaw: N, roll: N): N => {
  *  there (0 nobody, 1 all of them: they come and go through a dither). */
 export interface Person {
   look: (k: number) => N;
-  bone: (k: N) => { p: N; q: N };
+  /** a bone: where, how turned, and its spare number (the hips': how far out of a chair; the right hand's: a mug) */
+  bone: (k: N) => { p: N; q: N; w: N };
   /** their head: its middle, its rotation (person space) */
   head: { p: N; q: N };
   /** person space to the room's: a point, a direction */
@@ -371,8 +383,8 @@ export function bodyMaterial(person: () => Person): THREE.MeshStandardNodeMateri
     // sleeves: short ones end above the elbow, and an arm out of its sleeve is thinner
     const ends = select(kind.lessThan(0.5).or(kind.greaterThan(5.5)), float(0.4), select(abs(kind.sub(3)).lessThan(0.5).and(L0.w.greaterThan(0.45)), float(0.66), float(2)));
     const bare = is(ZONE.arm).mul(step(ends, paint.x)), thin_ = mix(vec3(1), vec3(0.8, 1, 0.8), bare), worn = float(1).sub(is(ZONE.hood).mul(step(0.5, abs(kind.sub(2)))));
-    const a = p.bone(int(sk.x)), b = p.bone(int(sk.y));
-    const w = sk.z, v = mix(turn(a.q, positionGeometry.mul(thin_).mul(worn)).add(a.p), turn(b.q, (attribute('second', 'vec3') as N).mul(thin_).mul(worn)).add(b.p), w);
+    const a = p.bone(int(sk.x)), b = p.bone(int(sk.y)), size = mix(worn, a.w, is(ZONE.mug));
+    const w = sk.z, v = mix(turn(a.q, positionGeometry.mul(thin_).mul(size)).add(a.p), turn(b.q, (attribute('second', 'vec3') as N).mul(thin_).mul(size)).add(b.p), w);
     const n = normalize(mix(turn(a.q, normalGeometry), turn(b.q, normalGeometry), w));
     normalLocal.assign(p.way(n));
     vSee.assign(p.see);
@@ -425,7 +437,8 @@ export function bodyMaterial(person: () => Person): THREE.MeshStandardNodeMateri
       c.mulAssign(float(1).sub(sin(t.mul(60).add(vPaint.y.mul(2.5))).mul(0.08).mul(smoothstep(0.1, 0.0, abs(t.sub(0.55))))).sub(smoothstep(0.955, 0.965, t).mul(0.18)));
     }).ElseIf(zone.lessThan(4.5), () => {
       c.assign(mix(c, vec3(0.78, 0.76, 0.72), smoothstep(-0.034, -0.037, r.y)));   // soles
-    }).Else(() => { c.mulAssign(0.86); });
+    }).ElseIf(zone.lessThan(5.5), () => { c.mulAssign(0.86); })
+      .Else(() => { c.assign(mix(mix(vec3(0.82, 0.8, 0.76), vTrim.xyz, step(0.45, vTrim.w)), vec3(0.05, 0.028, 0.016), step(0.97, t).mul(step(vPaint.z, 0.55)))); });
     return c.mul(vPaint.z);
   })();
   mat.roughnessNode = select(vPaint.w.greaterThan(1.5).and(vPaint.w.lessThan(2.5)), float(0.55), select(vPaint.w.greaterThan(3.5).and(vPaint.w.lessThan(4.5)), float(0.45), float(0.82)));
@@ -503,5 +516,23 @@ export function hairMaterial(person: () => Person): THREE.MeshStandardNodeMateri
   mat.maskNode = dither(vSee);
   mat.outputNode = finish(1.2, false);
   mat.side = THREE.DoubleSide;
+  return mat;
+}
+
+/** shadows lie just over the floor and its pools of light */
+export const SHADE_Y = 0.03;
+/** The soft shadow someone stands (or sits) in: a flat square on the floor, darkest under them. */
+export function shadeGeo(): THREE.BufferGeometry { const g = new THREE.PlaneGeometry(2, 2); g.rotateX(-Math.PI / 2); g.deleteAttribute('uv'); return g; }
+export function shadeMaterial(person: () => Person): THREE.MeshBasicNodeMaterial {
+  const mat = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false });
+  const vAt = varying(vec4(0));
+  mat.positionNode = Fn(() => {
+    const p = person(), sit = float(1).sub(p.bone(int(BONE.pelvis)).w), g = positionGeometry;
+    vAt.assign(vec4(g.x, g.z, p.see, mix(float(0.62), float(0.5), sit)));
+    return p.at(vec3(g.x.mul(mix(float(0.36), float(0.42), sit)), SHADE_Y, g.z.mul(mix(float(0.3), float(0.44), sit)).add(mix(float(0.03), float(0.1), sit))));
+  })();
+  mat.colorNode = vec3(0.012, 0.01, 0.014);
+  const k = float(1).sub(clamp(length(vAt.xy), 0, 1));
+  mat.opacityNode = k.mul(k).mul(float(3).sub(k.mul(2))).mul(vAt.w).mul(vAt.z);
   return mat;
 }

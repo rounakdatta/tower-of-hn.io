@@ -32,7 +32,7 @@ export interface Delta {
   /** audio-only revisions of a floor: apply to revision `from` to get `to` (no refetch) */
   patches?: { s: number; from: number; to: number; v: [number, [string, number, string?, number?] | null][] }[];
 }
-export interface Clip { u: string; d: number; t: string; who: string; env: number[]; shape: number[] }
+export interface Clip { u: string; d: number; t: string; who: string; env: number[]; /** what the mouth is doing, sound by sound (say.ts); absent from clips voiced before it was kept */ say?: string }
 export interface Sidecar { id: number; by: string; emotion: string; stance: string; intensity?: number; cues?: string[]; dur: number; clips: Clip[]; links: { url: string; domain: string; text: string }[]; code: string[]; /** still being voiced: more clips will follow at a new path */ partial?: boolean; of?: number }
 
 export class LiveSync {

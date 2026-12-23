@@ -189,7 +189,8 @@ export class Stage {
     const quiet = this.clock() < this.instantUntil
       || (!this.seen(new THREE.Vector3(home.x, y + home.y + 1.5, home.z)) && !this.seen(new THREE.Vector3(from.x, y + 1.4, from.z)));
     const had = this.crowd.hasSlot(name);
-    const i = this.crowd.show(name, { pos: from, facing: Math.atan2(t.x - from.x, t.z - from.z), seated: false });
+    const facing = Math.atan2(t.x - from.x, t.z - from.z), turn = this.audience.placed(a) ? this.audience.headTurn(a, this.clock()) : { yaw: 0, down: 0 }, d = home.facing - facing;
+    const i = this.crowd.show(name, { pos: from, facing, seated: false }, { yaw: Math.atan2(Math.sin(turn.yaw + d), Math.cos(turn.yaw + d)), down: turn.down });
     if (i < 0) return null;
     if (!had) this.room.forget(i);                            // (a slot someone else had: nothing of theirs carries over)
     this.audience.away(a, true, this.clock(), !quiet);
@@ -307,7 +308,7 @@ export class Stage {
     const now = this.clock(), y = this.crowd.group.position.y;
     if (this.audience.arriving(a, now) && now >= this.instantUntil && this.seen(new THREE.Vector3(p.x, y + 1.1, p.z))) return -1;
     const had = this.crowd.hasSlot(name);
-    const i = this.crowd.show(name, { pos: new THREE.Vector3(p.x, 0, p.z), facing: p.facing, seated: true });
+    const i = this.crowd.show(name, { pos: new THREE.Vector3(p.x, 0, p.z), facing: p.facing, seated: true }, this.audience.headTurn(a, now));
     if (i < 0) return null;
     if (!had) this.room.forget(i);
     this.homing.delete(i);
@@ -346,6 +347,22 @@ export class Stage {
     void now;
   }
   clock: () => number = () => 0;
+
+  /** where someone's head is (world), acting or in the audience; null if they're not in the room */
+  headOf(name: string, out: THREE.Vector3): THREE.Vector3 | null {
+    const i = this.crowd.index(name), a = this.ix.get(name);
+    if (i >= 0) return this.crowd.headPos(i, out);
+    if (a === undefined || !this.audience.present(a)) return null;
+    this.audience.headAt(a, out).y += this.audience.group.position.y;
+    return out;
+  }
+  /** which way someone in the audience would have their head turned now, from the way crowd person i faces */
+  turnOf(i: number) {
+    const p = this.crowd.people[i], a = this.ix.get(p.name);
+    if (a === undefined || !this.audience.placed(a)) return null;
+    const t = this.audience.headTurn(a, this.clock()), d = this.audience.places[a].facing - p.pose.facing;
+    return { yaw: Math.atan2(Math.sin(t.yaw + d), Math.cos(t.yaw + d)), down: t.down };
+  }
 
   /** where crowd person i's audience place is (world), for a glance home */
   placeOf(name: string) { const a = this.ix.get(name); return a === undefined ? null : this.audience.places[a]; }

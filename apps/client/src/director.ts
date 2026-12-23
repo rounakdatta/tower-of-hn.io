@@ -75,6 +75,8 @@ export class Director {
   /** what the camera is doing, for vibe tests */
   shot = '';
   pushChair: (chair: number, k: number) => void = () => {};
+  /** the head of someone who isn't acting (performer.ts) */
+  where: (name: string, out: THREE.Vector3) => THREE.Vector3 | null = () => null;
   playing = false;
   /** play the opener, then jump to this comment (deep links) */
   jumpTo = 0;
@@ -126,7 +128,7 @@ export class Director {
     if (this.paused && this.audio.ctx?.state === 'suspended') this.audio.ctx.resume().catch(() => {});
     this.turnIdx = Math.max(0, Math.min(from, spot.table.turns.length)); this.playing = true; this.paused = false; this.clipsDone = 0; this.waitSince = 0; this.callingSince = 0; this.breaking = [];
     this.perf?.reset();
-    this.perf = new Performer(this.crowd, spot, (n) => this.ix(n), (c, k) => this.pushChair(c, k));
+    this.perf = new Performer(this.crowd, spot, (n) => this.ix(n), (c, k) => this.pushChair(c, k), (n, v) => this.where(n, v));
     this.heroAt = 0; this.staged.clear();
     // let the establishing shot breathe (quick: the first voice comes in under the shot, so sitting down is answered at once)
     this.cursor = this.audio.now() + (this.sync.play('quick') ? 0.6 : 1.6);

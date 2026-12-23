@@ -53,6 +53,8 @@ export class Mixer {
   exclude: TableSpot | null = null;
   /** chairs follow whoever stands up out of them (as at the director's table) */
   pushChair: (chair: number, k: number) => void = () => {};
+  /** the head of someone who isn't acting (performer.ts) */
+  where: (name: string, out: THREE.Vector3) => THREE.Vector3 | null = () => null;
   /** the table you're with (nearest, or the one you're facing): it's heard clearly */
   focus: TableSpot | null = null;
   private focused: Player | null = null;
@@ -73,7 +75,7 @@ export class Mixer {
       spot, cursor: 0, done: 0, sched: [], ready: new Map(), loading: new Set(), stage: '', waitFrom: 0, doing: 0,
       breaking: [], played: new Set(), resting: true, calmUntil: 0, bus: null,
       // the people at this table: by name, among its seats (one person per commenter on the floor)
-      perf: new Performer(this.crowd, spot, (n) => (spot.seats.some((st) => st.name === n) ? this.crowd.index(n) : -1), (c, k) => this.pushChair(c, k)),
+      perf: new Performer(this.crowd, spot, (n) => (spot.seats.some((st) => st.name === n) ? this.crowd.index(n) : -1), (c, k) => this.pushChair(c, k), (n, v) => this.where(n, v)),
       want: MIX.wander,
     }));
     this.bySpot = new Map(this.players.map((p) => [p.spot, p]));

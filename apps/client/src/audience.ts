@@ -1,25 +1,26 @@
-// The audience: everyone in a room who isn't at a table right now, standing where the hall put them (hall.ts), alive
-// however many there are. Nobody here costs the CPU a thing per frame: each person is a few numbers in a texture (where
-// they stand, their colours, their face), and the vertex shader does the living: breathing, a slow sway, a blink, heads
-// that turn to whoever is speaking (a ripple, nearest first, never in step), and reactions that travel through the room
-// from the table (a laugh, a gasp, nods). People are drawn at three levels of detail by distance, and only those in
-// view: every few frames the CPU sorts the room into three lists of indices (a few thousand numbers), and that is all.
+// The audience: everyone in a room who isn't acting right now, seated at their tables or standing round them, alive
+// however many there are. Nobody here costs the CPU a thing per frame: each person is a few numbers in a texture (what
+// they look like, where they are, the two poses they rest in), and the vertex shader does the living: they shift from one
+// pose to the other in their own time, blink, turn their heads to whoever is speaking (a ripple, nearest first, never in
+// step), and react as one room (a laugh, a gasp, nods, travelling out from the table). They're drawn by the same shaders
+// as the people who act (figure.ts), at four levels of detail by distance, and only those in view: every few frames the
+// CPU sorts the room into lists of indices (a few thousand numbers), and that is all.
 import * as THREE from 'three/webgpu';
 import {
-  Fn, uniform, textureLoad, ivec2, int, float, vec2, vec3, vec4, sin, cos, atan, clamp, smoothstep, mix, step, abs, max,
-  normalLocal, normalGeometry, positionGeometry, varying, attribute, hash, screenCoordinate, select, length, texture,
+  uniform, textureLoad, ivec2, int, float, vec2, vec3, vec4, sin, atan, clamp, smoothstep, mix, step, abs, select, attribute, length, texture, normalize, fract, floor,
 } from 'three/tsl';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { lookOf, type Look } from './people.ts';
-import { faceColor } from './face.ts';
+import { bodyGeo, headGeo, hairGeo, shadeGeo, bodyMaterial, headMaterial, hairMaterial, shadeMaterial, euler, lookOf, writeLook, LOOK, type Lod, type N, type Person } from './figure.ts';
+import { BONES, SEAT_LIFT, headY, restPoses, restsOf } from './pose.ts';
+import { SHADE_ORDER } from './people.ts';
 import { uTime } from './world.ts';
 import type { Place } from './hall.ts';
 
-/** people per texture row; texels per person */
-const ROW = 64;
-const STAND = 0.54 * 2.5;            // a standing body's height (people.ts: 0.54 m lathe, STAND_TALL 2.5)
-/** levels of detail: near (under MID m), far, distant (past FAR m) */
-const MID = 6.5, FAR = 15;
+/** people per texture row; texels per person: their look, [x y z facing], [seated, usual pose, other pose, level] */
+const ROW = 64, TX = LOOK + 2, AT = LOOK * 4, SEAT = AT + 4;
+/** levels of detail: in full under the first (m), then simpler past each of the others */
+const NEAR = [4.5, 13, 30];
+/** triangles everyone in view may add up to: past it, each level starts nearer, until they fit */
+const BUDGET = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches ? 130_000 : 260_000;
 /** how often the lists are rebuilt (seconds), unless the camera jumps */
 const SORT_EVERY = 0.2;
 
@@ -27,27 +28,6 @@ export const REACT = { none: 0, nod: 1, laugh: 2, gasp: 3, lean: 4 } as const;
 /** which ripple wins when two meet (by REACT index): a gasp over a laugh over leaning in over nods */
 const RANK = [0, 1, 3, 4, 2];
 export type Reaction = keyof typeof REACT;
-
-function torso(seg: number, rings = 1) {
-  const pts = [[0, 0], [0.15, 0], [0.205, 0.07], [0.215, 0.2], [0.205, 0.34], [0.18, 0.44], [0.12, 0.51], [0.05, 0.535], [0, 0.54]]
-    .filter((_, k) => rings > 1 || k % 2 === 0 || k === 8).map(([x, y]) => new THREE.Vector2(x, y * 2.5));
-  return new THREE.LatheGeometry(pts, seg);
-}
-/** a standing body with its arms down and its hands: one geometry, `part` 0 body, 1 arms, 2 hands */
-function bodyGeo(seg: number, detail: number) {
-  const parts: THREE.BufferGeometry[] = [];
-  const tag = (g: THREE.BufferGeometry, k: number) => { g.deleteAttribute('uv'); g.setAttribute('part', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count).fill(k), 1)); return g; };
-  parts.push(tag(torso(seg, detail), 0));
-  for (const side of [-1, 1]) {
-    const arm = new THREE.CapsuleGeometry(0.046, 0.29, detail > 1 ? 3 : 1, detail > 1 ? 8 : 5);
-    arm.translate(0, -0.2, 0); arm.rotateX(-0.12); arm.rotateZ(side * 0.16);
-    arm.translate(side * 0.19, STAND * 0.82, 0.02);
-    parts.push(tag(arm, 1));
-    if (detail > 1) { const h = new THREE.SphereGeometry(0.052, 8, 6); h.translate(side * 0.25, STAND * 0.82 - 0.43, 0.06); parts.push(tag(h, 2)); }
-  }
-  return mergeGeometries(parts);
-}
-function headGeo(w: number, h: number) { const g = new THREE.SphereGeometry(0.2, w, h); g.deleteAttribute('uv'); return g; }
 
 /** where someone without a place yet is (they're away: never drawn, never on the ground) */
 const NOWHERE: Place = { x: 0, z: 0, y: -100, level: -1, facing: 0 };
@@ -59,32 +39,32 @@ const NOWHERE: Place = { x: 0, z: 0, y: -100, level: -1, facing: 0 };
 export interface BuildingOpts { clip: ReturnType<typeof uniform<number>> }
 /** a person's fade in or out of the room (s) */
 const FADE = 0.45;
+/** how far a head turns before the eyes go the rest of the way (radians) */
+const TURN = 1.05;
 
 export class Audience {
   group = new THREE.Group();
-  /** texels per person: 6, and a 7th for the building (seated, ripple delay) */
-  private readonly tx: number;
   private readonly building: BuildingOpts | null;
-  private off(i: number) { return ((Math.floor(i / ROW) * ROW * this.tx) + (i % ROW) * this.tx) * 4; }
+  private off(i: number) { return ((Math.floor(i / ROW) * ROW * TX) + (i % ROW) * TX) * 4; }
   /** how many people the textures hold */
   n = 0;
   names: string[] = [];
   places: Place[] = [];
-  /** per person: [x y z facing] [skin phase] [outfit height] [hair width] [eye gap brow mouth] [style glasses beard level] */
   private data = new Float32Array(0);
   private tex = new THREE.DataTexture(new Float32Array(4), 1, 1, THREE.RGBAFormat, THREE.FloatType);
   /** per person, changing: [when they join (narration turn; -1 always here), away at a table (0/1), since (s), -] */
   private live = new Float32Array(0);
   private liveTex = new THREE.DataTexture(new Float32Array(4), 1, 1, THREE.RGBAFormat, THREE.FloatType);
-  private meshes: { body: THREE.Mesh; head: THREE.Mesh; pid: THREE.InstancedBufferAttribute; hpid: THREE.InstancedBufferAttribute }[] = [];
+  /** a body, a head, hair (near enough to have its own mesh) and a shadow per level of detail, and who they're for */
+  private lods: { meshes: THREE.Mesh[]; pid: THREE.InstancedBufferAttribute; tris: number }[] = [];
   /** the shaders' inputs */
   readonly u = {
-    data: texture(this.tex), live: texture(this.liveTex),
+    data: texture(this.tex), live: texture(this.liveTex), poses: texture(restTexture()),
     focusA: uniform(new THREE.Vector3()), focusB: uniform(new THREE.Vector3()), focusT: uniform(-100),
     react: uniform(new THREE.Vector4(0, 0, -100, 0)), reactAmp: uniform(0),
     /** the playhead (in narration turns, eased): who has joined by now */
     at: uniform(1e9),
-    /** 1, or 0 under prefers-reduced-motion: the sway, the bounce, the nods and the leaning stop; where heads turn
+    /** 1, or 0 under prefers-reduced-motion: shifting about, the bounce, the nods and the leaning stop; where heads turn
      *  (who is speaking) and the faces' reactions stay, they are the information */
     motion: uniform(1),
     /** the highest gallery drawn: 0 from outside the glass (the hall rises through the floors above; from outside, a
@@ -92,6 +72,8 @@ export class Audience {
     levels: uniform(99),
   };
   private lastSort = -1;
+  /** 1, or less when the room is so full that everyone has to be drawn a little more simply (BUDGET) */
+  private ease = 1;
   private camAt = new THREE.Vector3(1e9, 0, 0);
   private camDir = new THREE.Vector3();
   private frustum = new THREE.Frustum();
@@ -104,193 +86,79 @@ export class Audience {
   ground: number[] = [];
 
   constructor(building: BuildingOpts | null = null) {
-    this.building = building; this.tx = building ? 7 : 6;
-    const lods: [number, number, number, number][] = [[16, 2, 20, 14], [10, 2, 12, 9], [6, 1, 8, 6]];
-    const bodyMat = this.bodyMaterial(), headMat = this.headMaterial();
-    for (const [seg, detail, hw, hh] of lods) {
-      const bg = new THREE.InstancedBufferGeometry().copy(bodyGeo(seg, detail) as unknown as THREE.InstancedBufferGeometry);
-      const hg = new THREE.InstancedBufferGeometry().copy(headGeo(hw, hh) as unknown as THREE.InstancedBufferGeometry);
-      const pid = new THREE.InstancedBufferAttribute(new Float32Array(1), 1), hpid = new THREE.InstancedBufferAttribute(new Float32Array(1), 1);
-      bg.setAttribute('pid', pid); hg.setAttribute('pid', hpid);
-      bg.instanceCount = hg.instanceCount = 0;
-      const body = new THREE.Mesh(bg, bodyMat), head = new THREE.Mesh(hg, headMat);
-      for (const o of [body, head]) { o.frustumCulled = false; this.group.add(o); }
-      this.meshes.push({ body, head, pid, hpid });
+    this.building = building;
+    const person = () => this.person(), body = bodyMaterial(person), head = headMaterial(person), far = headMaterial(person, false), hair = hairMaterial(person), shade = shadeMaterial(person);
+    for (const lod of [0, 1, 2, 3] as const satisfies readonly Lod[]) {
+      const pid = new THREE.InstancedBufferAttribute(new Float32Array(1), 1);
+      const parts: [THREE.BufferGeometry, THREE.Material][] = [[bodyGeo(lod), body], [headGeo(lod), lod < 2 ? head : far]];
+      if (lod < 2) parts.push([hairGeo(lod as 0 | 1), hair]);
+      if (lod < 3) parts.push([shadeGeo(), shade]);
+      const meshes = parts.map(([g, m]) => {
+        const ig = new THREE.InstancedBufferGeometry().copy(g as THREE.InstancedBufferGeometry), o = new THREE.Mesh(ig, m);
+        ig.setAttribute('pid', pid); ig.instanceCount = 0;
+        o.frustumCulled = false; o.renderOrder = m === shade ? SHADE_ORDER : 0; this.group.add(o);
+        return o;
+      });
+      this.lods.push({ meshes, pid, tris: meshes.reduce((n, m) => n + m.geometry.index!.count / 3, 0) });
     }
   }
 
-  /** texel k of person `pid`, in the vertex shader */
-  private T(k: number) {
-    const pid = int(attribute('pid', 'float'));
-    return textureLoad(this.u.data, ivec2(pid.mod(ROW).mul(this.tx).add(k), pid.div(ROW)));
-  }
-  private L() {
-    const pid = int(attribute('pid', 'float'));
-    return textureLoad(this.u.live, ivec2(pid.mod(ROW), pid.div(ROW)));
-  }
-
   /**
-   * Everything a person's shader needs, from their texels: where they stand, how they're turned, whether they're here
-   * (joined, not away at a table), and what the room is doing to them (a reaction passing through).
+   * Everything the shaders draw a person from: their texels; whether they're here (joined, not away at a table); the
+   * pose they're resting in, or on their way to; where their head is turned; and what the room is doing to them (a
+   * reaction passing through).
    */
-  private person() {
-    const P0 = this.T(0), P1 = this.T(1), P2 = this.T(2), P3 = this.T(3), live = this.L();
-    const pos = P0.xyz, facing = P0.w, phase = P1.w, height = P2.w, width = P3.w;
+  private person(): Person {
+    const pid = int(attribute('pid', 'float')), col = pid.mod(ROW), row = pid.div(ROW), kept = new Map<number, N>();
+    const look = (k: number): N => { let t = kept.get(k); if (!t) kept.set(k, (t = textureLoad(this.u.data, ivec2(col.mul(TX).add(k), row)))); return t; };
+    const place = look(LOOK), seat = look(LOOK + 1), live = textureLoad(this.u.live, ivec2(col, row)) as N;
+    const pos = place.xyz, facing = place.w, phase = look(0).w, height = look(1).w, width = look(2).w, sit = seat.x, motion = this.u.motion;
     // here: joined by the playhead (a ripple in join order as it moves), and not standing at a table right now
     // (the building: in the room at the floor's moment, faded in or out since the flag last flipped)
     const flipK = clamp(uTime.sub(live.w).div(FADE), 0, 1);
     const joined = this.building ? select(live.x.greaterThan(0.5), flipK, float(1).sub(flipK))
       : select(live.x.lessThan(0), float(1), smoothstep(live.x.sub(0.5), live.x.add(0.5), this.u.at));
     const awayK = clamp(uTime.sub(live.z).div(0.35), 0, 1);
-    const level = this.T(5).w;
-    let here = joined.mul(select(live.y.greaterThan(0.5), float(1).sub(awayK), awayK.max(step(live.z, float(-50))))).mul(step(level, this.u.levels));
+    let here = joined.mul(select(live.y.greaterThan(0.5), float(1).sub(awayK), awayK.max(step(live.z, float(-50))))).mul(step(seat.w, this.u.levels)) as N;
     if (this.building) here = here.mul(step(length(vec2(pos.x, pos.z)), float(this.building.clip)));
-    const sit = this.building ? this.T(6).x : float(0);
     // a reaction travels out from where it happened, 4 m a second, each person a little in their own time
-    const R = this.u.react, d = length(vec2(pos.x.sub(R.x), pos.z.sub(R.y)));
-    const tl = uTime.sub(R.z).sub(d.div(4)).sub(phase.mul(0.3));
-    const env = smoothstep(0, 0.25, tl).mul(float(1).sub(smoothstep(1.1, 2.1, tl))).mul(this.u.reactAmp);
-    const kind = R.w;
-    const is = (k: number) => step(abs(kind.sub(k)), float(0.5)).mul(env);
-    return { pos, facing, phase, height, width, here, sit, tl, nod: is(REACT.nod), laugh: is(REACT.laugh), gasp: is(REACT.gasp), lean: is(REACT.lean), P1, P2, P3 };
-  }
-
-  /** arriving or leaving: they grow from a little smaller as they fade in (the building, under reduced motion: no
-   *  growing, only the fade) */
-  private grow(here: ReturnType<Audience['person']>['here']) {
-    const g = mix(float(0.8), float(1), here);
-    return (this.building ? mix(float(1), g, this.u.motion) : g).mul(step(0.002, here));
-  }
-
-  /** how far a body tips (radians, about its feet): leaning in, rocked back by a gasp, shaken by a laugh */
-  private pitchOf(p: ReturnType<Audience['person']>) {
-    return p.lean.mul(0.16).sub(p.gasp.mul(0.12)).add(p.laugh.mul(abs(sin(p.tl.mul(11)))).mul(-0.05)).mul(this.u.motion);
-  }
-  private swayOf(p: ReturnType<Audience['person']>) { return sin(uTime.mul(0.31).add(p.phase.mul(6.28))).mul(0.045).mul(this.u.motion); }
-
-  private bodyMaterial() {
-    const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.62, metalness: 0 });
-    const vHere = varying(float(0)), vCol = varying(vec3(0));
-    mat.positionNode = Fn(() => {
-      const p = this.person();
-      const local = positionGeometry.toVar();
-      const breathe = sin(uTime.mul(1.6).add(p.phase.mul(6.28))).mul(0.008);
-      local.assign(local.mul(vec3(p.width.mul(breathe.add(1)), p.height.mul(breathe.mul(0.6).add(1)), p.width.mul(breathe.add(1)))));
-      if (this.building) local.y.assign(local.y.mul(mix(float(1), float(1 / 2.5), p.sit)).add(p.sit.mul(0.42)));
-      // a slow sway and a shift of weight; leaning in, or back, with the room
-      const sway = this.swayOf(p), pitch = this.pitchOf(p);
-      const cy = cos(pitch), sy = sin(pitch);
-      const y1 = local.y.mul(cy).sub(local.z.mul(sy)), z1 = local.y.mul(sy).add(local.z.mul(cy));
-      const a = p.facing.add(sway), ca = cos(a), sa = sin(a);
-      const x2 = local.x.mul(ca).add(z1.mul(sa)), z2 = local.x.negate().mul(sa).add(z1.mul(ca));
-      const bounce = abs(sin(p.tl.mul(13))).mul(0.03).mul(p.laugh).mul(this.u.motion);
-      // arriving or leaving: they grow from a little smaller as they fade in (never a pop)
-      const s = this.grow(p.here);
-      const n = normalGeometry, ny = n.y.mul(cy).sub(n.z.mul(sy)), nz = n.y.mul(sy).add(n.z.mul(cy));
-      normalLocal.assign(vec3(n.x.mul(ca).add(nz.mul(sa)), ny, n.x.negate().mul(sa).add(nz.mul(ca))));
-      vHere.assign(p.here);
-      const part = attribute('part', 'float');
-      vCol.assign(select(part.greaterThan(1.5), p.P1.xyz, p.P2.xyz.mul(select(part.greaterThan(0.5), float(0.9), mix(float(0.72), float(1), smoothstep(0, 0.75, positionGeometry.y))))));
-      return vec3(x2, y1.add(bounce), z2).mul(s).add(p.pos);
-    })();
-    mat.colorNode = vCol;
-    mat.maskNode = this.dither(vHere);
-    return mat;
-  }
-
-  private headMaterial() {
-    const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.6, metalness: 0 });
-    const vHere = varying(float(0)), vSkin = varying(vec4(0)), vHair = varying(vec4(0)), vFace = varying(vec4(0)), vLook = varying(vec4(0)), vReact = varying(vec4(0));
-    mat.positionNode = Fn(() => {
-      const p = this.person(), P4 = this.T(4), P5 = this.T(5);
-      const style = P5.x;
-      const n = normalGeometry;
-      // hair, as volume: each style lifts the head's skin where its hair is (the colour is painted below)
-      const cap = (y0: number) => smoothstep(y0 - 0.08, y0 + 0.04, n.y);
-      const isS = (k: number) => step(abs(style.sub(k)), float(0.5));
-      const lift = cap(0.43).mul(0.013).mul(isS(1).add(isS(3)))
-        .add(max(cap(0.27), smoothstep(0.1, -0.25, n.z).mul(step(-0.75, n.y))).mul(0.014).mul(isS(2)))
-        .add(cap(0.5).mul(0.024).mul(isS(4)))
-        .add(max(cap(0.2), smoothstep(-0.1, -0.4, n.z).mul(step(-0.3, n.y))).mul(0.05).mul(isS(5)))
-        .add(smoothstep(0.82, 0.97, n.dot(vec3(0, 0.82, -0.57))).mul(0.07).mul(isS(3)));
-      const local = positionGeometry.add(n.mul(lift)).toVar();
-      // where the head is: on top of the body, as the body sways and tips (leaning in, rocked by a gasp)
-      const sway = this.swayOf(p), bp = this.pitchOf(p), ba = p.facing.add(sway);
-      const top = (this.building ? mix(float(STAND).mul(p.height), p.height.mul(0.54).add(0.42), p.sit) : float(STAND).mul(p.height)).add(0.17), ty = top.mul(cos(bp)), tz = top.mul(sin(bp));
-      const headAt = p.pos.add(vec3(tz.mul(sin(ba)), ty, tz.mul(cos(ba))));
-      // where they look: whoever is speaking (from A to B, a beat later the further they are, each in their own time);
-      // one in eight are elsewhere, as people in a crowd are
-      const lag = length(p.pos.sub(this.u.focusB)).mul(0.05).add(p.phase.mul(0.45)).add(0.12);
-      const w = smoothstep(this.u.focusT.add(lag), this.u.focusT.add(lag).add(0.9), uTime);
-      const F = mix(this.u.focusA, this.u.focusB, w);
-      const to = F.sub(headAt);
-      // (the building: a hall fifty metres across doesn't all turn to one voice; the nearer tables do, the far ones keep
-      // to their own)
-      const heed = this.building ? smoothstep(float(17), float(7), length(vec2(to.x, to.z))) : null;
-      const yawRaw = atan(to.x, to.z).sub(p.facing.add(sway));
-      const yawW = atan(sin(yawRaw), cos(yawRaw));
-      const elsewhere = step(p.phase, float(0.125));
-      const turned = clamp(yawW, -1.05, 1.05);
-      const yaw = mix(heed ? turned.mul(heed) : turned, sin(uTime.mul(0.2).add(p.phase.mul(40))).mul(0.6), elsewhere);
-      const pitchTo = atan(to.y.negate(), length(vec2(to.x, to.z))).clamp(-0.45, 0.75);
-      const nod = sin(uTime.mul(0.9).add(p.phase.mul(10.7))).mul(0.03).add(sin(p.tl.mul(8)).mul(0.12).mul(p.nod)).sub(p.laugh.mul(0.14)).sub(p.gasp.mul(0.08)).mul(this.u.motion);
-      const pitch = mix(heed ? pitchTo.mul(heed) : pitchTo, float(0.05), elsewhere).add(nod);
-      const roll = sin(uTime.mul(0.7).add(p.phase.mul(9))).mul(0.03).mul(this.u.motion);
-      // the head's rotation: roll, then pitch (nodding), then yaw (body facing + sway + where they look)
-      const cr = cos(roll), sr = sin(roll), cp = cos(pitch), sp = sin(pitch), a = p.facing.add(sway).add(yaw), ca = cos(a), sa = sin(a);
-      const rot = (v: ReturnType<typeof vec3>) => {
-        const x0 = v.x.mul(cr).sub(v.y.mul(sr)), y0 = v.x.mul(sr).add(v.y.mul(cr));
-        const y1 = y0.mul(cp).sub(v.z.mul(sp)), z1 = y0.mul(sp).add(v.z.mul(cp));
-        return vec3(x0.mul(ca).add(z1.mul(sa)), y1, x0.negate().mul(sa).add(z1.mul(ca)));
-      };
-      const bounce = abs(sin(p.tl.mul(13))).mul(0.039).mul(p.laugh).mul(this.u.motion);
-      const s = this.grow(p.here);
-      normalLocal.assign(rot(normalGeometry));
-      vHere.assign(p.here);
-      vSkin.assign(p.P1); vHair.assign(vec4(p.P3.xyz, style)); vFace.assign(P4);
-      // the eyes cover what the neck can't: past the head's turn, they look the rest of the way
-      vLook.assign(vec4(clamp(yawW.sub(clamp(yawW, -1.05, 1.05)).mul(1.6).add(yaw.mul(0.3)), -1, 1).mul(float(1).sub(elsewhere)), clamp(pitchTo.negate().mul(0.5), -1, 1), P5.y, P5.z));
-      vReact.assign(vec4(p.laugh, p.gasp, p.nod, p.lean));
-      return rot(local).mul(s).add(headAt.sub(p.pos).mul(s)).add(p.pos).add(vec3(0, bounce, 0));
-    })();
-    // the face listens: a resting smile of their own, eyes on the speaker, the room's reaction on it
-    const n = normalLocal, rest = vSkin.w.mul(0.25);
-    const laugh = vReact.x, gasp = vReact.y;
-    const col = faceColor({
-      n, face: vFace, skin: vSkin.xyz, hair: vHair.xyz, phase: vSkin.w, beard: vLook.w,
-      e0: vec4(laugh.mul(0.3).add(gasp.mul(0.25)), gasp.mul(0.8), gasp.mul(0.9).add(laugh.mul(0.2)), rest.add(0.12).add(laugh.mul(0.8))),
-      e1: vec4(float(1).add(gasp.mul(0.25)).sub(laugh.mul(0.3)), gasp.mul(0.3), float(0), float(0)),
-      e2: vec4(laugh, float(0), laugh.mul(0.4), laugh.mul(0.7)),
-      e3: vec4(vLook.x, vLook.y, float(0), float(0)),
-    });
-    mat.colorNode = this.hairAndGlasses(col, n, vHair, vFace, vLook.z);
-    mat.maskNode = this.dither(vHere);
-    return mat;
-  }
-
-  /** hair painted over the head where each style has it (its volume was lifted in the vertex shader), and glasses */
-  private hairAndGlasses(col: THREE.Node<'vec3'>, n: typeof normalLocal, hair: ReturnType<typeof vec4>, face: ReturnType<typeof vec4>, glasses: ReturnType<typeof float>) {
-    const style = hair.w, isS = (k: number) => step(abs(style.sub(k)), float(0.5));
-    const cap = (y0: number) => smoothstep(y0 - 0.015, y0 + 0.015, n.y);
-    const mask = cap(0.43).mul(isS(1).add(isS(3)))
-      .add(max(cap(0.27), smoothstep(0.08, -0.12, n.z).mul(step(-0.72, n.y))).mul(isS(2)))
-      .add(cap(0.5).mul(isS(4)))
-      .add(max(cap(0.2), smoothstep(-0.05, -0.25, n.z).mul(step(-0.3, n.y))).mul(isS(5)))
-      .clamp(0, 1);
-    const band = smoothstep(0.43, 0.46, n.y).mul(smoothstep(0.56, 0.53, n.y)).mul(isS(4));          // a beanie's turn-up
-    let c: THREE.Node<'vec3'> = mix(col, hair.xyz.mul(mix(float(0.9), float(0.7), band)), mask);
-    // glasses: two dark rims round the eyes, on the front of the face
-    const p = vec2(n.x, n.y), gap = face.y.mul(0.27), front = smoothstep(0.25, 0.55, n.z);
-    const ring = (x: ReturnType<typeof float>) => smoothstep(0.05, 0.028, abs(length(vec2(x, p.y.sub(0.14))).sub(0.24)));
-    const rims = max(ring(p.x.add(gap)), ring(p.x.sub(gap))).mul(front).mul(glasses);
-    c = mix(c, vec3(0.07, 0.075, 0.09), rims);
-    return c;
-  }
-
-  /** fading in or out: an ordered dither on the pixel grid (no transparency to sort, no flicker frame to frame) */
-  private dither(here: ReturnType<typeof float>) {
-    const h = hash(screenCoordinate.x.add(screenCoordinate.y.mul(57)).floor());
-    return here.greaterThan(h.mul(0.98).add(0.01));
+    const R = this.u.react, tl = uTime.sub(R.z).sub(length(vec2(pos.x.sub(R.x), pos.z.sub(R.y))).div(4)).sub(phase.mul(0.3)) as N;
+    const env = smoothstep(0, 0.25, tl).mul(float(1).sub(smoothstep(1.1, 2.1, tl))).mul(this.u.reactAmp), is = (k: number): N => step(abs(R.w.sub(k)), float(0.5)).mul(env);
+    const nod = is(REACT.nod), laugh = is(REACT.laugh), gasp = is(REACT.gasp), lean = is(REACT.lean);
+    // how they rest: between their usual pose and their other one (pose.ts: shifted)
+    const every = fract(phase.mul(7.3)).mul(12).add(16), u = uTime.div(every).add(phase.mul(9)), cell = floor(u), turned = smoothstep(0, 1, u.sub(cell).mul(every).div(1.3));
+    const other = mix(float(0), mix(float(1).sub(turned), turned, step(0.5, fract(cell.mul(0.5)))), motion);
+    // their height: legs, back and all when standing, only the back in a chair (the hands stay on the table)
+    const tall = headTall(height, float(1)).div(headY(1, 1)), up = headTall(height, float(0)).sub(headY(1, 0)), hips = mix(float(0.8), float(0.5), sit);
+    // leaning in, rocked back by a gasp, shaken by a laugh: from the hips
+    const pitch = lean.mul(0.16).sub(gasp.mul(0.12)).add(laugh.mul(abs(sin(tl.mul(11)))).mul(-0.05)).mul(motion), bounce = abs(sin(tl.mul(13))).mul(0.03).mul(laugh).mul(motion);
+    const bent = (p: N): N => { const above = p.y.sub(hips).max(0); return vec3(p.x, p.y.add(bounce.mul(step(0.05, above))), p.z.add(above.mul(pitch))); };
+    const bone = (k: N) => {
+      const at = (o: number, r: N): N => textureLoad(this.u.poses, ivec2(k.mul(2).add(o), int(r)));
+      const p = mix(at(0, seat.y), at(0, seat.z), other) as N;
+      return { p: bent(vec3(p.x, mix(p.y.mul(tall), p.y.add(up.mul(smoothstep(0.8, 1.15, p.y))), sit), p.z)), w: p.w, q: normalize(mix(at(1, seat.y), at(1, seat.z), other)) };
+    };
+    // where they look: whoever is speaking (from A to B, a beat later the further they are, each in their own time);
+    // one in eight are elsewhere, as people in a crowd are (headTurn() says the same, for whoever takes over from them)
+    const headAt = vec3(0, mix(headTall(height, float(1)), headTall(height, float(0)), sit), 0) as N, eyes = pos.add(headAt);
+    const lag = length(pos.sub(this.u.focusB)).mul(0.05).add(phase.mul(0.45)).add(0.12), F = mix(this.u.focusA, this.u.focusB, smoothstep(0, 0.9, uTime.sub(this.u.focusT).sub(lag)));
+    const to = F.sub(eyes) as N, flat = length(vec2(to.x, to.z)), raw = atan(to.x, to.z).sub(facing), yawTo = atan(sin(raw), raw.cos());
+    // (the building: a hall fifty metres across doesn't all turn to one voice; the nearer tables do, the far ones keep
+    // to their own)
+    const heed = this.building ? float(1).sub(smoothstep(7, 17, flat)) : float(1), elsewhere = step(phase, float(0.125));
+    const yaw = mix(clamp(yawTo, -TURN, TURN).mul(heed), sin(uTime.mul(0.2).add(phase.mul(40))).mul(0.6), elsewhere);
+    const pitchTo = atan(to.y.negate(), flat).clamp(-0.45, 0.75), tip = sin(uTime.mul(0.9).add(phase.mul(10.7))).mul(0.01).add(sin(tl.mul(8)).mul(0.12).mul(nod)).sub(laugh.mul(0.14)).sub(gasp.mul(0.08)).mul(motion);
+    const headQ = euler(mix(pitchTo.mul(heed), float(0.05), elsewhere).add(tip), yaw, sin(uTime.mul(0.7).add(phase.mul(9))).mul(0.03).mul(motion));
+    // arriving or leaving: they grow from a little smaller as they fade in (the building, under reduced motion: only the fade)
+    const g = mix(float(0.8), float(1), here), size = (this.building ? mix(float(1), g, motion) : g).mul(step(0.002, here));
+    const ca = facing.cos(), sa = facing.sin(), way = (v: N): N => vec3(v.x.mul(ca).add(v.z.mul(sa)), v.y, v.z.mul(ca).sub(v.x.mul(sa)));
+    // the face listens: a resting smile of their own, eyes on the speaker (past the head's turn they go the rest of the
+    // way), the room's reaction on it
+    const open = laugh.mul(0.34).add(gasp.mul(0.28)), z = float(0), brow = gasp.mul(0.8).add(lean.mul(0.15));
+    const gaze = clamp(yawTo.sub(clamp(yawTo, -TURN, TURN)).mul(1.6).add(yaw.mul(0.3)), -1, 1).mul(heed).mul(float(1).sub(elsewhere));
+    const face = [vec4(open, laugh.mul(0.4).sub(gasp.mul(0.7)), z, z), vec4(gasp.mul(0.25).add(1), laugh.mul(0.35), z, laugh), vec4(brow, brow, gasp.mul(0.25), phase.mul(0.22).add(0.08).add(laugh.mul(0.85)).sub(gasp.mul(0.1))),
+      vec4(z, laugh.mul(0.8), laugh.mul(0.4), z), vec4(gaze, clamp(pitchTo.negate().mul(0.5), -1, 1).mul(heed), open.mul(0.8), z)];
+    return { look, bone, head: { p: bent(headAt), q: headQ }, at: (p, wide = true) => way(wide ? p.mul(vec3(width, 1, width)) : p).mul(size).add(pos), way, see: here, face, jaw: open.mul(0.8) };
   }
 
   /** Everyone in the hall, in the order they were placed. Their looks come from their names (as at the tables). */
@@ -309,56 +177,51 @@ export class Audience {
     this.n = n; this.names = names.slice();
     this.places = places;
     const rows = Math.max(1, Math.ceil(n / ROW));
-    this.data = new Float32Array(ROW * this.tx * rows * 4);
+    this.data = new Float32Array(ROW * TX * rows * 4);
     this.live = new Float32Array(ROW * rows * 4);
     this.grid.clear(); this.ground = [];
-    for (let i = 0; i < n; i++) {
-      const pl = this.places[i], lk: Look = lookOf(names[i]), o = this.off(i);
-      this.data.set([pl.x, pl.y, pl.z, pl.facing, lk.skin.r, lk.skin.g, lk.skin.b, lk.phase, lk.outfit.r, lk.outfit.g, lk.outfit.b, lk.height,
-        lk.hair.r, lk.hair.g, lk.hair.b, lk.width, lk.eye, lk.gap, lk.brow, lk.mouth, lk.style, lk.glasses ? 1 : 0, lk.beard ? 1 : 0, pl.level], o);
-      if (this.tx > 6) this.data.set([pl.sit ? 1 : 0, 0, 0, 0], o + 24);
-      this.live.set(this.building ? [0, 0, -100, -100] : [-1, 0, -100, 0], i * 4);
-      if (pl.level === 0) { const k = cellKey(pl.x, pl.z); (this.grid.get(k) ?? this.grid.set(k, []).get(k)!).push(i); this.ground.push(i); }
-    }
+    for (let i = 0; i < n; i++) this.write(i, names[i], this.places[i]);
     this.tex.dispose(); this.liveTex.dispose();
-    this.tex = new THREE.DataTexture(this.data, ROW * this.tx, rows, THREE.RGBAFormat, THREE.FloatType);
+    this.tex = new THREE.DataTexture(this.data, ROW * TX, rows, THREE.RGBAFormat, THREE.FloatType);
     this.liveTex = new THREE.DataTexture(this.live, ROW, rows, THREE.RGBAFormat, THREE.FloatType);
     this.tex.needsUpdate = this.liveTex.needsUpdate = true;
     this.u.data.value = this.tex; this.u.live.value = this.liveTex;
-    for (const m of this.meshes) {
-      for (const [g, a] of [[m.body.geometry, 'pid'], [m.head.geometry, 'pid']] as const) {
-        (g as THREE.InstancedBufferGeometry).setAttribute(a, new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, n)), 1));
-      }
-      m.pid = m.body.geometry.getAttribute('pid') as THREE.InstancedBufferAttribute;
-      m.hpid = m.head.geometry.getAttribute('pid') as THREE.InstancedBufferAttribute;
-      (m.body.geometry as THREE.InstancedBufferGeometry).instanceCount = (m.head.geometry as THREE.InstancedBufferGeometry).instanceCount = 0;
-    }
+    this.lists(Math.max(1, n), true);
     this.lastSort = -1;
+  }
+
+  /** person i, new: who they are, how they rest, where, and that they're not away */
+  private write(i: number, name: string, pl: Place) {
+    const o = this.off(i), lk = lookOf(name), rests = restsOf(lk.phase);
+    writeLook(this.data, o, lk);
+    this.data.set([pl.x, pl.y, pl.z, pl.facing, pl.sit ? 1 : 0, rests[pl.sit ? 0 : 2], rests[pl.sit ? 1 : 3], pl.level], o + AT);
+    this.live.set(this.building ? [0, 0, -100, -100] : [-1, 0, -100, 0], i * 4);
+    if (pl.level === 0) { const k = cellKey(pl.x, pl.z); (this.grid.get(k) ?? this.grid.set(k, []).get(k)!).push(i); this.ground.push(i); }
+  }
+  /** the index lists, with room for `n` people (everyone, at most) */
+  private lists(n: number, empty = false) {
+    for (const d of this.lods) {
+      if (d.pid.array.length < n || empty) {
+        d.pid = new THREE.InstancedBufferAttribute(new Float32Array(n), 1).setUsage(THREE.DynamicDrawUsage) as THREE.InstancedBufferAttribute;
+        for (const m of d.meshes) m.geometry.setAttribute('pid', d.pid);
+      }
+      if (empty) for (const m of d.meshes) { (m.geometry as THREE.InstancedBufferGeometry).instanceCount = 0; m.visible = false; }
+    }
   }
 
   /** One more person (someone new on the floor, out of the lift earlier): at the end of the list; the textures grow by a
    *  row when they're full (64 people), so this is cheap. Their index. */
   append(name: string, place: Place): number {
     const i = this.n, rows = Math.ceil((i + 1) / ROW);
-    if (rows * ROW * this.tx * 4 > this.data.length) {
+    if (rows * ROW * TX * 4 > this.data.length) {
       const names = this.names.concat(name), places = this.places.concat(place), live = this.live.slice(0, i * 4);
       this.layout(names, places);
       this.live.set(live); this.liveTex.needsUpdate = true;
       return i;
     }
-    const lk: Look = lookOf(name), o = this.off(i);
-    this.data.set([place.x, place.y, place.z, place.facing, lk.skin.r, lk.skin.g, lk.skin.b, lk.phase, lk.outfit.r, lk.outfit.g, lk.outfit.b, lk.height,
-      lk.hair.r, lk.hair.g, lk.hair.b, lk.width, lk.eye, lk.gap, lk.brow, lk.mouth, lk.style, lk.glasses ? 1 : 0, lk.beard ? 1 : 0, place.level], o);
-    if (this.tx > 6) this.data.set([place.sit ? 1 : 0, 0, 0, 0], o + 24);
-    this.live.set(this.building ? [0, 0, -100, -100] : [-1, 0, -100, 0], i * 4);
+    this.write(i, name, place);
     this.names.push(name); this.places.push(place); this.n++;
-    if (place.level === 0) { const k = cellKey(place.x, place.z); (this.grid.get(k) ?? this.grid.set(k, []).get(k)!).push(i); this.ground.push(i); }
-    for (const m of this.meshes) for (const at of [m.pid, m.hpid]) if (at.array.length < this.n) {
-      // (the index lists hold everyone at most: grow them with the room)
-      const g = at === m.pid ? m.body.geometry : m.head.geometry, next = new THREE.InstancedBufferAttribute(new Float32Array(this.n + 64), 1);
-      g.setAttribute('pid', next);
-      if (at === m.pid) m.pid = next; else m.hpid = next;
-    }
+    if (this.lods[0].pid.array.length < this.n) this.lists(this.n + 64);
     this.tex.needsUpdate = this.liveTex.needsUpdate = true;
     this.lastSort = -1;
     return i;
@@ -371,7 +234,7 @@ export class Audience {
   place(i: number, pl: Place) {
     const d = this.off(i);
     this.places[i] = pl;
-    this.data[d] = pl.x; this.data[d + 1] = pl.y; this.data[d + 2] = pl.z; this.data[d + 3] = pl.facing; this.data[d + 23] = pl.level;
+    this.data[d + AT] = pl.x; this.data[d + AT + 1] = pl.y; this.data[d + AT + 2] = pl.z; this.data[d + AT + 3] = pl.facing; this.data[d + SEAT + 3] = pl.level;
     if (pl.level === 0) { const k = cellKey(pl.x, pl.z); (this.grid.get(k) ?? this.grid.set(k, []).get(k)!).push(i); this.ground.push(i); }
     this.tex.needsUpdate = true;
     this.lastSort = -1;
@@ -474,39 +337,37 @@ export class Audience {
     this.frustum.setFromProjectionMatrix(this.m);
     camera.fov = fov; camera.updateProjectionMatrix();
     const y0 = this.group.position.y, cx = camera.position.x, cy = camera.position.y, cz = camera.position.z;
-    const lists = this.meshes.map((m) => m.pid.array as Float32Array), counts = [0, 0, 0];
+    const lists = this.lods.map((d) => d.pid.array as Float32Array), counts = [0, 0, 0, 0], [n0, n1, n2] = NEAR.map((d) => d * this.ease);
     for (let i = 0; i < this.n; i++) {
       const o = i * 4;
       if (this.live[o + 1] > 0.5 && (this.live[o + 2] < -50 || now - this.live[o + 2] > 0.4)) continue;   // away (faded out, or never shown)
       if (this.building ? this.live[o] < 0.5 && now - this.live[o + 3] > FADE + 0.05 : this.live[o] >= 0 && this.live[o] > Math.max(this.u.at.value, this.atTarget) + 0.6) continue;   // not joined yet (the building: not in the room, faded out)
-      const d = this.off(i);
-      if (this.data[d + 23] > this.u.levels.value) continue;          // a gallery, seen from outside the glass
+      const d = this.off(i) + AT;
+      if (this.data[d + 7] > this.u.levels.value) continue;          // a gallery, seen from outside the glass
       const x = this.data[d], y = this.data[d + 1] + y0 + 0.9, z = this.data[d + 2];
       this.sph.center.set(x, y, z); this.sph.radius = 1.1;
       if (!this.frustum.intersectsSphere(this.sph)) continue;
-      const dist = Math.hypot(x - cx, y - cy, z - cz), l = dist < MID ? 0 : dist < FAR ? 1 : 2;
+      const dist = Math.hypot(x - cx, y - cy, z - cz), l = dist < n0 ? 0 : dist < n1 ? 1 : dist < n2 ? 2 : 3;
       lists[l][counts[l]++] = i;
     }
-    this.meshes.forEach((m, l) => {
+    this.lods.forEach((d, l) => {
       const n = counts[l];
-      for (const a of [m.pid, m.hpid]) {
-        if (a !== m.pid) (a.array as Float32Array).set((m.pid.array as Float32Array).subarray(0, n));
-        a.clearUpdateRanges(); a.addUpdateRange(0, Math.max(1, n)); a.needsUpdate = true;
-      }
-      (m.body.geometry as THREE.InstancedBufferGeometry).instanceCount = (m.head.geometry as THREE.InstancedBufferGeometry).instanceCount = n;
+      if (n) { d.pid.clearUpdateRanges(); d.pid.addUpdateRange(0, n); d.pid.needsUpdate = true; }
+      for (const m of d.meshes) { (m.geometry as THREE.InstancedBufferGeometry).instanceCount = n; m.visible = n > 0; }
     });
+    const tris = this.triangles();
+    this.ease = tris > BUDGET ? Math.max(0.3, this.ease * 0.85) : tris < BUDGET * 0.7 ? Math.min(1, this.ease * 1.06) : this.ease;
   }
 
+  /** (at start) one of everything, so its shaders compile before anyone is there to see it */
+  warm(on: boolean) { for (const d of this.lods) for (const m of d.meshes) { (m.geometry as THREE.InstancedBufferGeometry).instanceCount = on ? 1 : 0; m.visible = on; } this.lastSort = -1; }
   /** sort again at the next update (what's drawn just changed: the galleries came into view) */
   resort() { this.lastSort = -1; }
 
   /** how many are drawn at each level of detail (for checks) */
-  drawn() { return this.meshes.map((m) => (m.body.geometry as THREE.InstancedBufferGeometry).instanceCount); }
-  /** triangles the audience sends the GPU this frame (for checks: the budget is in triangles, not people) */
-  triangles() {
-    const tris = (g: THREE.BufferGeometry) => (g.index ? g.index.count : g.attributes.position.count) / 3;
-    return this.meshes.reduce((n, m) => n + (tris(m.body.geometry) + tris(m.head.geometry)) * (m.body.geometry as THREE.InstancedBufferGeometry).instanceCount, 0);
-  }
+  drawn() { return this.lods.map((d) => (d.meshes[0].geometry as THREE.InstancedBufferGeometry).instanceCount); }
+  /** triangles the audience sends the GPU this frame (the budget is in triangles, not people) */
+  triangles() { return this.drawn().reduce((n, c, l) => n + c * this.lods[l].tris, 0); }
 
   /** The person whose head is under a ray (anyone here), or -1. */
   pick(ray: THREE.Ray) {
@@ -524,8 +385,18 @@ export class Audience {
   private pq = new THREE.Vector3();
   /** person i's head, room space (their resting pose) */
   headAt(i: number, out: THREE.Vector3) {
-    const d = this.off(i);
-    return out.set(this.data[d], this.data[d + 1] + STAND * this.data[d + 11] + 0.17, this.data[d + 2]);
+    const o = this.off(i), d = o + AT;
+    return out.set(this.data[d], this.data[d + 1] + headY(this.data[o + 7], this.data[d + 4] > 0.5 ? 0 : 1), this.data[d + 2]);
+  }
+  /** Which way person i's head is turned right now (yaw from the way they face, and how far down), as person() has it in
+   *  the shader: whoever takes over from them, or hands back to them, does it there. */
+  headTurn(i: number, now: number): { yaw: number; down: number } {
+    const o = this.off(i), d = o + AT, phase = this.data[o + 3], u = this.u, h = this.headAt(i, this.pc), A = u.focusA.value, B = u.focusB.value;
+    if (phase <= 0.125) return { yaw: Math.sin(now * 0.2 + phase * 40) * 0.6, down: 0.05 };
+    const lag = Math.hypot(this.data[d] - B.x, this.data[d + 1] - B.y, this.data[d + 2] - B.z) * 0.05 + phase * 0.45 + 0.12, w = smooth01((now - u.focusT.value - lag) / 0.9);
+    const x = A.x + (B.x - A.x) * w - h.x, y = A.y + (B.y - A.y) * w - h.y, z = A.z + (B.z - A.z) * w - h.z, flat = Math.hypot(x, z), raw = Math.atan2(x, z) - this.data[d + 3];
+    const heed = this.building ? 1 - smooth01((flat - 7) / 10) : 1, yaw = Math.atan2(Math.sin(raw), Math.cos(raw));
+    return { yaw: Math.max(-TURN, Math.min(TURN, yaw)) * heed, down: Math.max(-0.45, Math.min(0.75, Math.atan2(-y, flat))) * heed };
   }
   /** everyone here on the ground within r of (x, z): their indices (for the director: who could block a shot) */
   near(x: number, z: number, r: number, out: number[]) {
@@ -540,5 +411,13 @@ export class Audience {
   }
 }
 
+/** pose.ts's headY, in the shader */
+const headTall = (height: N, stand: N): N => height.mul(0.54).mul(stand.mul(1.5).add(1)).add(float(1).sub(stand).mul(SEAT_LIFT)).add(0.17);
+/** the resting poses (pose.ts), a row each: two texels a bone */
+function restTexture() {
+  const p = restPoses(), t = new THREE.DataTexture(p, BONES * 2, p.length / (BONES * 8), THREE.RGBAFormat, THREE.FloatType);
+  t.needsUpdate = true;
+  return t;
+}
 const cellKey = (x: number, z: number) => (Math.floor(x) + 64) * 256 + (Math.floor(z) + 64);
 const smooth01 = (x: number) => { const c = Math.max(0, Math.min(1, x)); return c * c * (3 - 2 * c); };

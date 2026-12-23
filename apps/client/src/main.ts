@@ -1,6 +1,6 @@
 // Tower of HN: Hacker News as a living tower.
 import * as THREE from 'three/webgpu';
-import { pass, screenUV, smoothstep, vec3, hash, float, uniform } from 'three/tsl';
+import { pass, screenUV, screenCoordinate, smoothstep, vec3, fract, float, uniform } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { dof } from 'three/addons/tsl/display/DepthOfFieldNode.js';
 import { LiveSync, type Floor, type Head, type Turn } from './sync.ts';
@@ -72,8 +72,10 @@ const uGrain = uniform(0);
 const uTension = uniform(0);
 const vignette = smoothstep(float(0.95).sub(uTension.mul(0.2)), 0.3, screenUV.sub(0.5).length()).mul(uTension.mul(0.2).add(0.42)).add(float(0.58).sub(uTension.mul(0.2)));
 const warm = vec3(uTension.mul(0.05).add(1), float(1).sub(uTension.mul(0.015)), float(1).sub(uTension.mul(0.05)));
-const px = screenUV.mul(vec3(1920, 1080, 0).xy).floor();
-const grain = hash(px.x.add(px.y.mul(7919.0)).add(uGrain.mul(104729.0))).sub(0.5).mul(0.02);
+// (interleaved gradient noise, moved on each frame: a hash of the pixel's number ran out of digits past a few hundred
+// rows, and the grain came out as streaks)
+const px = screenCoordinate.xy.floor().add(uGrain.mod(64).mul(5.588238));
+const grain = fract(float(52.9829189).mul(fract(px.x.mul(0.06711056).add(px.y.mul(0.00583715))))).sub(0.5).mul(0.02);
 const uFocus = uniform(2), uBokeh = uniform(0);
 const bloomed = bloom(color, 0.62, 0.45, 0.78);
 const plainOut = color.add(bloomed).mul(vignette).mul(warm).add(grain);
@@ -124,7 +126,7 @@ const roomStage = new Stage(crowd, roomAudience, interior, room);
 scene.add(roomAudience.group);
 roomAudience.group.visible = false;                       // (drawn, and its shaders built, only once a room uses it)
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
-if (reducedMotion) roomAudience.u.motion.value = 0;
+if (reducedMotion) { roomAudience.u.motion.value = 0; crowd.calm = true; }
 roomStage.clock = () => clock;
 // FLOOR_TIMELINE (head.play "floor", with "crowd"): the whole floor in one building, every table and every person on it,
 // and one line for the floor's own clock: drag it and the whole room goes to that moment (floormode.ts)
@@ -139,6 +141,9 @@ hallStage.clock = () => clock;
 const floorMode = new FloorMode(hallView, hallAudience);
 floorMode.ripple = !reducedMotion;
 const floorVoice = new FloorVoice(sync, audio, crowd, room, () => stage);
+floorVoice.lens = camera.position;
+// (whoever is spoken to may be out in the audience: that's where the speaker looks)
+director.where = mixer.where = (name, out) => stage.headOf(name, out);
 // (the comment about to be said has happened: the room is at its moment, so its writer is in it to say it)
 floorVoice.onComment = (i) => { const c = floorMode.clock; if (c?.comments[i] && !scrubber.scrubbing && !scrubber.holding) floorShow(c.comments[i].at, true); };
 // (lean back in a building: when the floor has been said, on to the next floor down the ranking, as at a table)
@@ -522,7 +527,7 @@ function seatActors(s: TableSpot) {
   if (!plan) return;
   for (const st of plan.tables[s.index]?.seats ?? []) {
     if (st.who < 0 || !floorMode.here(st.who)) continue;
-    const name = plan.people[st.who].name, i = crowd.show(name, { pos: new THREE.Vector3(st.x, 0, st.z), facing: st.facing, seated: true });
+    const name = plan.people[st.who].name, i = crowd.show(name, { pos: new THREE.Vector3(st.x, 0, st.z), facing: st.facing, seated: true }, hallAudience.headTurn(st.who, clock));
     if (i < 0) continue;
     room.forget(i);
     hallAudience.away(st.who, true, clock, false);
@@ -1484,7 +1489,9 @@ async function warmShaders() {
     hallView.group.add(scraps!); hallView.group.visible = true; hallView.group.position.y = -400;
     hallAudience.group.visible = true; hallAudience.group.position.y = -400;
   }
+  crowd.warm(true); if (v2) audience.warm(true); if (fl) hallAudience.warm(true);
   try { await renderer.compileAsync(scene, camera); } catch { /* then they compile on first use */ }
+  crowd.warm(false); if (v2) audience.warm(false); if (fl) hallAudience.warm(false);
   gal?.removeFromParent();
   scraps?.removeFromParent();
   if (fl && !building) { hallView.group.visible = hallWas; hallAudience.group.visible = hallAud; }
@@ -1700,6 +1707,7 @@ function frame(dt: number, draw = true) {
     else if (mode === 'floor' && mixer.focus) { const l = mixer.speaking(mixer.focus); if (l && l.who >= 0) audience.focus(crowd.headPos(l.who, focusAt), clock, l.who); }
     if (building) costed('audience', () => audience.update(camera, clock, dt)); else audience.update(camera, clock, dt);
   }
+  crowd.view(camera);
   ui.update();
   if (dofOn) { uFocus.value = camera.position.distanceTo(rig.target); uBokeh.value = 2.4; }
   rim.intensity += ((mode === 'table' ? 1.1 : 0) - rim.intensity) * Math.min(1, dt * 3);
@@ -1811,7 +1819,7 @@ if (recording) {
       triangles: { audience: audience.triangles(), crowd: crowd.triangles() } }),
     fov: () => camera.fov,
     /** who is acting right now (anyone the crowd is animating), and how far: stand, arms, lean, mouth */
-    acting: () => [...crowd.active].map((i) => { const p = crowd.people[i], e = p?.expr; return e ? { name: p.name, stand: +e.stand.toFixed(2), armR: +e.armR.toFixed(2), armL: +e.armL.toFixed(2), lean: +e.lean.toFixed(2), open: +e.open.toFixed(2), smile: +e.smile.toFixed(2), flush: +e.flush.toFixed(2) } : null; }).filter(Boolean),
+    acting: () => [...crowd.active].map((i) => { const p = crowd.people[i], e = p?.expr; return e ? { name: p.name, stand: +e.stand.toFixed(2), handL: +e.holdL.toFixed(2), handR: +e.holdR.toFixed(2), lean: +e.lean.toFixed(2), open: +e.open.toFixed(2), smile: +e.smile.toFixed(2), flush: +e.flush.toFixed(2) } : null; }).filter(Boolean),
     /** the table you're with (heard clearly), and what each nearby table is saying */
     plans: () => mixer.plans(),
     mix: () => ({ levels: mixer.levels(), focus: mixer.focus ? spots.filter((x) => !x.bar).indexOf(mixer.focus) : -1, speaking: spots.filter((x) => !x.bar).map((sp, k) => { const l = mixer.speaking(sp); return l ? { k, by: l.turn.by, who: l.who, emotion: l.side.emotion } : null; }).filter(Boolean) }),

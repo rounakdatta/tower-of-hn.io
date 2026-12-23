@@ -6,9 +6,11 @@ import * as THREE from 'three/webgpu';
 import { attribute, int, ivec2, textureLoad, texture, float, vec3 } from 'three/tsl';
 import { hash32 } from './util.ts';
 import { R, ROOM } from './world.ts';
-import { bodyGeo, headGeo, hairGeo, bodyMaterial, headMaterial, hairMaterial, lookOf, writeLook, LOOK, type Look, type N, type Person as Drawn } from './figure.ts';
+import { bodyGeo, headGeo, hairGeo, shadeGeo, bodyMaterial, headMaterial, hairMaterial, shadeMaterial, lookOf, writeLook, LOOK, type Look, type N, type Person as Drawn } from './figure.ts';
 import { BONES, BONE, SEAT_LIFT, paceOf, restInto, restsOf, shifted, solve, stance } from './pose.ts';
 export { lookOf, type Look } from './figure.ts';
+/** how much of a smile someone has when nothing's going on (audience.ts says the same in the shader) */
+export const restingSmile = (phase: number) => 0.08 + phase * 0.22;
 
 export const MAX_PEOPLE = 220;
 /** past this many slots, someone stepping in takes the slot of someone who stepped back out (CROWD_V2) */
@@ -46,6 +48,10 @@ FIELDS.forEach((f, k) => Object.defineProperty(Numbers.prototype, f, { get(this:
 export const expr = (o: Partial<Record<Field, number>> = {}): Expr => Object.assign(new Numbers() as unknown as Expr, NEUTRAL_AT, o);
 const NEUTRAL_AT: Partial<Record<Field, number>> = { lid: 1, smile: 0.15 };
 export const NEUTRAL: Expr = expr();
+const HANDS = FIELDS.indexOf('holdL');
+/** Everything a person was asked to do, taken back: a calm listener, hands at rest (where a hand was stays as it is: it
+ *  goes back to its rest from there). */
+export function relax(t: Expr) { const v = t.v, n = NEUTRAL.v; for (let k = 0; k < HANDS; k++) v[k] = n[k]; t.holdL = t.holdR = 0; }
 /** both hands hanging at their sides, as a walker's do */
 const AT_SIDES = { lx: -0.215, ly: -0.765, lz: 0.02, lpx: 1, lpy: 0, lpz: 0, rx: 0.215, ry: -0.765, rz: 0.02, rpx: -1, rpy: 0, rpz: 0 };
 
@@ -87,8 +93,12 @@ const len3 = (x: number, y: number, z: number) => Math.sqrt(x * x + y * y + z * 
 
 /** a row of the actors' texture: every bone (two texels each), where they stand and which way they face, the face (five) */
 const T_PLACE = BONES * 2, T_FACE = T_PLACE + 1, TEXELS = T_FACE + 5;
+/** radians of nod for 1 of `nod` */
+const NOD = 0.35;
 /** closer than this someone is drawn in full (m) */
 const NEAR = 5;
+/** shadows on the floor go down after the floor and its pools of light, before anything else see-through */
+export const SHADE_ORDER = 2;
 const blank = () => new THREE.DataTexture(new Float32Array(4), 1, 1, THREE.RGBAFormat, THREE.FloatType);
 
 export class Crowd {
@@ -153,13 +163,13 @@ export class Crowd {
   }
 
   constructor() {
-    const person = () => this.drawn(), body = bodyMaterial(person), head = headMaterial(person), hair = hairMaterial(person);
+    const person = () => this.drawn(), body = bodyMaterial(person), head = headMaterial(person), hair = hairMaterial(person), shade = shadeMaterial(person);
     for (const lod of [0, 1] as const) {
       const pid = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PEOPLE), 1).setUsage(THREE.DynamicDrawUsage) as THREE.InstancedBufferAttribute;
-      const meshes = ([[bodyGeo(lod), body], [headGeo(lod), head], [hairGeo(lod), hair]] as const).map(([g, m]) => {
+      const meshes = ([[bodyGeo(lod), body], [headGeo(lod), head], [hairGeo(lod), hair], [shadeGeo(), shade]] as const).map(([g, m]) => {
         const ig = new THREE.InstancedBufferGeometry().copy(g as THREE.InstancedBufferGeometry), o = new THREE.Mesh(ig, m);
         ig.setAttribute('pid', pid); ig.instanceCount = 0;
-        o.frustumCulled = false; this.group.add(o);
+        o.frustumCulled = false; o.renderOrder = m === shade ? SHADE_ORDER : 0; this.group.add(o);
         return o;
       });
       this.lods.push({ meshes, pid, tris: meshes.reduce((n, m) => n + m.geometry.index!.count / 3, 0) });
@@ -225,9 +235,9 @@ export class Crowd {
   index(name: string) { const i = this.byName.get(name); return i === undefined || this.people[i].hidden ? -1 : i; }
 
   /** Someone steps into the room (CROWD_V2): their old slot if they had one, else a new one, else the slot of someone
-   *  long gone (hidden). Their index, or -1 if the room's crowd is full of people who are all here. `facing`: where their
+   *  long gone (hidden). Their index, or -1 if the room's crowd is full of people who are all here. `turned`: where their
    *  head was turned as one of the audience (they take over from there). */
-  show(name: string, pose: Pose, facing?: { yaw: number; nod: number }): number {
+  show(name: string, pose: Pose, turned?: { yaw: number; down: number }): number {
     let i = this.byName.get(name) ?? -1;
     if (i >= 0 && !this.people[i].hidden) return i;
     if (i < 0) {
@@ -243,7 +253,7 @@ export class Crowd {
     const p = this.people[i];
     p.hidden = false; p.pose = { ...pose, pos: pose.pos.clone() }; p.walk = undefined; p.shove = undefined;
     this.calmDown(p);
-    if (facing) { p.expr.yaw = p.target.yaw = facing.yaw; p.expr.nod = p.target.nod = facing.nod; }
+    if (turned) { p.expr.yaw = p.target.yaw = turned.yaw; p.expr.nod = p.target.nod = turned.down / NOD; p.expr.smile = restingSmile(p.look.phase); }
     this.place(i); this.flush();
     return i;
   }
@@ -325,7 +335,7 @@ export class Crowd {
   pitchTo(i: number, t: THREE.Vector3) {
     const h = this.headPos(i, this.v2);
     const up = Math.atan2(t.y - h.y, len(t.x - h.x, t.z - h.z));
-    return Math.max(-1.3, Math.min(1.3, -up / 0.35));
+    return Math.max(-1.3, Math.min(1.3, -up / NOD));
   }
   private v2 = new THREE.Vector3();
 
@@ -349,7 +359,7 @@ export class Crowd {
     s.stand = st; s.height = look.height; s.width = look.width; s.turn = e.turn;
     s.hx = Math.sin(e.turn) * off; s.hz = Math.cos(e.turn) * off;
     s.hy = SEAT_LIFT * (1 - st) + bodyH * Math.cos(pitch) + 0.17 + laugh - 0.034 * going * Math.cos(stride) ** 2;
-    s.hp = e.nod * 0.35 + e.lean * 0.1 - e.bounce * 0.22; s.hw = e.turn + clampYaw(e.yaw); s.hr = e.tilt * 0.32 + Math.sin(t * 0.7 + look.phase * 9) * 0.03;
+    s.hp = e.nod * NOD + e.lean * 0.1 - e.bounce * 0.22; s.hw = e.turn + clampYaw(e.yaw); s.hr = e.tilt * 0.32 + Math.sin(t * 0.7 + look.phase * 9) * 0.03;
     s.shrug = e.shrug * 0.045 + laugh * 0.8 + Math.sin(t * 1.6 + look.phase * 6.28) * 0.0025;
     s.stride = stride; s.reach = p.gait[1];
     const mug = restInto(s, p.rests, this.calm ? 0 : shifted(look.phase, t));
@@ -618,7 +628,7 @@ export class Crowd {
       }
       if (worst <= 0) return;
       // the lean moves the head forward by about sin(0.25 * lean) * body height: give back that much, and a little
-      const tall = 1 + (STAND_TALL - 1) * (p.pose.seated ? e.stand : 1), body = 0.54 * p.look.height * tall;
+      const body = 0.54 * p.look.height * (1 + 1.5 * (p.pose.seated ? e.stand : 1));
       const reach = Math.sin(e.lean * 0.25) * body, keep = Math.max(0, reach - worst - 0.01);
       e.lean = keep > 0 ? Math.asin(Math.min(1, keep / body)) / 0.25 : 0;
     }
@@ -651,6 +661,8 @@ export class Crowd {
       const p = this.people[i];
       if (!p || p.hidden) continue;
       const e = p.expr.v, t = p.target.v, sp = p.speed;
+      // a hand that was at rest starts from there toward whatever it's asked for (not from the last thing it did)
+      for (let k = HANDS; k < NF; k += 7) if (e[k] < 0.02) for (let j = 1; j < 7; j++) { e[k + j] = t[k + j]; sp[k + j] = 0; }
       for (let k = 0; k < NF; k++) {
         const x = e[k] - t[k];
         if (!HEAVY[k]) { e[k] = t[k] + x * DECAY[k]; continue; }
@@ -683,6 +695,8 @@ export class Crowd {
       for (const m of d.meshes) { (m.geometry as THREE.InstancedBufferGeometry).instanceCount = n; m.visible = n > 0; }
     });
   }
+  /** (at start) one of everything, so its shaders compile before anyone is there to see it */
+  warm(on: boolean) { for (const d of this.lods) for (const m of d.meshes) { (m.geometry as THREE.InstancedBufferGeometry).instanceCount = on ? 1 : 0; m.visible = on; } }
   private frustum = new THREE.Frustum();
   private m = new THREE.Matrix4();
   private ball = new THREE.Sphere(new THREE.Vector3(), 1.2);

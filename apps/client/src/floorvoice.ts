@@ -12,11 +12,11 @@
 import * as THREE from 'three/webgpu';
 import type { LiveSync, Sidecar, Turn, Floor } from './sync.ts';
 import { emoGain, type AudioEngine } from './audio.ts';
-import type { Crowd } from './people.ts';
 import type { TableSpot } from './interior.ts';
 import type { Room } from './room.ts';
 import type { Stage } from './stage.ts';
 import { Performer, type Line } from './performer.ts';
+import { relax, restingSmile, type Crowd } from './people.ts';
 import type { FloorClock } from './floortime.ts';
 
 /** seconds of audio scheduled ahead */
@@ -52,6 +52,8 @@ export class FloorVoice {
   private tmp = new THREE.Vector3();
   playing = false;
   paused = false;
+  /** where you're looking from: whoever speaks turns out a little toward you */
+  lens: THREE.Vector3 | null = null;
   /** where the narration was started (a comment index): the clock before its first word */
   private from = 0;
 
@@ -161,17 +163,24 @@ export class FloorVoice {
     // each table someone is speaking at acts it (mouths, hands, someone on their feet)
     for (const [spot, perf] of this.perfs) {
       const lines = this.sched.filter((s) => s.spot === spot), cur = lines.find((s) => s.start <= now && s.end > now) ?? null;
-      perf.animate(lines, cur, now, dt);
+      perf.animate(lines, cur, now, dt, { onCamera: cur?.who, cam: this.lens ?? undefined });
       if (!lines.length && !this.speakingAt(spot)) { perf.reset(); this.perfs.delete(spot); }
     }
     // speakers who have had their say go back to their places (not while they're due again)
     for (const [i, until] of this.fronts) {
+      // (until then they're one of the audience again: they listen as it does, so nothing jumps when they are)
+      if (now > until + 0.3 && !this.sched.some((s) => s.who === i) && !this.crowd.isWalking(i)) this.heed(i);
       if (now - until < LINGER || this.sched.some((s) => s.who === i)) continue;
       this.fronts.delete(i);
       this.stageOf().sendHome(i, now);
     }
   }
 
+  private heed(i: number) {
+    const t = this.crowd.target(i), g = this.stageOf().turnOf(i);
+    if (!t || !g) return;
+    relax(t); t.yaw = g.yaw; t.nod = g.down / 0.35; t.smile = restingSmile(this.crowd.people[i].look.phase);
+  }
   private speakingAt(spot: TableSpot) { return this.sched.some((s) => s.spot === spot); }
 
   /** Keep the next comment scheduled: fetch it, bring its writer to its table, line its words up. */
@@ -204,7 +213,7 @@ export class FloorVoice {
     }
     this.stage = '';
     const i = here === 'here' ? this.room.who(turn.by) : -1;
-    const perf = this.perfs.get(spot) ?? this.perfs.set(spot, new Performer(this.crowd, spot, (n) => (spot.seats.some((st) => st.name === n) ? this.crowd.index(n) : -1), () => {})).get(spot)!;
+    const perf = this.perfs.get(spot) ?? this.perfs.set(spot, new Performer(this.crowd, spot, (n) => (spot.seats.some((st) => st.name === n) ? this.crowd.index(n) : -1), () => {}, (n, v) => this.stageOf().headOf(n, v))).get(spot)!;
     const gain = emoGain(r.side.emotion, r.side.intensity);
     // (between comments, a breath; longer if the camera is crossing the hall to this one: it gets there as it starts)
     let t = Math.max(this.cursor, now + 0.05) + (this.done || !this.sched.length ? 0 : Math.max(0.45, Math.min(1.8, this.travel(spot) - 0.9)));

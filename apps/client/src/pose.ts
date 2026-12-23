@@ -180,6 +180,7 @@ export function solve(out: Float32Array, o: number, s: Stance) {
   const twist = moving * Math.sin(s.stride) * 0.12;
   turnQ(0, bend * 0.45 - 0.1 * sit, s.turn * 0.35 + twist, s.hip * 3 * stand);
   bone(out, o, BONE.pelvis, HIPS, 0);
+  out[o + 3] = stand;
   const up = BODY.CHEST / (BODY.HEAD - BODY.HIP);
   put(CHEST, V[HIPS] + V[D] * up, V[HIPS + 1] + V[D + 1] * up, V[HIPS + 2] + V[D + 2] * up);
   // (a back in a chair is a little round: the chest sits behind the straight line from hips to head)
@@ -239,7 +240,7 @@ export function shifted(phase: number, t: number) {
   const every = 16 + 12 * ((phase * 7.3) % 1), u = t / every + phase * 9, cell = Math.floor(u), k = Math.min(1, ((u - cell) * every) / 1.3), w = k * k * (3 - 2 * k);
   return cell % 2 ? w : 1 - w;
 }
-const RESTS: readonly Rest[] = [...STANDING, ...SITTING];
+export const RESTS: readonly Rest[] = [...STANDING, ...SITTING];
 /** Someone's hands and stance at rest into `s`: between their two poses in a chair (`ids` 0, 1) and on their feet (2, 3), as
  *  far out of the chair as `s.stand` says. Standing, the hands go with the shoulders. Returns how much of a mug they hold. */
 export function restInto(s: Stance, ids: ArrayLike<number>, k: number): number {
