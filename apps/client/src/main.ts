@@ -28,6 +28,7 @@ import { HallSound } from './hallsound.ts';
 import { floorModel, type FloorModel } from './floorline.ts';
 import { tOf, uOf, latest, seatFrom, tableAt, countUpTo } from './floortime.ts';
 import { esc, hash32 } from './util.ts';
+import type { Face } from './caption.ts';
 import { Rig } from './rig.ts';
 import { UI } from './ui.ts';
 
@@ -79,9 +80,12 @@ const g0 = fract(vec3(screenCoordinate.x, screenCoordinate.y, screenCoordinate.x
 const g1 = g0.add(dot(g0, g0.yzx.add(33.33)));
 const grain = fract(g1.x.add(g1.y).mul(g1.z)).sub(0.5).mul(0.013);
 const uFocus = uniform(2), uBokeh = uniform(0);
+/** shallow focus as a lens has it: this much either side of where it's focused is sharp (m), and it's gone this much further */
+const uSharp = uniform(0.2), uFall = uniform(1);
+const offFocus = scenePass.getViewZNode().negate().sub(uFocus), softZ = uFocus.add(offFocus.sign().mul(offFocus.abs().sub(uSharp).max(0))).negate();
 const bloomed = bloom(color, 0.62, 0.45, 0.78);
 const plainOut = color.add(bloomed).mul(vignette).mul(warm).add(grain);
-const dofOut = dof(color, scenePass.getViewZNode(), uFocus, 0.9, uBokeh).add(bloomed).mul(vignette).mul(warm).add(grain);
+const dofOut = dof(color, softZ, uFocus, uFall, uBokeh).add(bloomed).mul(vignette).mul(warm).add(grain);
 /** lite: no bloom, no shallow focus (a phone whose GPU can't keep up even at 1x gets these back as frame rate) */
 const liteOut = color.mul(vignette).mul(warm);
 let dofOn = false, lite = params.has('lite');
@@ -177,7 +181,7 @@ let builtFloor: Floor | null = null;
 const floorOn = () => sync.play('floor') && sync.play('crowd');
 /** (FLOOR_TIMELINE) a camera move in a building: a flight, or under prefers-reduced-motion a cut (the same place, no travel) */
 function moveCam(points: THREE.Vector3[], looks: THREE.Vector3[], dur: number, done?: () => void) {
-  if (reducedMotion) { rig.halt(); rig.cut(points[points.length - 1], looks[looks.length - 1], 0); done?.(); return; }
+  if (reducedMotion) { rig.cut(points[points.length - 1], looks[looks.length - 1], 0); done?.(); return; }
   rig.fly(points, looks, dur, clock, done);
 }
 /** this room is a building (FLOOR_TIMELINE), and its walls have drawn back since we came in */
@@ -1592,7 +1596,7 @@ function walkSubtitles() {
   const turnsHere = fl ? fl.spot.table.turns : mixer.focus!.table.turns;
   const to = l.clip.who === l.turn.by && l.turn.replyTo ? turnsHere.find((u) => u.id === l.turn.replyTo)?.by : undefined;
   const name = l.clip.who, turn = l.turn;
-  ui.subtitle({ name, to, text: l.clip.t, color: look ? `#${look.outfit.clone().lerp(new THREE.Color(1, 1, 1), 0.45).getHexString()}` : '#ff9a3c', emotion: l.side.emotion, stance: l.side.stance, intensity: l.side.intensity,
+  ui.subtitle({ name, to, text: l.clip.t, clip: l.clip, color: look ? `#${look.outfit.clone().lerp(new THREE.Color(1, 1, 1), 0.45).getHexString()}` : '#ff9a3c', emotion: l.side.emotion, stance: l.side.stance, intensity: l.side.intensity,
     you: !!you.me && name === you.me, onWho: () => showProfile(name, turn.by === name ? turn.id : undefined) });
 }
 /** Each table's lamp wears its mood: a hot line (a row, laughter) flares on its first frame and settles warm; quiet
@@ -1735,7 +1739,12 @@ function frame(dt: number, draw = true) {
   }
   crowd.view(camera);
   ui.update();
-  if (dofOn) { uFocus.value = camera.position.distanceTo(rig.target); uBokeh.value = 2.4; }
+  if (dofOn) {
+    // the more of the room is in the picture, the deeper the focus: a face alone for a close-up, everyone at the table for
+    // a wide shot (how tall a slice of the room the picture holds where it's focused, squared: what a real lens does)
+    const far = camera.position.distanceTo(rig.target), tall = 2 * far * Math.tan((camera.fov * Math.PI) / 360);
+    uFocus.value = far; uSharp.value = Math.min(5, 0.34 * tall * tall); uFall.value = 0.7 + tall; uBokeh.value = 2.4;
+  }
   rim.intensity += ((mode === 'table' ? 1.1 : 0) - rim.intensity) * Math.min(1, dt * 3);
   if (rim.intensity > 0.01) {
     const away = rig.target.clone().sub(camera.position).setY(0).normalize();
@@ -1744,6 +1753,7 @@ function frame(dt: number, draw = true) {
   }
   camera.getWorldDirection(fwd);
   audio.listener(camera.position, fwd, camera.up);
+  captionFrame(dt);
   if (draw) pipeline.render();
 }
 
@@ -1755,6 +1765,35 @@ for (let a = 0; ; a++) {
   }
 }
 ui.mode('tower');
+// the caption goes beside whoever is talking (subtitles.ts): where their head is on the screen, and the faces it mustn't
+// cover (those at the table, and anyone close to the lens; the crowd in the distance it may)
+const talker: Face = { x: 0, y: 0, r: 0 }, faces: Face[] = [], faceAt = new THREE.Vector3(), nearFaces: number[] = [];
+const onScreen = (p: THREE.Vector3, out: Face) => {
+  const far = p.distanceTo(camera.position);
+  p.project(camera);
+  if (p.z >= 1) return false;
+  out.x = (p.x * 0.5 + 0.5) * innerWidth; out.y = (0.5 - p.y * 0.5) * innerHeight; out.r = (0.19 * innerHeight) / (2 * Math.tan((camera.fov * Math.PI) / 360) * Math.max(0.3, far));
+  return true;
+};
+const picture = { x: 24, y: 0, w: 0, h: 0 };
+let captionCam = new THREE.Vector3();
+function captionFrame(dt: number) {
+  const l = mode === 'table' ? director.line : mode !== 'floor' ? null : building ? floorVoice.current() : mixer.focus ? mixer.speaking(mixer.focus) : null;
+  if (l) ui.subs.said(l.clip, audio.now() - l.start);
+  const cut = captionCam.distanceToSquared(camera.position) > 0.09; captionCam.copy(camera.position);
+  if (!l || l.who < 0 || !onScreen(crowd.headPos(l.who, faceAt), talker)) { ui.subs.place(null, faces, picture, dt, cut); return; }
+  let n = 0;
+  const face = (p: THREE.Vector3) => { const q = (faces[n] ??= { x: 0, y: 0, r: 0 }); if (onScreen(p, q) && q.r > innerHeight * 0.034) n++; };
+  for (let i = 0; i < crowd.people.length; i++) if (i !== l.who && !crowd.people[i].hidden) face(crowd.headPos(i, faceAt));
+  if (room.stage) for (const i of audience.near(camera.position.x, camera.position.z, 4, nearFaces)) { audience.headAt(i, faceAt); faceAt.y += roomY; face(faceAt); }
+  // (the floor's plan is a face too, as far as this goes)
+  if (mode === 'floor') { const q = (faces[n++] ??= { x: 0, y: 0, r: 0 }); q.x = innerWidth - 87; q.y = 149; q.r = 84; }
+  faces.length = n;
+  const bar = innerHeight * (mode === 'table' ? 0.085 : 0.06);
+  picture.y = Math.max(bar, 62) + 8; picture.w = innerWidth - 48; picture.h = innerHeight - bar - 64 - picture.y;
+  ui.subs.place(talker, faces, picture, dt, cut);
+}
+
 /** (a building, every frame) the hall as you hear it: which tables are talking round you, whether one is close enough to
  *  lean in to, and the steps of whoever walks past */
 const hallNow = { people: 0, tables: [] as number[], near: -1, speaking: false, seated: false }, trod: number[] = [];
@@ -1900,6 +1939,8 @@ if (recording) {
         valuetext: document.querySelector('#timeline .tl-knob')?.getAttribute('aria-valuetext') ?? '', flipped: floorMode.flipped, looked: floorMode.looked };
     },
     /** what's under the voices (hallsound.ts), and the tables talking among themselves (chatter.ts): who has the word */
+    /** the caption: where it sits, its line and the word being said (subtitles.ts) */
+    caption: () => ui.subs.state(),
     sound: () => ({ ...hallSound.state(), now: { ...hallNow, tables: hallNow.tables.slice() } }),
     chatter: () => floorMode.talk.map((c, k) => ({ k, who: c.who, before: c.before, listen: c.listen, talking: floorMode.chatting(k), x: spots[k]?.pos.x, z: spots[k]?.pos.z, r: spots[k]?.radius, at: hallAudience.places[c.who] ?? null })),
     /** (FLOOR_TIMELINE) what the building's own per-frame work costs, by part (ms, mean over the last 120 frames) */

@@ -1,0 +1,113 @@
+// The caption: what's being said, a line at a time, each word lit as it's said (caption.ts has the lines and the places).
+// It sits beside whoever is talking when the picture has room for it, so nobody has to look away from a face to read it;
+// on a phone, or with nowhere good to go, it's under everything.
+import { esc } from './util.ts';
+import { MOOD, moodOf, deliveryWord } from './mood.ts';
+import { speech, wordAt, type Said, type Speech } from './say.ts';
+import { besideHead, captionLines, leftOf, lineOfWord, type Box, type Face, type Line, type Spot } from './caption.ts';
+
+export interface Caption {
+  name: string; to?: string; text: string; color: string; emotion: string; stance?: string; intensity?: number; you?: boolean; met?: boolean;
+  /** the clip being heard (its words light up as they're said: said()); without one, the first line, all of it lit */
+  clip?: Said;
+  onWho?: () => void;
+}
+
+/** letters in a line at most */
+const MOST = 78;
+/** a picture at least this wide has room beside a face (px); narrower ones are phones held upright */
+const WIDE = 760;
+
+export class Subtitles {
+  private timer = 0;
+  private clip: Said | null = null;
+  private sp: Speech | null = null;
+  private lines: Line[] = [];
+  private rows: HTMLElement[] = [];
+  private words: HTMLElement[] = [];
+  private word = -1;
+  private line = -1;
+  /** beside someone: where (0: under everything), in px, how big it is, and for how long that hasn't worked */
+  private spot: Spot = 0;
+  private x = 0; private y = 0;
+  private w = 0; private h = 0;
+  private bad = 0;
+  private tf = '';
+
+  constructor(private el: HTMLElement) {}
+
+  show(s: Caption | null) {
+    const el = this.el;
+    clearTimeout(this.timer);
+    if (!s) { this.clip = null; this.timer = window.setTimeout(() => { el.classList.remove('show'); this.under(); }, 350); return; }
+    const words = s.clip ? speech(s.clip).words : s.text.split(/\s+/).filter(Boolean);
+    this.clip = s.clip ?? null; this.sp = s.clip ? speech(s.clip) : null; this.lines = captionLines(words, MOST); this.word = this.line = -1;
+    // how it's being said, in the mood's colour (nothing for a plain line)
+    const word = deliveryWord(s.emotion, s.stance, s.intensity), m = moodOf(s.emotion, s.stance, s.intensity);
+    const how = word ? `<span class="how" style="color:${MOOD[m].color};border-color:${MOOD[m].color}55">${esc(word)}</span>` : '';
+    el.innerHTML = `<span class="who${s.met ? ' met' : ''}${s.you ? ' you' : ''}" style="color:${s.color}">${esc(s.name)}${s.to && s.to !== s.name ? `<span class="to"> → ${esc(s.to)}</span>` : ''}</span>${how}<span class="said">${
+      this.lines.map((l) => `<span class="ln">${words.slice(l.from, l.to).map((w) => `<i>${esc(w)}</i>`).join(' ')}</span>`).join(' ')}</span>`;
+    this.rows = [...el.querySelectorAll<HTMLElement>('.ln')]; this.words = [...el.querySelectorAll<HTMLElement>('.ln i')];
+    // the name is a way in: their card, ready to answer this very line
+    const who = el.querySelector('.who') as HTMLElement | null;
+    if (who && s.onWho) { const go = s.onWho; who.onclick = (e) => { e.stopPropagation(); go(); }; }
+    el.dataset.tone = s.emotion;
+    this.turn(0);
+    if (!this.sp) for (const w of this.words) w.className = 'on';
+    el.classList.add('show');
+  }
+
+  /** `t` seconds into this clip: its words so far are lit, and the line they're in is the one that shows. */
+  said(clip: Said, t: number) {
+    if (clip !== this.clip || !this.sp) return;
+    const k = wordAt(this.sp, t + 0.05);                 // (a breath early: the eye is there as the word is)
+    if (k === this.word) return;
+    for (let i = this.word + 1; i <= k; i++) this.words[i]?.classList.add('on');
+    for (let i = this.word; i > k; i--) this.words[i]?.classList.remove('on');
+    this.word = k;
+    this.turn(lineOfWord(this.lines, Math.max(0, k)));
+  }
+  private turn(i: number) {
+    if (i === this.line) return;
+    this.rows[this.line]?.classList.remove('on'); this.rows[i]?.classList.add('on');
+    this.line = i; this.w = 0;
+  }
+
+  /**
+   * Every frame: where whoever is talking is on the screen (null: nowhere to be seen), the other faces a caption
+   * mustn't cover, and the part of the picture that's free. `cut`: the picture has just changed.
+   */
+  place(head: Face | null, others: readonly Face[], safe: Box, dt: number, cut: boolean) {
+    const el = this.el;
+    if (!this.clip && !this.spot) return;
+    if (!head || !this.clip || innerWidth < WIDE || innerWidth < innerHeight * 1.15) { if (this.spot) this.under(); return; }
+    if (!this.w) {
+      // (measured as it would be there: once a line)
+      if (!this.spot) { el.classList.add('beside'); this.w = el.offsetWidth; this.h = el.offsetHeight; el.classList.remove('beside'); } else { this.w = el.offsetWidth; this.h = el.offsetHeight; }
+    }
+    const p = besideHead(this.w, this.h, head, others, safe, this.spot), was = this.spot;
+    // a place is kept until it hasn't worked for a moment: a head going past is no reason to jump
+    if (!p || (was && p.spot !== was)) {
+      this.bad += dt;
+      if (was && !cut && this.bad < 0.45) return;
+      if (!p) { if (was) this.under(); return; }
+    }
+    this.bad = 0;
+    if (!was || cut || p.spot !== was) {
+      this.spot = p.spot; this.x = p.x; this.y = p.y;
+      el.classList.add('beside'); el.classList.toggle('left', leftOf(p.spot)); el.classList.toggle('above', p.spot === 5);
+    } else {
+      // it goes with them, but doesn't fidget: small movements of a head leave it where it is
+      const dx = p.x - this.x, dy = p.y - this.y, far = Math.hypot(dx, dy), k = far > 14 ? Math.min(1, dt * 5) * (1 - 14 / far) : 0;
+      this.x += dx * k; this.y += dy * k;
+    }
+    const tf = `translate(${Math.round(this.x)}px, ${Math.round(this.y)}px)`;
+    if (tf !== this.tf) { this.tf = tf; el.style.transform = tf; }
+  }
+  private under() {
+    this.spot = 0; this.w = 0; this.bad = 0; this.tf = '';
+    this.el.classList.remove('beside', 'left', 'above'); this.el.style.transform = '';
+  }
+  /** (tests) where it is, and what's lit */
+  state() { return { spot: this.spot, x: this.x, y: this.y, w: this.w, h: this.h, word: this.word, line: this.line, lines: this.lines.length, words: this.words.length }; }
+}

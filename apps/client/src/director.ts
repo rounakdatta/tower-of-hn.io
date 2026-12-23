@@ -492,7 +492,7 @@ export class Director {
     const look = this.crowd.people[s.who]?.look;
     const to = s.clip.who === s.turn.by && s.turn.replyTo ? this.spot?.table.turns.find((u) => u.id === s.turn.replyTo)?.by : undefined;
     const turn = s.turn;
-    this.ui.subtitle({ name, to, text: s.clip.t, color: look ? `#${look.outfit.clone().lerp(new THREE.Color(1, 1, 1), 0.45).getHexString()}` : '#ff9a3c', emotion: s.side.emotion, stance: s.side.stance, intensity: s.side.intensity,
+    this.ui.subtitle({ name, to, text: s.clip.t, clip: s.clip, color: look ? `#${look.outfit.clone().lerp(new THREE.Color(1, 1, 1), 0.45).getHexString()}` : '#ff9a3c', emotion: s.side.emotion, stance: s.side.stance, intensity: s.side.intensity,
       you: this.isMe(name), onWho: () => this.onWho(name, turn.by === name ? turn.id : undefined) });
     // a link said where it stood rides on its sentence's clip (shown as written, with the link's text in it); one standing
     // alone has a clip of its own, shown as its URL
@@ -567,10 +567,12 @@ export class Director {
   // ---------------------------------------------------------------- shots: a small virtual cinematographer
   private center() { return new THREE.Vector3(this.spot!.pos.x, this.roomY, this.spot!.pos.z); }
 
-  /** Where person i's face is about to point (body turn plus head yaw), flat. */
+  /** Where person i's face is about to point (body turn plus head yaw), flat. Whoever has the floor, or is about to: at the
+   *  one they're answering (this very moment they may be glancing at somebody else, and would turn away from the shot). */
   private faceDir(i: number) {
-    const p = this.crowd.people[i], t = p.target;
-    const a = p.pose.facing + t.turn + Math.max(-1.1, Math.min(1.1, t.yaw));
+    const p = this.crowd.people[i], t = p.target, soon = this.audio.now() + 1.1;
+    const line = this.sched.find((x) => x.who === i && x.start < soon), plan = line && this.plans.get(line.turn.id);
+    const a = p.pose.facing + ((plan?.S === i ? this.perf!.toward(plan) : null) ?? t.turn + Math.max(-1.1, Math.min(1.1, t.yaw)));
     return new THREE.Vector3(Math.sin(a), 0, Math.cos(a));
   }
 

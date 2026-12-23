@@ -1,0 +1,69 @@
+// Captions, checked as numbers: node --test
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { besideHead, captionLines, lineOfWord, type Box, type Face } from './caption.ts';
+
+const split = (t: string, most = 78) => { const w = t.split(/\s+/); return captionLines(w, most).map((l) => w.slice(l.from, l.to).join(' ')); };
+
+test('every word is there, once, in order, and no line is longer than it may be', () => {
+  const t = "That's likely because Falcon Heavy isn't optimized for that task of deploying constellation. They would need a bigger fairing, and that would mean likely structural changes. The volume is the constraint.";
+  for (const most of [34, 60, 78, 90]) {
+    const lines = split(t, most);
+    assert.equal(lines.join(' '), t);
+    for (const l of lines) assert.ok(l.length <= most, `${l.length}: ${l}`);
+  }
+});
+
+test('a line ends where the sentence does, if it can', () => {
+  const lines = split("They would need a bigger fairing, and that would mean likely structural changes. The volume is the constraint.");
+  assert.deepEqual(lines, ['They would need a bigger fairing,', 'and that would mean likely structural changes.', 'The volume is the constraint.']);
+});
+
+test('one short comment is one line, and nobody gets a word or two on their own', () => {
+  assert.deepEqual(split('Exactly this.'), ['Exactly this.']);
+  assert.deepEqual(split(''), ['']);
+  const lines = split('I have been running this setup at home for about three years now with no trouble at all really none');
+  for (const l of lines) assert.ok(l.split(' ').length > 3, `"${l}" of ${JSON.stringify(lines)}`);
+});
+
+test('a word longer than a line has one to itself', () => {
+  const url = 'https://github.com/' + 'a'.repeat(90);
+  assert.deepEqual(split(`see ${url} for more`, 40), ['see', url, 'for more']);
+});
+
+test('which line a word is in', () => {
+  const lines = [{ from: 0, to: 4 }, { from: 4, to: 9 }];
+  assert.deepEqual([0, 3, 4, 8, 20].map((k) => lineOfWord(lines, k)), [0, 0, 1, 1, 1]);
+});
+
+const safe: Box = { x: 24, y: 72, w: 1392, h: 660 }, head = (x: number, y = 300, r = 60): Face => ({ x, y, r });
+const clear = (p: { x: number; y: number }, w: number, h: number, q: Face) => q.x + q.r <= p.x || q.x - q.r >= p.x + w || q.y + q.r <= p.y || q.y - q.r >= p.y + h;
+
+test('it sits beside whoever is talking, on the side with room, inside the picture', () => {
+  const left = besideHead(340, 90, head(400), [], safe, 0)!, right = besideHead(340, 90, head(1100), [], safe, 0)!;
+  assert.equal(left.spot, 1); assert.ok(left.x > 460 && left.x < 520);
+  assert.equal(right.spot, 2); assert.ok(right.x + 340 < 1040);
+  const top = besideHead(340, 90, head(400, 60), [], safe, 0)!;
+  assert.ok(top.y >= safe.y);
+});
+
+test('never over a face: the other side, then over the neighbours, then above, then nowhere', () => {
+  const near = [head(700, 310)], both = [...near, head(200, 310)];
+  assert.equal(besideHead(340, 90, head(480), near, safe, 0)!.spot, 2);
+  const up = besideHead(340, 90, head(480, 330), [head(700, 380), head(260, 380)], safe, 0)!;
+  assert.equal(up.spot, 3);
+  assert.equal(besideHead(340, 90, head(480), both, safe, 0)!.spot, 5);
+  assert.equal(besideHead(340, 90, head(480, 190), [head(700, 190), head(200, 190)], safe, 0), null, 'no room above either');
+  for (const faces of [near, both]) { const p = besideHead(340, 90, head(480), faces, safe, 0)!; for (const q of [...faces, head(480)]) assert.ok(clear(p, 340, 90, q)); }
+});
+
+test('it stays where it is while that works', () => {
+  assert.equal(besideHead(300, 90, head(760), [], safe, 1)!.spot, 1);
+  assert.equal(besideHead(300, 90, head(680), [], safe, 2)!.spot, 2);
+  assert.equal(besideHead(300, 90, head(680, 400), [], safe, 5)!.spot, 5);
+  assert.equal(besideHead(300, 90, head(1300), [], safe, 1)!.spot, 2, 'no room there any more');
+});
+
+test('someone out of the picture has no caption beside them', () => {
+  for (const q of [head(-50), head(1500), head(700, -90), head(700, 980)]) assert.equal(besideHead(300, 90, q, [], safe, 0), null);
+});

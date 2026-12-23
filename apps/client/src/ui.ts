@@ -5,6 +5,7 @@ import { lookOf } from './people.ts';
 import type { TableSpot } from './interior.ts';
 import type { Line } from './performer.ts';
 import { MOOD, moodOf, tableMood, deliveryWord, rowOf, peopleOf } from './mood.ts';
+import { Subtitles, type Caption } from './subtitles.ts';
 
 interface Sign { el: HTMLButtonElement; key: string; w: number; h: number; /** the frame it was last placed in */ shown: number; on: boolean; /** (a building) its counts as written, and where they're written */ counts?: string; nodes?: (Element | null)[]; /** its transform and opacity as written */ tf?: string; op?: string }
 
@@ -14,7 +15,6 @@ export class UI {
   private camera!: THREE.PerspectiveCamera;
   private pinned: { el: HTMLElement; at: THREE.Vector3; dy: number }[] = [];
   private v = new THREE.Vector3();
-  private subTimer = 0;
 
   bind(camera: THREE.PerspectiveCamera) { this.camera = camera; }
 
@@ -314,21 +314,9 @@ export class UI {
   }
 
 
-  subtitle(s: { name: string; to?: string; text: string; color: string; emotion: string; stance?: string; intensity?: number; you?: boolean; onWho?: () => void } | null) {
-    const el = $('subs');
-    clearTimeout(this.subTimer);
-    if (!s) { this.subTimer = window.setTimeout(() => el.classList.remove('show'), 350); return; }
-    const text = s.text.length > 320 ? s.text.slice(0, 317) + '…' : s.text;
-    // how it's being said, in the mood's colour (nothing for a plain line)
-    const word = deliveryWord(s.emotion, s.stance, s.intensity), m = moodOf(s.emotion, s.stance, s.intensity);
-    const how = word ? `<span class="how" style="color:${MOOD[m].color};border-color:${MOOD[m].color}55">${esc(word)}</span>` : '';
-    el.innerHTML = `<span class="who${this.met.has(s.name) ? ' met' : ''}${s.you ? ' you' : ''}" style="color:${s.color}">${esc(s.name)}${s.to && s.to !== s.name ? `<span class="to"> → ${esc(s.to)}</span>` : ''}</span>${how}<span class="said">${esc(text)}</span>`;
-    // the name is a way in: their card, ready to answer this very line
-    const who = el.querySelector('.who') as HTMLElement | null;
-    if (who && s.onWho) { const go = s.onWho; who.onclick = (e) => { e.stopPropagation(); go(); }; }
-    el.dataset.tone = s.emotion;
-    el.classList.add('show');
-  }
+  /** what's being said, and by whom (subtitles.ts) */
+  subs = new Subtitles($('subs'));
+  subtitle(s: Caption | null) { this.subs.show(s && { ...s, met: this.met.has(s.name) }); }
 
   placard(p: { url: string; domain: string; at: THREE.Vector3 } | null) {
     this.pinned = this.pinned.filter((x) => x.el.id !== 'placard');

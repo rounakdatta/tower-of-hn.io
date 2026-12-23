@@ -145,10 +145,17 @@
   #subs { position:fixed; left:50%; bottom:calc(8.5vh + 22px); transform:translateX(-50%); width:min(880px, 92vw); text-align:center; z-index:3; pointer-events:none;
           opacity:0; transition:opacity .25s, translate .2s ease; font-size:clamp(16px, 2.1vw, 21px); line-height:1.42; text-shadow:0 2px 6px rgba(0,0,0,.9), 0 0 24px rgba(0,0,0,.7) }
   #subs.show { opacity:1 }
+  #subs .said { text-wrap:balance }
   #subs .who { font-weight:700; margin-right:.55em; letter-spacing:.2px }
-  #subs .said { color:#f6f2ea; transition:color .4s }
-  #subs[data-tone="angry"] .said { color:#ffe0d6; text-shadow:0 0 22px rgba(255,90,50,.28), 0 1px 3px rgba(0,0,0,.85) }
+  /* a line at a time, each word lit as it's said */
+  #subs .ln { display:none } #subs .ln.on { display:inline }
+  #subs .said i { font-style:normal; color:rgba(246,242,234,.5); transition:color .14s } #subs .said i.on { color:#f9f5ee }
+  #subs[data-tone="angry"] .said i.on { color:#ffe0d6; text-shadow:0 0 22px rgba(255,90,50,.28), 0 1px 3px rgba(0,0,0,.85) }
   #subs .to { color:#b9b2a6; font-weight:500 }
+  /* under the words, the picture darkens toward the bottom, as a film's does: white on white hair can't be read */
+  #lbb::before { content:''; position:absolute; left:0; right:0; bottom:100%; height:max(210px, 30vh); opacity:0; transition:opacity .3s;
+    background:linear-gradient(to top, rgba(6,4,3,.74), rgba(6,4,3,.6) 34%, rgba(6,4,3,.24) 70%, transparent) }
+  body:has(#subs.show:not(.beside)) #lbb::before { opacity:1 }
   body:not([data-mode="table"]) #subs { bottom:calc(124px + env(safe-area-inset-bottom)); font-size:15.5px; width:min(760px, 92vw) }
   @media (max-width: 699px) {
     /* a phone's bottom: the button at the edge, three lines of subtitle above it, the hint up under the title bar */
@@ -278,6 +285,12 @@
      it; while a drag holds the conversation, the caption (the words from before the drag) goes */
   body:has(#timeline:is([data-state="open"], [data-state="drag"]):not([data-card="off"])) #subs { translate:0 -86px }
   body.scrubbing #subs { opacity:0 }
+  /* beside whoever is talking (subtitles.ts): their name, how they're saying it, then the words, over a soft shade of its own */
+  body #subs.beside { left:0 !important; top:0; bottom:auto !important; width:max-content; max-width:min(352px, 27vw); text-align:left; font-size:clamp(16px, 1.35vw, 20px); line-height:1.4; translate:none !important }
+  body #subs.beside.left { text-align:right } body #subs.beside.above { text-align:center }
+  #subs.beside::before { content:''; position:absolute; inset:-44px -60px; z-index:-1; background:radial-gradient(50% 50%, rgba(9,6,5,.56), rgba(9,6,5,.4) 45%, rgba(9,6,5,.14) 76%, transparent) }
+  #subs.beside .who { margin-right:.5em; font-size:.9em } #subs.beside.left .how { margin-right:0 }
+  #subs.beside .said { display:block; margin-top:.1em }
   /* (FLOOR_TIMELINE) on foot in a building the floor's line is there too, on the bar it has at a table: the bottom bar comes
      up under it (on a phone too: on foot there are no pills in it), and what sits at the bottom on foot steps up over it */
   body.floorline[data-mode="floor"] #lbb { height:8.5vh }

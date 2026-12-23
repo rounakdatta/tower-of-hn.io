@@ -19,13 +19,17 @@ export class Rig {
   shake(amp: number, dur: number) { this.jolt = { amp, t: 0, dur }; }
   constructor(public camera: THREE.PerspectiveCamera) {}
 
+  // (a cut or a glide takes the camera from whatever flight it was on. It used not to: sit down while the camera was still
+  // crossing the hall, and it finished that flight while your table's first shots went by unseen)
   cut(p: THREE.Vector3, t: THREE.Vector3, drift = 0.18) {
+    this.route = null;
     this.pos.copy(p); this.target.copy(t); this.dur = 0;
     this.drift.copy(t).sub(p).normalize().multiplyScalar(drift);   // dolly in slowly
     this.driftT = 0;
   }
 
   glide(p: THREE.Vector3, t: THREE.Vector3, dur: number, now: number, drift = 0, arc = 1) {
+    this.route = null;
     this.arc = arc;
     this.from.p.copy(this.pos); this.from.t.copy(this.target);
     this.to.p.copy(p); this.to.t.copy(t);
@@ -34,8 +38,6 @@ export class Rig {
   }
 
   busy(now: number) { return (this.dur > 0 && now - this.t0 < this.dur) || !!this.route; }
-  /** Drop any flight or glide under way (its end isn't run): the next cut is where the camera is. */
-  halt() { this.route = null; this.dur = 0; }
 
   /**
    * One continuous flight through several points (a centripetal Catmull-Rom spline: no stop and no kink at any

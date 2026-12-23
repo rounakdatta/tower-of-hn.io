@@ -218,6 +218,7 @@ export class Performer {
       const i = this.ix(seat.name), t = this.crowd.target(i);
       if (!t || i < 0 || this.crowd.isWalking(i)) continue;
       this.crowd.active.add(i);                         // (someone who just walked over joins in)
+      this.lens = i === ci ? o.cam ?? null : null;
       // everyone starts the frame as a calm listener, turned to whoever has the floor
       relax(t);
       // idle life: now and then a small private smile, a brow that lifts at something, never in step with anyone
@@ -260,6 +261,22 @@ export class Performer {
     }
   }
 
+  /** the lens, while the one being moved is in shot */
+  private lens: THREE.Vector3 | null = null;
+  /** How far round someone's face really gets for a point `total` to their side (radians): shoulders, then neck, then the
+   *  eyes do the rest */
+  private static reach(total: number) { const turn = clamp(total * 0.55, -0.85, 0.85); return turn + clamp(total - turn, -1.1, 1.1); }
+  /** Whether turning to `at` keeps their face where the lens can see it. People in shot stay open to it, as actors do: a
+   *  glance at someone behind their shoulder would leave us looking at the back of a head */
+  private open(i: number, at: THREE.Vector3) {
+    if (!this.lens) return true;
+    const d = this.crowd.yawTo(i, this.lens) - Performer.reach(this.crowd.yawTo(i, at));
+    return Math.abs(Math.atan2(Math.sin(d), Math.cos(d))) < 1;
+  }
+  /** Where the one who says this has their face for most of it, from how they're sat (radians): on whoever they answer.
+   *  Null: nobody in particular. */
+  toward(p: Plan) { const h = p.S >= 0 ? this.headOf(p, this.hTmp) : null; return h ? Performer.reach(this.crowd.yawTo(p.S, h)) : null; }
+
   /** Turned to a point: the shoulders `body` of the way, the head the rest */
   private look(i: number, t: Expr, at: THREE.Vector3, body: number) {
     const total = this.crowd.yawTo(i, at);
@@ -274,7 +291,7 @@ export class Performer {
     const id = (live.turn.id % 9973) + clipNo * 31, roll = (salt: number, n = ph) => dice(id + n * 7.7 + salt), first = clipNo === 0 && ph === 0, last = clipNo === live.side.clips.length - 1 && ph >= sp.phrases.length - 1;
     // a long answer is for the whole table: now and then a phrase goes to someone else here
     let h = to;
-    if (!first && !last && roll(1) < 0.24) for (let n = 0, m = this.spot.seats.length, o = Math.floor(roll(2) * m); n < m; n++) { const j = this.ix(this.spot.seats[(o + n) % m].name); if (j >= 0 && j !== i && j !== plan.A) { h = this.crowd.headPos(j, this.hTmp); break; } }
+    if (!first && !last && roll(1) < 0.24) for (let n = 0, m = this.spot.seats.length, o = Math.floor(roll(2) * m); n < m; n++) { const j = this.ix(this.spot.seats[(o + n) % m].name); if (j >= 0 && j !== i && j !== plan.A && this.open(i, this.crowd.headPos(j, this.hTmp))) { h = this.hTmp; break; } }
     t.nod = 0;
     if (h) this.look(i, t, h, 0.55); else { const total = Math.sin(at * 0.35 + i) * 0.45; t.turn = total * 0.55; t.yaw = total - t.turn; }
     const alive = at > plan.start - 0.1 && at < plan.end ? 1 : 0;
@@ -365,7 +382,7 @@ export class Performer {
         if (u < len) t.nod += 0.42 * Math.sin((2 * Math.PI * u) / 0.42) * (1 - 0.3 * u);
       }
       // eyes drift to whoever it's being said to, and all of them go there when it stings
-      if (to && !mine && ((ST === 'retort' && k > 0.5 && k < 1.9) || dice(Math.floor(at * 0.4 + i * 0.61) + i * 11) < 0.14)) { t.nod = 0; this.look(i, t, to, 0.2); }
+      if (to && !mine && ((ST === 'retort' && k > 0.5 && k < 1.9) || dice(Math.floor(at * 0.4 + i * 0.61) + i * 11) < 0.14) && this.open(i, to)) { t.nod = 0; this.look(i, t, to, 0.2); }
       if (ST === 'retort' && k > 0.4) {
         // a comeback lands: its target is stung; everyone else goes "oooh" (brows up, a half smile, back in their seats)
         if (mine) { t.brow = -0.1; t.browIn = -0.75; t.lidTilt = 0.5; t.flush = 0.35; t.smile = -0.25; t.press = 0.6; t.lean = -0.18; }
