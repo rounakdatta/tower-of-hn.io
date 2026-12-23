@@ -37,34 +37,43 @@ export class UI {
   mode(m: 'tower' | 'floor' | 'table') {
     document.body.dataset.mode = m;
     if (m !== 'floor') { $('card').classList.remove('go'); this.titled = 0; }      // (sat down, or left: the floor's name with it)
+    this.standing();
   }
 
   live(text: string) { $('live').textContent = text; }
   /** The floor's name, big, over the hall as you land. While it's up (the card's animation, index.html) no sign and no
    *  caption goes under it: the first words said used to be written straight through it. */
-  card(kicker: string, title: string, now: number) {
+  card(kicker: string, title: string) {
     const c = $('card');
     c.innerHTML = `<div class="k">${esc(kicker)}</div><div class="t">${esc(title)}</div>`;
-    c.classList.remove('go');
-    const w = c.offsetWidth, h = c.offsetHeight;          // (reading them also starts the animation afresh)
-    this.title = { x: (innerWidth - w) / 2 - 14, y: innerHeight * 0.4 - h / 2 - 14, w: w + 28, h: h + 28 }; this.titled = now + 2.6;
-    c.classList.add('go');
+    c.classList.remove('go'); void c.offsetWidth; c.classList.add('go');      // (from its start)
+    this.titled = performance.now() + 2600;
+    this.standing();
+  }
+  /** Where the floor's name (until `titled`, in the page's own time, as its animation is: the scene's stands still in a tab
+   *  that's hidden) and a note are, for signs() to keep clear of: measured as they come up, and again when the window or
+   *  the screen changes under them. */
+  private standing() {
+    const c = $('card'), t = $('toast'), w = c.offsetWidth, h = c.offsetHeight;
+    this.title = { x: (innerWidth - w) / 2 - 14, y: innerHeight * 0.4 - h / 2 - 14, w: w + 28, h: h + 28 };
+    this.note = t.classList.contains('show') ? { x: t.offsetLeft - 4, y: t.offsetTop - 4, w: t.offsetWidth + 8, h: t.offsetHeight + 8 } : null;
   }
   private title: Box = { x: 0, y: 0, w: 0, h: 0 };
   private titled = 0;
-  private toastTimer = 0;
   private note: Box | null = null;
+  /** the window has changed size: what's measured is measured again */
+  resized() { this.under = 0; this.standing(); this.subs.resized(); }
+  private toastTimer = 0;
   /** A short note at the top; with `act`, a note you can tap to go there (it stays a little longer). */
   toast(html: string, act?: () => void) {
-    const t = $('toast');
+    const t = $('toast'), gone = () => { t.classList.remove('show'); this.note = null; };
     t.innerHTML = act ? `${html} <span class="go">→</span>` : html;
     t.classList.toggle('act', !!act);
-    t.onclick = act ? (e) => { e.stopPropagation(); t.classList.remove('show'); this.note = null; act(); } : null;
+    t.onclick = act ? (e) => { e.stopPropagation(); gone(); act(); } : null;
     t.classList.add('show');
-    const b = t.getBoundingClientRect();
-    this.note = { x: b.x - 4, y: b.y - 4, w: b.width + 8, h: b.height + 14 };      // (no table's sign under it meanwhile: signs())
+    this.standing();
     clearTimeout(this.toastTimer);
-    this.toastTimer = window.setTimeout(() => { t.classList.remove('show'); this.note = null; }, act ? 6000 : 3600);
+    this.toastTimer = window.setTimeout(gone, act ? 6000 : 3600);
   }
   flash() { const f = $('fade'); f.classList.remove('go'); void f.offsetWidth; f.classList.add('go'); }
   hint(text: string) { $('hint').textContent = text; }
@@ -259,7 +268,7 @@ export class UI {
   /** where the title bar ends (signs stay under it) and where the map is (they wait beside it: it's glass, and words
    *  under it show through), measured when the window's size changes */
   private under = 0; private sized = ''; private map = { x: 0, y: 0, w: 0, h: 0 };
-  signs(you: THREE.Vector3, focus: TableSpot | null, speaking: (s: TableSpot) => Line | null, now: number) {
+  signs(you: THREE.Vector3, focus: TableSpot | null, speaking: (s: TableSpot) => Line | null) {
     const data = this.signData;
     if (!data || !this.labelsOn || !this.camera) { this.rects.length = 0; return; }
     // (the viewport read once: on a phone, reading it after a write to the page makes the browser lay the page out again,
@@ -282,7 +291,7 @@ export class UI {
     }
     this.cand.sort((p, q) => p.d - q.d);
     this.rects.length = 0;
-    if (now < this.titled) this.rects.push(this.title);
+    if (performance.now() < this.titled) this.rects.push(this.title);
     if (this.note) this.rects.push(this.note);
     let used = 0;
     // (a building's whole floor can be in view: a few more than fit are tried, the nearest first, and the rest wait)

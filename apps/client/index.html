@@ -309,8 +309,8 @@
   body.floorline[data-mode="floor"] #hint { bottom:calc(8.5vh / 2 - 9px) }
   /* the caption stands on the button while that's up. A phone on its side has no height to spare: on the line, then. One
      held upright has plenty: over where the button goes, there or not, so the words never move as it comes and goes */
-  @media (max-height: 500px) { body.floorline[data-mode="floor"] #subs { bottom:calc(8.5vh + 12px + env(safe-area-inset-bottom) / 2) } }
   @media (max-width: 699px) { body.floorline[data-mode="floor"] #subs { bottom:calc(8.5vh + 72px + env(safe-area-inset-bottom) / 2) } }
+  @media (max-height: 500px) { body.floorline[data-mode="floor"] #subs { bottom:calc(8.5vh + 12px + env(safe-area-inset-bottom) / 2) } }
   /* (while the line's card is up the button isn't, and the card has a step of its own: both, on a phone on its side, put
      the words across the speaker's face) */
   body.floorline[data-mode="floor"]:has(#sitdown.show):not(:has(.tl[data-state="open"]:not([data-card="off"]))) #subs { bottom:calc(8.5vh + 72px + env(safe-area-inset-bottom) / 2) }

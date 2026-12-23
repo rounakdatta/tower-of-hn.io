@@ -146,10 +146,10 @@ test('a table with nobody left to hear isn\'t silent for ever: the next is waite
   expect(next.from - said[0].to).toBeGreaterThan(13); expect(next.from - said[0].to).toBeLessThan(19);
 });
 
-test('a table whose last words can\'t be fetched isn\'t the end of the evening: on to the next', async ({ page }) => {
+for (const [what, size] of [['', 2], [', nor when whoever is left has no voice', 3]] as const) test(`a table where somebody's words can't be fetched isn't the end of the evening: on to the next${what}`, async ({ page }) => {
   const { tables, all } = await written(page), voiced = new Map(all.map((u) => [u.id, u.v]));
-  const k = tables.findIndex((t) => t.length === 2 && voiced.get(t[0]) && voiced.get(t[1])), at = tables[k];
-  await busy(page, () => 'voiced');
+  const k = tables.findIndex((t) => t.length === size && voiced.get(t[0]) && voiced.get(t[1])), at = tables[k];
+  await busy(page, (_, id) => (id === at[2] ? 'mute' : 'voiced'));
   let tried = 0; await page.route((u) => u.pathname.endsWith(voiced.get(at[1])![0]), async (r) => { tried++; await r.fulfill({ status: 404, body: '' }); });
   await step(page, 180);
   await call(page, 'sit', k);

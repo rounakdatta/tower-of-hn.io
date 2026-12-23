@@ -97,7 +97,10 @@ test('the floor\'s name comes up as you land, and nothing is written through it:
     for (let n = 0; n < 900 && !card.classList.contains('go'); n++) { t.frame(1 / 30, false); if (n % 5 === 4) await new Promise((r) => setTimeout(r)); }
     for (const a of card.getAnimations()) { a.pause(); a.currentTime = 1000; }                // (where it rests)
     const c = card.getBoundingClientRect(), on = (e: Element) => { const r = e.getBoundingClientRect(); return r.left < c.right && r.right > c.left && r.top < c.bottom && r.bottom > c.top; };
+    const came = performance.now(); let still = 0;
     for (let n = 1; n <= 240; n++) {
+      // (it's up for as long as its animation is, however little has happened in the hall meanwhile)
+      if (n === 45) { still = performance.now() - came; await new Promise((r) => setTimeout(r, 2700 - still)); }
       t.frame(1 / 30, false);
       const at = n / 30, said = subs.classList.contains('show'), now = `${t.saying()?.id} ${subs.textContent} ${t.caption().line}`;
       if (now !== line) { line = now; began = at; } else if (!spot && t.caption().spot && at - began > 1) moved.push(`${at.toFixed(1)} s, ${(at - began).toFixed(1)} s into it`);
@@ -106,10 +109,11 @@ test('the floor\'s name comes up as you land, and nothing is written through it:
       await new Promise((r) => setTimeout(r));
       seen.push({ at, sign: [...document.querySelectorAll('#labels .tlabel.on')].some(on), words: said && on(subs), said });
     }
-    return { name: card.textContent, tall: c.height, seen, moved };
+    return { name: card.textContent, tall: c.height, seen, moved, still };
   });
   expect(got.name).toContain('1Password'); expect(got.tall).toBeGreaterThan(40);
-  const up = got.seen.filter((s) => s.at < 2.5), gone = got.seen.filter((s) => s.at > 3);
+  expect(got.still, 'looked at while it was up').toBeLessThan(2400);
+  const up = got.seen.filter((s) => s.at < 1.45), gone = got.seen.filter((s) => s.at > 1.5 && s.at < 2.6);
   expect(up.some((s) => s.said), 'somebody is talking already').toBe(true);
   expect(up.filter((s) => s.sign || s.words)).toEqual([]);
   expect(gone.some((s) => s.sign || s.words), 'that\'s where they go').toBe(true);
@@ -612,6 +616,21 @@ test('a quote: the name by a face is the name of whoever has that face; on foot 
   expect(foot.every((r) => r.mouth === r.by), 'whoever is quoting reads it out').toBe(true);
   await call(page, 'sit'); await step(page, 60);
   expect(check(await lines(90), 'at a table').some((r) => r.mouth === r.who), 'the one quoted says it again').toBe(true);
+  // paused, and moved along: the words are there to read, with the same name as they'd have if they were being said
+  await page.keyboard.press(' '); await step(page, 3);
+  await page.getByRole('slider', { name: /timeline/ }).focus();
+  const read: { by: string; who?: string; here: boolean; name: string; also: string }[] = [];
+  for (let k = 0; k < 10; k++) {
+    await page.keyboard.press('ArrowRight'); await page.waitForTimeout(450); await step(page, 2);
+    const r = await page.evaluate(() => {
+      const t = (window as unknown as { __tohn: T }).__tohn, u = t.turns()[t.position().k], el = document.querySelector('#subs.show .who');
+      return el && { id: u.id as number, by: u.by as string, here: t.heads().filter((h: { table: boolean }) => h.table).map((h: { name: string }) => h.name) as string[], name: el.firstChild!.textContent!, also: el.querySelector('.to')?.textContent?.trim() ?? '' };
+    });
+    if (r) read.push({ by: r.by, who: answers.get(r.id), here: r.here.includes(answers.get(r.id) ?? ''), name: r.name, also: r.also });
+  }
+  const quoted = read.filter((r) => r.who && r.who !== r.by);
+  expect(quoted.some((r) => !r.here), 'somebody quoted who isn\'t at the table').toBe(true);
+  expect(quoted.filter((r) => (r.here ? r.name !== r.who || r.also : r.name !== r.by || r.also !== `quoting ${r.who}`)), 'paused').toEqual([]);
 });
 
 test('a link someone brings up floats over their hair, not across their face, however close the lens is', async ({ page }) => {
@@ -648,6 +667,8 @@ test('a note has its place to itself: no table\'s sign shows through it', async 
     await (test.info().project.use.hasTouch ? b.tap() : b.click());
     await until(page, 'all of it', (t) => !t.hearing(), null, 60);
     await expect(page.locator('#toast')).toHaveText(`That’s all ${who} said here. Everyone again`);
+    // (the window made narrower while it's up: it's somewhere else then)
+    if (who === 'pishpash' && !test.info().project.use.hasTouch) await page.setViewportSize({ width: 900, height: 720 });
     const got = await page.evaluate(() => {
       const t = (window as unknown as { __tohn: T }).__tohn, note = document.getElementById('toast')!, out = { frames: 0, under: [] as string[] };
       for (let i = 0; i < 60 && note.classList.contains('show'); i++, out.frames++) {
@@ -662,9 +683,9 @@ test('a note has its place to itself: no table\'s sign shows through it', async 
   }
 });
 
-test('on a phone on its side, the first time you come: the words are never across the face of whoever says them, or under the map', async ({ page }) => {
+for (const [width, height] of [[844, 390], [667, 375]]) test(`on a phone on its side (${width} × ${height}), the first time you come: the words are never across the face of whoever says them, or under the map`, async ({ page }) => {
   test.skip(!test.info().project.use.hasTouch, 'a phone');
-  await page.setViewportSize({ width: 844, height: 390 });
+  await page.setViewportSize({ width, height });
   await page.route((u) => u.pathname.endsWith('/onepassword/live/head.json'), async (r) => {
     const head = await (await r.fetch()).json(); head.stories[head.tower[0]][0] = 'Ask HN: What would you have to see before you moved every password you have to somewhere else?';
     await r.fulfill({ json: head });

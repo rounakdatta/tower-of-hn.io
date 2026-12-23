@@ -32,13 +32,14 @@ export class Subtitles {
   /** beside someone: where (0: under everything), in px, how big it is, and for how long that hasn't worked */
   private spot: Spot = 0;
   private x = 0; private y = 0;
-  private w = 0; private h = 0; private wide = 0;
+  private w = 0; private h = 0; private wide = 0; private tall = 0;
   private bad = 0;
   /** how long this line has been up (s) */
   private up = 0;
   private tf = '';
 
-  constructor(private el: HTMLElement) {}
+  private el: HTMLElement;
+  constructor(el: HTMLElement) { this.el = el; }
 
   show(s: Caption | null) {
     const el = this.el;
@@ -86,36 +87,43 @@ export class Subtitles {
     this.up += dt;
     if (!this.spot && (!this.clip || (this.up > READING && !cut))) return;
     if (!head || !this.clip || innerWidth < WIDE || innerWidth < innerHeight * 1.15) { if (this.spot) this.under(); return; }
-    if (!this.w) {
+    const fresh = !this.w;                                 // (a line that has just come up)
+    if (fresh) {
       // (measured as it would be there: once a line)
       if (!this.spot) { el.classList.add('beside'); this.w = el.offsetWidth; this.h = el.offsetHeight; el.classList.remove('beside'); } else { this.w = el.offsetWidth; this.h = el.offsetHeight; }
       // (the edge by their face stays where it is, however long the next line)
       if (this.spot) this.x += (this.wide - this.w) * (leftOf(this.spot) ? 1 : this.spot === 5 ? 0.5 : 0);
-      this.wide = this.w;
+      if (this.spot === 5) this.y += this.tall - this.h;
+      this.wide = this.w; this.tall = this.h;
     }
-    const p = besideHead(this.w, this.h, head, others, safe, this.spot, signs), was = this.spot, lost = !p || (!!was && p.spot !== was);
-    this.bad = lost ? this.bad + dt : 0;
-    // a place is kept until it hasn't worked for a moment: a head going past is no reason to jump
-    if (!lost || !was || cut || this.bad >= 0.45) {
-      if (!p) { if (was) this.under(); return; }
-      this.bad = 0;
-      if (!was || cut || p.spot !== was) {
-        this.spot = p.spot; this.x = p.x; this.y = p.y;
-        el.classList.add('beside'); el.classList.toggle('left', leftOf(p.spot)); el.classList.toggle('above', p.spot === 5);
-      } else {
-        // it goes with them, but doesn't fidget: small movements of a head leave it where it is
-        const dx = p.x - this.x, dy = p.y - this.y, far = Math.hypot(dx, dy), k = far > 14 ? Math.min(1, dt * 5) * (1 - 14 / far) : 0;
-        this.x += dx * k; this.y += dy * k;
-      }
+    const p = besideHead(this.w, this.h, head, others, safe, this.spot, signs), was = this.spot;
+    this.bad = p && (!was || p.spot === was) ? 0 : this.bad + dt;
+    // a place is kept until it hasn't worked for a moment (a head going past is no reason to jump), but new words go straight
+    // to theirs: whoever has just started may be on the other side of them
+    const free = !was || cut || fresh || this.bad >= 0.45;
+    if (!p && free) { if (was) this.under(); return; }
+    if (p && (cut || (free && p.spot !== was))) this.take(p);
+    else if (p && p.spot === was) {
+      // it goes with them, but doesn't fidget: small movements of a head leave it where it is
+      const dx = p.x - this.x, dy = p.y - this.y, far = Math.hypot(dx, dy), k = far > 14 ? Math.min(1, dt * 5) * (1 - 14 / far) : 0;
+      this.x += dx * k; this.y += dy * k;
     }
-    // (it may be behind them as the picture moves, or ahead; into their face, never)
+    // (it may be behind them as the picture moves, or ahead; into their face, never; and pushed out of the picture by it, it's
+    // somewhere else at once)
     const near = head.r + 6;
     if (this.spot === 5) this.y = Math.min(this.y, head.y - near - this.h);
     else if (leftOf(this.spot)) this.x = Math.min(this.x, head.x - near - this.w);
     else this.x = Math.max(this.x, head.x + near);
+    if (this.x < safe.x - 20 || this.x + this.w > safe.x + safe.w + 20 || this.y < safe.y - 20) { if (!p) { this.under(); return; } this.take(p); }
     const tf = `translate(${Math.round(this.x)}px, ${Math.round(this.y)}px)`;
     if (tf !== this.tf) { this.tf = tf; el.style.transform = tf; }
   }
+  private take(p: { spot: Spot; x: number; y: number }) {
+    this.spot = p.spot; this.x = p.x; this.y = p.y; this.bad = 0;
+    this.el.classList.add('beside'); this.el.classList.toggle('left', leftOf(p.spot)); this.el.classList.toggle('above', p.spot === 5);
+  }
+  /** the window has changed size: the words with it */
+  resized() { this.w = 0; }
   private under() {
     this.spot = 0; this.w = 0; this.bad = 0; this.tf = '';
     this.el.classList.remove('beside', 'left', 'above'); this.el.style.transform = '';

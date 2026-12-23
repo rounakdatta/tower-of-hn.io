@@ -308,11 +308,11 @@ export class Director {
           if (!this.waitSince) this.waitSince = now;
           const quiet = now - this.waitSince, on = this.turnIdx + 1, n = turns.length;
           let to = -1;
-          // the rest of a comment never came; its words are slow to arrive, and somebody else's are here (or it was the last);
+          // the rest of a comment never came; its words are slow to arrive, and somebody else's are here (or won't arrive);
           // or it has no voice yet, and somebody further on has. If nobody has, each is waited for: the first for as long as
           // a voice can take, and once none came, a beat (the table used to be silent for ever)
           if (this.clipsDone) { if (quiet > MORE) to = on; }
-          else if (turn.v) { if ((quiet > 4 && turns.slice(on, on + 3).some((u) => this.ready.has(u.id))) || (on === n && quiet > MORE)) to = on; }
+          else if (turn.v) { if (quiet > MORE || (quiet > 4 && turns.slice(on, on + 3).some((u) => this.ready.has(u.id)))) to = on; }
           else {
             to = goOn(this.turnIdx, n, quiet, this.sync.coming, (i) => i + 1, (i) => !!turns[i].v && !this.skipIds.has(turns[i].id));
             if (to === n) to = quiet > (this.sync.coming ? MORE : BEAT) ? on : -1;
@@ -935,7 +935,10 @@ export class Director {
       // paused, it stays paused, but on the comment you chose: its words are there to read, ready for Play
       this.paused = true;
       const r = this.ready.get(turns[k].id), c = r?.side.clips[0];
-      if (c) this.ui.subtitle({ name: c.who, text: c.t, color: '#e8dccb', emotion: r!.side.emotion, stance: r!.side.stance, intensity: r!.side.intensity, you: this.isMe(c.who), onWho: () => this.onWho(c.who) });
+      if (c) {
+        const by = turns[k].by, { name, quoting } = sayer(c, by, this.crowd.people[this.personFor(c.who, by)]?.name);
+        this.ui.subtitle({ name, quoting, text: c.t, color: '#e8dccb', emotion: r!.side.emotion, stance: r!.side.stance, intensity: r!.side.intensity, you: this.isMe(name), onWho: () => this.onWho(name) });
+      }
     }
     this.cursor = this.audio.now() + 0.03;
     this.seeking = now;
