@@ -1,0 +1,70 @@
+// Driving the room's page for its tests: the scene's clock stepped by hand (?record&manual), the hooks it leaves on
+// window.__tohn, and the floor's line dragged as a hand drags it (the mouse; on a phone, a finger through the browser's
+// own touch input).
+import { test, expect, type Page } from '@playwright/test';
+// @ts-expect-error (a plain module, shared with the server)
+import { ensure } from './fixtures.mjs';
+
+export type Fx = { name: string; sid: number; root: number; people: number };
+export const FX: Record<string, Fx> = ensure();
+export const PLAY = 'crowd,floor,stream,cue,quick';
+export type W = { __ready: boolean; __tohn: Record<string, (...a: unknown[]) => unknown> };
+export const step = (page: Page, n: number, dt = 1 / 30) => page.evaluate(([n, dt]) => { for (let k = 0; k < n; k++) (window as unknown as W).__tohn.frame(dt, false); }, [n, dt] as const);
+export const call = <T>(page: Page, fn: string, ...a: unknown[]) => page.evaluate(([fn, a]) => (window as unknown as W).__tohn[fn as string](...(a as unknown[])), [fn, a] as const) as Promise<T>;
+export interface Floor { on: boolean; R: number; height: number; clip: number; revealed: boolean; t: number; end: number; u: number; tables: number; people: number; here: number; said: number; by: string | null; playing: boolean; mode: string; line: boolean; band: [number, number] | null; valuetext: string }
+
+export async function enter(page: Page, fx: string, extra = '') {
+  await page.goto(`/?record&manual&webgl&data=/fx/${fx}/live/&play=${PLAY}${extra}`);
+  await page.waitForFunction(() => (window as unknown as W).__ready === true);
+  await page.evaluate(() => (window as unknown as W).__tohn.enter(0));
+  await page.waitForFunction(() => (window as unknown as W).__tohn.mode() === 'floor');
+  await step(page, 180);                                   // the flight in, through the glass, and the walls drawing back
+}
+export const floor = (page: Page) => call<Floor>(page, 'floor');
+export const slider = (page: Page) => page.getByRole('slider', { name: /^Floor timeline/ });
+/** where x% of the line is on screen (just above it: on a phone the strip reaches down over the pills) */
+export async function at(page: Page, f: number) {
+  const track = (await page.locator('#timeline .tl-track').boundingBox())!;
+  return { x: track.x + track.width * f, y: track.y - 8 };
+}
+/** A drag along the line as the device makes one: the mouse on a desktop; on a phone, a finger through the browser's own
+ *  touch input (CDP), which takes the path a real one does (touch-action, capture, the pointer events it makes). */
+export async function drag(page: Page, from: number, to: number, steps = 12, frames = 3) {
+  const a = await at(page, from), b = await at(page, to), touch = !!test.info().project.use.hasTouch;
+  const pts = Array.from({ length: steps }, (_, s) => ({ x: a.x + ((b.x - a.x) * (s + 1)) / steps, y: a.y }));
+  if (!touch) {
+    await page.mouse.move(a.x, a.y - 30); await page.mouse.move(a.x, a.y);
+    await page.mouse.down();
+    for (const p of pts) { await page.mouse.move(p.x, p.y); if (frames) await step(page, frames); }
+    return { up: () => page.mouse.up(), to: async (f: number) => { const c = await at(page, f); await page.mouse.move(c.x, c.y); } };
+  }
+  const cdp = await page.context().newCDPSession(page);
+  const touchAt = (type: 'touchStart' | 'touchMove' | 'touchEnd', x: number, y: number) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y, id: 1 }] });
+  // (a first touch on the bare line only raises it: lift, then take hold)
+  await touchAt('touchStart', a.x, a.y); await touchAt('touchEnd', a.x, a.y); await page.waitForTimeout(60);
+  await touchAt('touchStart', a.x, a.y);
+  for (const p of pts) { await touchAt('touchMove', p.x, p.y); if (frames) await step(page, frames); }
+  let last = pts[pts.length - 1];
+  return { up: () => touchAt('touchEnd', last.x, last.y), to: async (f: number) => { const c = await at(page, f); last = c; await touchAt('touchMove', c.x, c.y); } };
+}
+/** the room settled on its moment: fades and lamps done easing */
+export const settle = (page: Page) => step(page, 75);
+/** the room as shown against the room the clock gives for the same moment, from scratch (settled: the lamps too, once
+ *  they've finished easing) */
+export const same = async (page: Page, why: string, settled = true) => {
+  const [live, fresh] = await page.evaluate((s) => { const t = (window as unknown as W).__tohn; return [t.floorHash(false, s), t.floorHash(true, s)] as string[]; }, settled);
+  expect(live, why).toBe(fresh);
+  return live;
+};
+/** What's on the screen itself, without the words over it: how many colours, and how much of it is just one of them. (A
+ *  room can be all there, lit and talking, and be drawn somewhere nobody sees: only a photograph of the screen tells.) */
+export async function look(page: Page) {
+  const png = (await page.screenshot({ style: 'body > :not(canvas) { visibility: hidden !important }' })).toString('base64');
+  return page.evaluate(async (png) => {
+    const img = await createImageBitmap(new Blob([Uint8Array.from(atob(png), (c) => c.charCodeAt(0))], { type: 'image/png' })), c = new OffscreenCanvas(img.width, img.height).getContext('2d')!;
+    c.drawImage(img, 0, 0);
+    const d = c.getImageData(0, 0, img.width, img.height).data, n = new Map<number, number>();
+    for (let i = 0; i < d.length; i += 4) { const k = ((d[i] >> 3) << 10) | ((d[i + 1] >> 3) << 5) | (d[i + 2] >> 3); n.set(k, (n.get(k) ?? 0) + 1); }
+    return { colours: n.size, most: Math.max(...n.values()) / (d.length / 4) };
+  }, png);
+}

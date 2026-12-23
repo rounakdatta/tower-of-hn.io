@@ -3,61 +3,8 @@
 // tables open and light, every count is the clock's; any path through the line lands on the same room as going there
 // directly; letting go plays the floor's narration from there, in the order the comments were written. Chromium, the
 // scene's clock stepped by hand; the line is driven with the real mouse, keys and touch input.
-import { test, expect, type Page } from '@playwright/test';
-// @ts-expect-error (a plain module, shared with the server)
-import { ensure } from './room/fixtures.mjs';
-
-type Fx = { name: string; sid: number; root: number; people: number };
-const FX: Record<string, Fx> = ensure();
-const PLAY = 'crowd,floor,stream,cue,quick';
-type W = { __ready: boolean; __tohn: Record<string, (...a: unknown[]) => unknown> };
-const step = (page: Page, n: number, dt = 1 / 30) => page.evaluate(([n, dt]) => { for (let k = 0; k < n; k++) (window as unknown as W).__tohn.frame(dt, false); }, [n, dt] as const);
-const call = <T>(page: Page, fn: string, ...a: unknown[]) => page.evaluate(([fn, a]) => (window as unknown as W).__tohn[fn as string](...(a as unknown[])), [fn, a] as const) as Promise<T>;
-interface Floor { on: boolean; R: number; height: number; clip: number; revealed: boolean; t: number; end: number; u: number; tables: number; people: number; here: number; said: number; by: string | null; playing: boolean; mode: string; line: boolean; band: [number, number] | null; valuetext: string }
-
-async function enter(page: Page, fx: string, extra = '') {
-  await page.goto(`/?record&manual&webgl&data=/fx/${fx}/live/&play=${PLAY}${extra}`);
-  await page.waitForFunction(() => (window as unknown as W).__ready === true);
-  await page.evaluate(() => (window as unknown as W).__tohn.enter(0));
-  await page.waitForFunction(() => (window as unknown as W).__tohn.mode() === 'floor');
-  await step(page, 180);                                   // the flight in, through the glass, and the walls drawing back
-}
-const floor = (page: Page) => call<Floor>(page, 'floor');
-const slider = (page: Page) => page.getByRole('slider', { name: /^Floor timeline/ });
-/** where x% of the line is on screen (just above it: on a phone the strip reaches down over the pills) */
-async function at(page: Page, f: number) {
-  const track = (await page.locator('#timeline .tl-track').boundingBox())!;
-  return { x: track.x + track.width * f, y: track.y - 8 };
-}
-/** A drag along the line as the device makes one: the mouse on a desktop; on a phone, a finger through the browser's own
- *  touch input (CDP), which takes the path a real one does (touch-action, capture, the pointer events it makes). */
-async function drag(page: Page, from: number, to: number, steps = 12, frames = 3) {
-  const a = await at(page, from), b = await at(page, to), touch = !!test.info().project.use.hasTouch;
-  const pts = Array.from({ length: steps }, (_, s) => ({ x: a.x + ((b.x - a.x) * (s + 1)) / steps, y: a.y }));
-  if (!touch) {
-    await page.mouse.move(a.x, a.y - 30); await page.mouse.move(a.x, a.y);
-    await page.mouse.down();
-    for (const p of pts) { await page.mouse.move(p.x, p.y); if (frames) await step(page, frames); }
-    return { up: () => page.mouse.up(), to: async (f: number) => { const c = await at(page, f); await page.mouse.move(c.x, c.y); } };
-  }
-  const cdp = await page.context().newCDPSession(page);
-  const touchAt = (type: 'touchStart' | 'touchMove' | 'touchEnd', x: number, y: number) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y, id: 1 }] });
-  // (a first touch on the bare line only raises it: lift, then take hold)
-  await touchAt('touchStart', a.x, a.y); await touchAt('touchEnd', a.x, a.y); await page.waitForTimeout(60);
-  await touchAt('touchStart', a.x, a.y);
-  for (const p of pts) { await touchAt('touchMove', p.x, p.y); if (frames) await step(page, frames); }
-  let last = pts[pts.length - 1];
-  return { up: () => touchAt('touchEnd', last.x, last.y), to: async (f: number) => { const c = await at(page, f); last = c; await touchAt('touchMove', c.x, c.y); } };
-}
-/** the room settled on its moment: fades and lamps done easing */
-const settle = (page: Page) => step(page, 75);
-/** the room as shown against the room the clock gives for the same moment, from scratch (settled: the lamps too, once
- *  they've finished easing) */
-const same = async (page: Page, why: string, settled = true) => {
-  const [live, fresh] = await page.evaluate((s) => { const t = (window as unknown as W).__tohn; return [t.floorHash(false, s), t.floorHash(true, s)] as string[]; }, settled);
-  expect(live, why).toBe(fresh);
-  return live;
-};
+import { test, expect } from '@playwright/test';
+import { PLAY, step, call, enter, floor, slider, at, drag, settle, same, type Floor, type W } from './room/drive.ts';
 
 test('the whole 1Password floor is one building: 58 tables, 356 people, every one placed, the walls drawn back to hold them', async ({ page }) => {
   await enter(page, 'onepassword');

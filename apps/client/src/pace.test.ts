@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { pause, startAt, tail, talking, type Feel } from './pace.ts';
+import { BREATH, lineEnd, pause, startAt, tail, talking, type Feel } from './pace.ts';
 
 const feel = (o: Partial<Feel> = {}): Feel => ({ E: 'mundane', I: 0.4, ST: 'inform', C: [], ...o });
 /** two seconds of voice, then `quiet` seconds of nothing, four words */
@@ -60,4 +60,13 @@ test('when two talk at once, whoever came in last has the floor', () => {
   assert.equal(talking([b, a], 1.8), b);
   assert.equal(talking([a, b], 3), b);
   assert.equal(talking([a, b], 5), null);
+});
+
+test('a line lasts to the next one of its comment: nobody has stopped speaking in a breath', () => {
+  // three lines, then the end of the comment; or more of it still on its way
+  let t = 5;
+  const lines = [2, 1.5, 3].map((d, k) => { const l = { start: t, end: lineEnd(t, d, k, 3, false) }; t += d + BREATH; return l; });
+  for (let at = 5; at < 5 + 2 + 1.5 + 3 + 2 * BREATH - 1e-6; at += 0.01) assert.ok(talking(lines, at), `someone is speaking at ${at.toFixed(2)}`);
+  assert.equal(talking(lines, 5 + 6.5 + 2 * BREATH + 1e-6), null, 'and is done with the last word');
+  assert.ok(lineEnd(0, 2, 2, 3, true) > lineEnd(0, 2, 2, 3, false), 'not done, if there is more to come');
 });

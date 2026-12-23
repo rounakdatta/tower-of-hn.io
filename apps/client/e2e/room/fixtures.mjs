@@ -3,9 +3,11 @@
 // was written, from HN's public Algolia index; no words), and
 // synthetic threads of 5, 50, 200, 800 and 3,000 commenters, shaped like HN's: one thread with about 40% of the
 // people, a long tail of small ones, 1-3 comments each, replies a few levels deep, comments thick in the first hours.
-// Every clip is the same short tone (tone.ogg): the tests hear when audio starts, not what it says.
+// Every clip is the same short tone (tone.ogg): the tests hear when audio starts, not what it says. Its caption is made up
+// (whose it is, which clip, then filler at a talking pace), with every sound's length as the voice sends it.
 //   node e2e/room/fixtures.mjs            (from apps/client; idempotent)
-import { mkdirSync, writeFileSync, readFileSync, existsSync, copyFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdirSync, writeFileSync, readFileSync, existsSync, copyFileSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -65,6 +67,25 @@ export function synthetic(n) {
   return { story: { id: S, title: `A thread of ${n.toLocaleString('en-US')} people`, url: 'https://example.com/', by: 'fixture', score: 100 + n, comments: tables.reduce((a, t) => a + t.turns.length, 0), time: 1795000000 }, rev: 1, epoch: 1, tables };
 }
 
+/** filler: words, and the sounds they're said with (stress marks and all) */
+const FILL = [['and', 'ænd'], ['so', 'sˈO'], ['it', 'ɪt'], ['goes', 'ɡˈOz'], ['with', 'wɪð'], ['every', 'ˈɛvɹi'], ['other', 'ˈʌðəɹ'], ['thing', 'θˈɪŋ'], ['here', 'hˈɪɹ'], ['to', 'tə'], ['say', 'sˈA'], ['for', 'fɔɹ'], ['a', 'ə'], ['moment', 'mˈOmənt'], ['about', 'əbˈWt']];
+const TICKS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_';
+/** What a clip `d` seconds long says and when: about 2.6 words a second, and each sound with how long it lasts, in the
+ *  voice's own form (worker.py's sounds()) */
+function spoken(lead, d, seed) {
+  const words = lead.slice();
+  while (words.length < d * 2.6) words.push(FILL[(seed + words.length * 7) % FILL.length]);
+  const sounds = [];                                     // [sound, how much of the clip it takes]
+  words.forEach(([, p], k) => {
+    for (const c of p) sounds.push([c, 'ˈˌ'.includes(c) ? 0.1 : 'æɑɔOAWIYiuɛɜ'.includes(c) ? 1.5 : 1]);
+    sounds.push(k === words.length - 1 ? ['.', 3] : k % 7 === 6 ? [',', 3] : [' ', 0.3]);
+  });
+  const all = sounds.reduce((a, [, w]) => a + w, 0), end = Math.round(d * 100);
+  let at = 0, sum = 0, say = '';
+  for (const [c, w] of sounds) { sum += w; let n = Math.round((sum / all) * end) - at; at += n; do { say += c + TICKS[Math.min(63, n)]; n -= 63; } while (n > 0); }
+  return { t: words.map(([w], k) => (k === words.length - 1 ? `${w}.` : k % 7 === 6 ? `${w},` : w)).join(' '), say };
+}
+
 /** Write a floor's live files: head.json (this floor alone on the tower), the floor, a sidecar per voiced comment. */
 export function write(name, floor) {
   const dir = join(OUT, name, 'live'), sid = floor.story.id, rev = floor.rev || 1;
@@ -81,7 +102,9 @@ export function write(name, floor) {
     const dur = u.v[1], k = Math.max(1, Math.ceil(dur / 9)), clips = [];
     for (let c = 0; c < k; c++) {
       const d = Math.round((dur / k) * 100) / 100, frames = Math.ceil(d * 30);
-      clips.push({ u: 'tone.ogg', d, t: `${u.by}, point ${c + 1} of ${k}.`, who: u.by,
+      const { t, say } = spoken([[u.by, 'nˈAm'], ['point', 'pˈYnt'], [`${c + 1}`, 'wˈʌn'], ['of', 'ʌv'], [`${k}`, 'θɹˈi']], d, u.id + c);
+      // (a comment in three was voiced before the voice kept its timings: the face has only the loudness to go by)
+      clips.push({ u: 'tone.ogg', d, t, who: u.by, ...(u.id % 3 ? { say } : {}),
         env: Array.from({ length: frames }, (_, f) => Math.round(255 * Math.max(0, Math.sin((f / 30) * Math.PI * 4.2 + c)) * (0.55 + 0.45 * Math.sin(f / 7.3)))),
         shape: Array.from({ length: frames }, (_, f) => Math.round(127 + 120 * Math.sin(f / 5.1 + u.id))) });
     }
@@ -97,8 +120,9 @@ export function write(name, floor) {
 /** Every fixture, written if missing; returns what the tests need to know about each. */
 export function ensure() {
   const out = {};
-  const mark = join(OUT, 'index.json');
-  if (existsSync(mark)) return JSON.parse(readFileSync(mark, 'utf8'));
+  const mark = join(OUT, 'index.json'), of = createHash('sha256').update(readFileSync(fileURLToPath(import.meta.url))).digest('hex');
+  if (existsSync(mark)) { const kept = JSON.parse(readFileSync(mark, 'utf8')); if (kept.of === of) return kept.out; }
+  rmSync(OUT, { recursive: true, force: true });         // (none yet, or made by an older version of this file)
   out.onepassword = write('onepassword', JSON.parse(readFileSync(join(here, 'onepassword-floor.json'), 'utf8')));
   for (const n of SIZES) out[`n${n}`] = write(`n${n}`, synthetic(n));
   // (FLOOR_TIMELINE) a floor from a server that doesn't say when comments were written: the room as it always was
@@ -107,7 +131,7 @@ export function ensure() {
   delete untimed.story.time;
   out['n50-untimed'] = write('n50-untimed', untimed);
   mkdirSync(OUT, { recursive: true });
-  writeFileSync(mark, JSON.stringify(out, null, 1));
+  writeFileSync(mark, JSON.stringify({ of, out }, null, 1));
   return out;
 }
 

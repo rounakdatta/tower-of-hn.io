@@ -301,11 +301,11 @@
   @media (max-aspect-ratio: 4/5) { body.floorline[data-mode="floor"] .tl { --bar:6.5vh } }
   body.floorline[data-mode="floor"] #sitdown { bottom:calc(8.5vh + 22px + env(safe-area-inset-bottom) / 2) }
   body.floorline[data-mode="floor"] #hint { bottom:calc(8.5vh / 2 - 9px) }
-  /* a phone on its side has no height to spare: the caption stands on the line, or on the button while that's up */
-  @media (max-height: 500px) {
-    body.floorline[data-mode="floor"] #subs { bottom:calc(8.5vh + 12px + env(safe-area-inset-bottom) / 2) }
-    body.floorline[data-mode="floor"]:has(#sitdown.show) #subs { bottom:calc(8.5vh + 72px + env(safe-area-inset-bottom) / 2) }
-  }
+  /* the caption stands on the button while that's up. A phone on its side has no height to spare: on the line, then. One
+     held upright has plenty: over where the button goes, there or not, so the words never move as it comes and goes */
+  body.floorline[data-mode="floor"]:has(#sitdown.show) #subs { bottom:calc(8.5vh + 72px + env(safe-area-inset-bottom) / 2) }
+  @media (max-width: 699px) { body.floorline[data-mode="floor"] #subs { bottom:calc(8.5vh + 72px + env(safe-area-inset-bottom) / 2) } }
+  @media (max-height: 500px) { body.floorline[data-mode="floor"]:not(:has(#sitdown.show)) #subs { bottom:calc(8.5vh + 12px + env(safe-area-inset-bottom) / 2) } }
   @media (max-width: 700px), (hover: none) {
     body[data-mode="table"] #hint { display:none }
     #hint { white-space:normal; width:min(92vw, 520px); text-align:center; line-height:1.4 }

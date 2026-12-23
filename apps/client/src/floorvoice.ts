@@ -16,7 +16,7 @@ import type { TableSpot } from './interior.ts';
 import type { Room } from './room.ts';
 import type { Stage } from './stage.ts';
 import { Performer, stir, tone, type Line, type Stir } from './performer.ts';
-import { MORE, pause, startAt, talking } from './pace.ts';
+import { BREATH, MORE, lineEnd, pause, startAt, talking } from './pace.ts';
 import { relax, restingSmile, type Crowd } from './people.ts';
 import { saidAfter, type FloorClock, type Strand } from './floortime.ts';
 
@@ -155,6 +155,8 @@ export class FloorVoice {
   current(): (Line & { spot: TableSpot; i: number }) | null {
     return talking(this.sched, this.audio.now());
   }
+  /** Has crowd person i something left to say: a line in hand, or the rest of their comment on its way? */
+  owes(i: number) { return this.sched.some((s) => s.who === i) || (this.playing && this.done > 0 && this.c?.comments[this.k]?.by === this.crowd.people[i]?.name); }
   /** the comment index being said (or about to be) */
   get at() { return this.current()?.i ?? this.k; }
 
@@ -265,8 +267,8 @@ export class FloorVoice {
       const pos = i >= 0 ? this.crowd.headPos(i, this.tmp) : this.tmp.set(spot.pos.x, this.crowd.group.position.y + 1.2, spot.pos.z);
       // (the floor's one voice: heard across the hall, from where it is)
       const src = this.audio.voice(r.bufs[k], t, pos, this.sync.url(clip.u), gain, { hrtf: true, ref: 3.5, rolloff: 0.7 });
-      this.sched.push({ clip, side: r.side, turn, start: t, end: t + clip.d, who: i, src, i: said.i, spot });
-      t += clip.d + 0.06;
+      this.sched.push({ clip, side: r.side, turn, start: t, end: lineEnd(t, clip.d, k, r.side.clips.length, !!r.side.partial), who: i, src, i: said.i, spot });
+      t += clip.d + BREATH;
     });
     void perf;
     // (someone still walking over is at the front too, as far as going home goes)

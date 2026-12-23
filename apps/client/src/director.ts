@@ -5,7 +5,7 @@ import type { LiveSync, Floor, Sidecar, Clip, Turn } from './sync.ts';
 import { emoGain, type AudioEngine } from './audio.ts';
 import type { Crowd } from './people.ts';
 import { FACE, stir, tone, RISE_LEAD, Performer, type Plan, type Stir } from './performer.ts';
-import { MORE, pause, talking } from './pace.ts';
+import { BREATH, MORE, lineEnd, pause, talking } from './pace.ts';
 export { FACE };
 import type { TableSpot } from './interior.ts';
 import type { Rig } from './rig.ts';
@@ -343,15 +343,15 @@ export class Director {
           this.callingSince = 0;
         }
       }
-      let t = fresh ? Math.max(this.cursor + (this.sched.length ? this.gapFor(turn, r.side) : 0), at + 0.08) : Math.max(this.cursor + 0.06, at + 0.08);
+      let t = fresh ? Math.max(this.cursor + (this.sched.length ? this.gapFor(turn, r.side) : 0), at + 0.08) : Math.max(this.cursor + BREATH, at + 0.08);
       if (fresh) this.turnStart.set(turn.id, t);
       r.side.clips.forEach((clip, k) => {
         if (k < this.clipsDone) return;
         const who = this.personFor(clip.who, turn.by);
         const pos = who >= 0 ? this.crowd.headPos(who) : new THREE.Vector3(this.spot!.pos.x, this.roomY + 1.1, this.spot!.pos.z);
         const src = this.audio.voice(r.bufs[k], t, pos, this.sync.url(clip.u), emoGain(r.side.emotion, r.side.intensity));
-        this.sched.push({ clip, side: r.side, turn, start: t, end: t + clip.d, who, src });
-        t += clip.d + (k < r.side.clips.length - 1 ? 0.06 : 0);
+        this.sched.push({ clip, side: r.side, turn, start: t, end: lineEnd(t, clip.d, k, r.side.clips.length, !!r.side.partial), who, src });
+        t += clip.d + (k < r.side.clips.length - 1 ? BREATH : 0);
       });
       this.cursor = Math.max(this.cursor, t);
       // nobody calls them away mid-sentence (nor sends them home as they get here, if they began on the way over)

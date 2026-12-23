@@ -377,15 +377,14 @@ function startFollow() {
   follow = true; followSpot = null; followWho = -1;
   if (walk.enabled) { rig.pos.copy(camera.position); rig.target.copy(walk.look); rig.matchLens(); walk.disable(); }
   rig.fovTarget = 50;
-  if (!followHinted) { followHinted = true; ui.hint(touch ? 'Following the conversation · touch the room to walk' : 'Following the conversation · move to walk on your own'); after(7, () => { if (follow) ui.hint(''); }); }
+  if (!followHinted) { followHinted = true; ui.hint(`Following the conversation · ${touch ? 'tap' : 'click'} a table to go there`); after(7, () => { if (follow) ui.hint(''); }); }
 }
 function stopFollow() {
   if (!follow) return;
   follow = false; followSpot = null; overhead = false;
   ui.hint('');
   if (mode !== 'floor' || walk.enabled || scrubber.scrubbing) return;
-  const p = camera.position, yaw = Math.atan2(rig.target.x - p.x, rig.target.z - p.z);
-  walk.begin(new THREE.Vector3(p.x, roomY + EYE, p.z), yaw);
+  walk.begin(camera.position, Math.atan2(rig.target.x - camera.position.x, rig.target.z - camera.position.z));
 }
 function followFrame() {
   if (!follow || mode !== 'floor' || !building || scrubber.scrubbing || floorBefore) return;
@@ -475,14 +474,17 @@ function overview() {
   rig.fovTarget = tall ? 70 : 58;
   moveCam([camera.position.clone(), pos], [rig.target.clone(), look], Math.max(0.9, Math.min(1.8, camera.position.distanceTo(pos) / 9)));
 }
-/** back down from over the hall, on foot at `at` (room space, the floor), facing `yaw` */
+/** Through the air to your feet at `at` (room space, the floor), facing `yaw`: straight down from over the hall, up over
+ *  everyone's heads on the way if it starts lower. */
 function floorLand(at: THREE.Vector3, yaw: number) {
-  overhead = false;
+  follow = overhead = false; followSpot = null;
   if (mode !== 'floor') return;
   const stand = new THREE.Vector3(at.x, roomY + EYE, at.z), look = stand.clone().add(new THREE.Vector3(Math.sin(yaw), -0.08, Math.cos(yaw)));
+  const from = camera.position.clone(), d = Math.hypot(from.x - at.x, from.z - at.z);
   if (walk.enabled) { rig.pos.copy(camera.position); rig.target.copy(walk.look); rig.matchLens(); walk.disable(); }
   rig.fovTarget = 56;
-  moveCam([camera.position.clone(), camera.position.clone().lerp(stand, 0.55).setY(Math.max(stand.y, camera.position.y * 0.5 + stand.y * 0.5)), stand], [rig.target.clone(), look, look.clone()], 1.1, () => {
+  const over = Math.max((from.y + stand.y) / 2, Math.min(roomY + hallView.height - 0.8, stand.y + Math.min(6, d * 0.2)));
+  moveCam([from, from.clone().lerp(stand, 0.55).setY(over), stand], [rig.target.clone(), look, look.clone()], followTime(d), () => {
     if (mode !== 'floor' || scrubber.scrubbing) return;
     walk.begin(stand, yaw);
   });
@@ -558,23 +560,22 @@ function floorVoices(f: Floor) {
   floorVoice.voices(v);
   if (seated) director.voices(v);
 }
-/** Whoever has the floor: they stay to the end of what they're saying, though hours may go by to their table's next comment
- *  while they say it (they used to vanish when their hour was up, their voice still going). */
-function hasFloor() {
-  if (mode !== 'table') return floorVoice.current()?.turn.by ?? '';
+/** Is crowd person i in the middle of a comment? They stay to the end of it, though hours may go by to the next one while
+ *  they say it (they used to vanish when their hour was up, their voice still going). */
+function midComment(i: number) {
+  if (mode !== 'table') return floorVoice.owes(i);
   const p = director.position();
-  return (p && director.spot?.table.turns[p.k]?.by) ?? '';
+  return !!p && director.spot?.table.turns[p.k]?.by === crowd.people[i].name;
 }
 /** (FLOOR_TIMELINE) Nobody stands at a table who isn't in the room at the floor's moment: an actor whose hour is up (a
  *  speaker lingering at a front, someone in a chair at your table) becomes their place in the audience again, fading
  *  out where they stood. What the room shows is the moment's, whoever happens to be acting. */
 function floorActors() {
-  const speaker = hasFloor();
   for (let i = 0; i < crowd.people.length; i++) {
     const p = crowd.people[i];
-    if (p.hidden || p.name === speaker) continue;
+    if (p.hidden) continue;
     const a = hallStage.ix.get(p.name);
-    if (a === undefined || floorMode.here(a)) continue;
+    if (a === undefined || floorMode.here(a) || midComment(i)) continue;
     // (in their own chair, their place is where the actor sat: they fade out there; brought from elsewhere, they just go)
     const home = hallAudience.places[a], there = Math.hypot(home.x - p.pose.pos.x, home.z - p.pose.pos.z) < 0.35;
     room.leave(i); hallStage.free(i); crowd.hide(i);
@@ -759,13 +760,14 @@ crowd.keepClear = () => {                              // asked every frame anyo
   return clearList;
 };
 // (FLOOR_TIMELINE) a move of your own takes the camera back from following the floor
-addEventListener('keydown', (e) => { if (follow && /^(w|a|s|d|arrowup|arrowdown|arrowleft|arrowright)$/i.test(e.key) && !(e.target as HTMLElement)?.closest?.('[role=slider], input, textarea')) stopFollow(); });
-renderer.domElement.addEventListener('pointerdown', () => { if (follow) stopFollow(); });
+walk.led = () => follow && mode === 'floor' && !scrubber.scrubbing;
+walk.onTake = stopFollow;
+walk.cuts = reducedMotion;
 walk.onMove = () => {
   if (walkHint) { walkHint = false; localStorage.setItem('tohn-walk', '1'); if (!walk.locked) ui.hint(''); tapHint = false; }
   if (touch && !localStorage.getItem('tohn-stick')) { localStorage.setItem('tohn-stick', '1'); walk.ghost(false); }
 };
-walk.onUse = () => { const t = nearTable(); if (t) sit(t, true); };
+walk.onUse = () => { const t = beside(); if (t) sit(t, true); };
 walk.onStep = (hard) => hallSound.step(hard);
 // a click on someone or a table acts at once; a click on open floor takes the mouse (first person)
 walk.capturable = (x, y) => !aimAt(x, y).kind;
@@ -872,17 +874,20 @@ replies.start(() => you.me);
 const map = new Minimap();
 map.onPick = (s) => walkToTable(s);
 map.onWalk = (x, z) => { if (walk.enabled) { chose = ui.chosen = true; walk.goTo(new THREE.Vector3(x, 0, z)); } };
-/** Walk up to a table (from its sign, the map, or a tap on it): beside it, facing it. */
+/** Go up to a table (from its sign, the map, or a tap on it), beside it and facing it: on foot if it's close by, over the
+ *  hall if it's far (a stroll across a big one took thirteen seconds) or if that's where the camera is. */
 function walkToTable(s: TableSpot) {
   if (s.bar) { sit(s, true); return; }
-  stopFollow();
-  if (!walk.enabled) return;
+  if (mode !== 'floor' || (!walk.enabled && !follow)) return;
   chose = ui.chosen = true;
-  const p = standAt(s, walk.pos);
-  walk.goTo(p, Math.atan2(s.pos.x - p.x, s.pos.z - p.z));
+  const from = walk.enabled ? walk.pos : camera.position, p = standAt(s, from), yaw = Math.atan2(s.pos.x - p.x, s.pos.z - p.z);
+  if (walk.enabled && !(building && Math.hypot(p.x - from.x, p.z - from.z) > STROLL)) walk.goTo(p, yaw);
+  else floorLand(p, yaw);
 }
-const HINT_TOUCH = 'Tap a sign to walk over';
-const HINT_DESK = 'Click a sign to walk over · click the floor to look around';
+/** further than this (m), you're taken there */
+const STROLL = 8;
+const HINT_TOUCH = 'Tap a table to go there';
+const HINT_DESK = 'Click a table to go there · click the floor to look around';
 let tapHint = false;
 const HOME = { pos: new THREE.Vector3(96, 58, 128), target: new THREE.Vector3(0, TOWER_TOP * 0.5, 0) };
 camera.position.copy(HOME.pos); camera.lookAt(HOME.target);
@@ -1542,22 +1547,33 @@ function aimAt(x: number, y: number): { kind: 'person'; name: string } | { kind:
 function canReply(name: string) { return replyOn() && spots.some((s) => !s.bar && s.table.turns.some((t) => t.by === name)); }
 /** whoever is at a point on the screen, by name */
 function nameAt(a: ReturnType<typeof aimAt>) { return a.kind === 'person' ? a.name : null; }
+/** (led, the camera is with whoever is speaking, not with whoever began the table: naming them would puzzle) */
+function offerSeat(t: TableSpot | null) {
+  seatOffered = !!t;
+  ui.sitDown(t ? { label: highTable(t) ? `Join ${t.table.turns[0]?.by}` : walk.enabled ? `Sit down with ${t.table.turns[0]?.by}` : 'Sit down here', go: () => sit(t, true), key: !touch } : null);
+}
+let seatOffered = false;
 /** the table you're standing beside (close enough to sit), if any */
 function nearTable() {
   let best: TableSpot | null = null, bd = building ? 1.9 : 1.45;      // (a building's: anywhere in a table's lane)
   for (const s of spots) { if (s.bar) continue; const d = Math.hypot(s.pos.x - walk.pos.x, s.pos.z - walk.pos.z) - s.radius; if (d < bd) { bd = d; best = s; } }
   return best;
 }
+/** the table to sit down at from here: the one you stand beside or, led, the one the camera has come to */
+function beside() { return walk.enabled ? nearTable() : follow && !rig.busy(clock) ? followSpot : null; }
 walk.onTap = (x, y) => {
   const a = aimAt(x, y);
   if (a.kind !== 'person') { chose = ui.chosen = true; if (tapHint) { tapHint = false; ui.hint(''); } }
   if (a.kind === 'person') { walk.release(); showProfile(a.name); return; }
   if (a.kind === 'table') {
-    if (nearTable() === a.spot) sit(a.spot, true);                              // already beside it: sit down
+    if (beside() === a.spot) sit(a.spot, true);                                 // already beside it: sit down
     else walkToTable(a.spot);
     return;
   }
-  if (a.at) walk.goTo(a.at);
+  if (!a.at) return;
+  if (walk.enabled) { walk.goTo(a.at); return; }
+  const p = walk.near(a.at);
+  floorLand(p, Math.atan2(p.x - camera.position.x, p.z - camera.position.z));   // (led: you're set down there, looking on)
 };
 
 // ---------------------------------------------------------------- commenters: who they are
@@ -1787,14 +1803,13 @@ function frame(dt: number, draw = true) {
       }
     }
   }
-  if (building) costed('tables', () => floorMode.frame(clock, dt, mode === 'table' && director.spot ? director.spot.index : only?.table ?? -1, clock - floorJumpAt < 0.1));
+  if (building) costed('tables', () => floorMode.frame(clock, dt, mode === 'table' && director.spot ? director.spot.index : floorVoice.current()?.spot.index ?? only?.table ?? -1, clock - floorJumpAt < 0.1));
   // on foot beside a table: offer to sit down there
   if (mode === 'floor' && walk.enabled) {
     const here = nearTable();
     if (here && here !== lastNear) mixer.greet(here, camera.position);                     // they notice you
     lastNear = here;
-    const t = walk.walking ? null : here;
-    ui.sitDown(t ? { name: t.table.turns[0]?.by ?? '', go: () => sit(t, true), key: !touch, join: highTable(t) } : null);
+    offerSeat(walk.walking ? null : here);
     if (building) { const l = floorVoice.current(); ui.signs(walk.pos, null, (s) => (l && l.spot === s ? l : null)); }
     else ui.signs(walk.pos, mixer.focus, (s) => mixer.speaking(s));
     walkSubtitles();
@@ -1805,7 +1820,7 @@ function frame(dt: number, draw = true) {
       ui.aim(nameAt(a) ? `${nameAt(a)} · click to meet them${canReply(nameAt(a)!) ? ' · R to reply' : ''}` : a.kind === 'table' ? (nearTable() === a.spot ? `Click or E to ${highTable(a.spot) ? 'join them' : 'sit down'}` : 'Click to walk over') : '');
     }
   } else if (mode === 'floor') {
-    ui.sitDown(null);
+    offerSeat(beside());
     if (building) { walkSubtitles(); costed('map', floorMap); const l = floorVoice.current(); mapYou.set(camera.position.x, 0, camera.position.z); costed('signs', () => ui.signs(mapYou, null, (s) => (l && l.spot === s ? l : null))); }
   }
   neonTick(clock);
@@ -1848,7 +1863,10 @@ function frame(dt: number, draw = true) {
   camera.getWorldDirection(fwd);
   audio.listener(camera.position, fwd, camera.up);
   captionFrame(dt);
-  if (draw) (lite ? bare : dofOn ? film : plain).render();
+  if (!draw) return;
+  // (said every time: shaders being built off the frame leave set what they're built for, and the picture went there instead)
+  renderer.setRenderTarget(null);
+  (lite ? bare : dofOn ? film : plain).render();
 }
 
 for (let a = 0; ; a++) {
@@ -1888,7 +1906,8 @@ function captionFrame(dt: number) {
   if (mode === 'floor') { const q = (faces[n++] ??= { x: 0, y: 0, r: 0 }); q.x = innerWidth - 87; q.y = 149; q.r = 84; }
   faces.length = n;
   const bar = innerHeight * (mode === 'table' ? 0.085 : 0.06);
-  picture.y = Math.max(bar, 62) + 8; picture.w = innerWidth - 48; picture.h = innerHeight - bar - 64 - picture.y;
+  // (clear of the line along the bottom, and of the button over it)
+  picture.y = Math.max(bar, 62) + 8; picture.w = innerWidth - 48; picture.h = innerHeight - (mode === 'floor' && seatOffered ? innerHeight * 0.085 + 74 : bar + 64) - picture.y;
   ui.subs.place(talker, faces, picture, dt, cut, mode === 'floor' ? ui.rects : undefined);
 }
 
@@ -2083,6 +2102,10 @@ if (recording) {
     floorAim: (k: number, name: string) => { const sp = spots[k], u = sp?.table.turns.find((x) => x.by === name), c = u ? followAim(sp, -1, u, new THREE.Vector3()) : null; return c ? [c.x, c.z] : null; },
     /** the name cards that are out: whose, at which table, where, how far up */
     cards: () => cards.state(),
+    /** where a point of the room (y from the floor) is on the screen, px; null behind the lens */
+    project: (x: number, y: number, z: number) => { const q = { x: 0, y: 0, r: 0 }; return onScreen(new THREE.Vector3(x, roomY + y, z), q) ? q : null; },
+    /** what a click there would act on */
+    under: (x: number, y: number) => { const a = aimAt(x, y); return { kind: a.kind, on: a.kind === 'person' ? a.name : a.kind === 'table' ? a.spot.index : null }; },
     /** where the hall's lift is (world x, z) */
     floorLift: () => { const p = hallView.lift.getWorldPosition(new THREE.Vector3()); return { x: p.x, z: p.z }; },
     /** the lift's chimes so far (someone walked in as the floor played) */
@@ -2122,7 +2145,7 @@ if (recording) {
     renderer.setAnimationLoop((t) => {
       const dt = pacer.tick(t, mode === 'table' || (mode === 'floor' && walk.enabled && !walk.busy));
       if (!dt) return;
-      if (first) { first = false; frame(0, false); film.render(); }
+      if (first) { first = false; frame(0, false); renderer.setRenderTarget(null); film.render(); }
       frame(dt);
       if (fpsTag) fpsTick(t - shown);
       shown = t;

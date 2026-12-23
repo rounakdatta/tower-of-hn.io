@@ -48,6 +48,12 @@ export function pause(me: Feel, before: Feel | null, o: { base: number; answers:
 export const startAt = (end: number, gap: number, now: number) => Math.max(end + gap, now + 0.05 + Math.max(0, gap));
 
 /** Of the lines scheduled, the one being said: when two overlap, whoever came in last has the floor. */
+/** between two lines of one comment (s). A line lasts through it, to the start of the next: a breath isn't the end of what
+ *  someone is saying (their name went out over the table in every one, and whoever's hour was up went with it) */
+export const BREATH = 0.06;
+/** when line k of a comment's `n` is over: with the words themselves only if it's the last there'll be */
+export const lineEnd = (start: number, d: number, k: number, n: number, more: boolean) => start + d + (k < n - 1 || more ? BREATH : 0);
+
 export function talking<T extends { start: number; end: number }>(lines: readonly T[], at: number): T | null {
   let cur: T | null = null;
   for (const x of lines) if (x.start <= at && x.end > at && (!cur || x.start >= cur.start)) cur = x;

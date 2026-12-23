@@ -135,8 +135,9 @@ export class FloorMode {
   private free = (i: number) => this.here(i) && !this.audience.isAway(i);
   /** the tables the light is on: the one being heard first, then the liveliest others */
   get liveliest(): readonly number[] { return this.lit; }
-  /** `heard`: the table being heard, where that isn't the one the floor's clock is at: yours, or the one the person you
-   *  asked to hear is speaking at (-1: it is); `cut`: the camera is cutting, so the lights do too */
+  /** `heard`: the table being heard: yours, or the one whoever is speaking is at, to their last word (the floor's clock
+   *  has moved on to the next comment by then). -1, nobody speaking: the one the clock is at. `cut`: the camera is
+   *  cutting, so the lights do too */
   frame(now: number, dt: number, heard = -1, cut = false) {
     const c = this.clock, plan = this.plan;
     if (!c || !plan) return;

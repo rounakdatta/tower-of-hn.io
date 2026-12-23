@@ -1,0 +1,364 @@
+// The hall as a place: the speaker faces you and nobody is in the way, everyone can be tapped and heard on their own, the
+// tables have names on them and can be walked up to, you're never put inside somebody, and none of it is ever waited for.
+// The scene's clock stepped by hand, on the 1Password floor (356 people), driven with the real mouse, finger and keys.
+import { test, expect, type Page } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { PLAY, step, call, enter, floor, drag, look, type W } from './room/drive.ts';
+
+type T = Record<string, (...a: any[]) => any>;
+const FLOOR = JSON.parse(readFileSync(fileURLToPath(new URL('./room/onepassword-floor.json', import.meta.url)), 'utf8')) as { tables: { turns: { id: number; by: string; at?: number; v?: unknown }[] }[] };
+/** everything someone said on the floor, in the order they said it */
+const saidBy = (who: string) => FLOOR.tables.flatMap((t) => t.turns).filter((u) => u.by === who).sort((a, b) => a.at! - b.at!).map((u) => u.id);
+/** a real click, or a real tap on a phone */
+const press = (page: Page, x: number, y: number) => (test.info().project.use.hasTouch ? page.touchscreen.tap(x, y) : page.mouse.click(x, y));
+
+test('in the page\'s own time: the tower, the hall and a table are there on the screen, and nothing is built once the door is open', async ({ page }) => {
+  await page.setViewportSize({ width: 480, height: 270 });  // (a renderer with no GPU, in real time)
+  await page.addInitScript(() => {
+    const w = window as unknown as { __built: number[] }, P = WebGL2RenderingContext.prototype, link = P.linkProgram;
+    w.__built = [];
+    P.linkProgram = function (p) { w.__built.push(performance.now()); return link.call(this, p); };
+  });
+  let bare = 0;                                            // (a machine this slow is given the plain finish: one shader, then)
+  page.on('console', (m) => { if (/^render: lite/.test(m.text())) bare = 1; });
+  const wrong: string[] = []; page.on('pageerror', (e) => wrong.push(e.message));
+  await page.goto(`/?debug&webgl&data=/fx/onepassword/live/&play=${PLAY}`);
+  const built = () => page.evaluate(() => (window as unknown as { __built: number[] }).__built.length);
+  await page.waitForFunction(() => { const b = (window as unknown as { __built: number[] }).__built; return b.length > 0 && performance.now() - b[b.length - 1] > 6000; }, undefined, { timeout: 200_000 });
+  const made = await built(), dbg = (fn: string, ...a: unknown[]) => page.evaluate(([fn, a]) => (window as unknown as { __dbg: T }).__dbg[fn as string](...(a as unknown[])), [fn, a] as const);
+  expect(made, 'the tower, the hall, its people, both finishes').toBeGreaterThan(35);
+  const mode = (m: string) => page.waitForFunction((m) => (window as unknown as { __dbg: T }).__dbg.mix().mode === m, m, { timeout: 60_000 });
+  const seen = async (what: string) => { const l = await look(page); expect(l.colours, `${what}: a picture`).toBeGreaterThan(120); expect(l.most, `${what}: not one flat colour`).toBeLessThan(0.6); };
+  await seen('the tower, behind the door');
+  await page.click('#enter'); await page.waitForTimeout(3000);
+  await seen('the tower');
+  await dbg('enter', 0);
+  await mode('floor'); await expect(page.locator('body')).toHaveClass(/floorline/, { timeout: 60_000 });
+  await page.waitForTimeout(4000);
+  await seen('the hall');
+  await dbg('sit'); await mode('table'); await page.waitForTimeout(4000);
+  await seen('a table');
+  await page.keyboard.press('Escape'); await mode('floor'); await page.waitForTimeout(3000);
+  await seen('the hall, on your feet again');
+  await page.keyboard.press('Escape'); await mode('tower'); await page.waitForTimeout(3000);
+  await seen('the tower, from outside again');
+  expect(await built() - made, 'shaders built after the door').toBeLessThanOrEqual(bare);
+  expect(wrong, 'nothing went wrong').toEqual([]);
+});
+
+test('hearing one person: everything they said, in the order they said it, at whichever tables; then everyone again, from there', async ({ page }) => {
+  await enter(page, 'onepassword', '&narrate&t=1h');
+  const who = 'aavci', theirs = saidBy(who);
+  expect(theirs.length).toBeGreaterThan(3);
+  await call(page, 'profile', who);
+  await page.getByRole('button', { name: `Hear all ${theirs.length} comments` }).click();
+  await step(page, 4);
+  const bar = page.locator('#ftitle');
+  await expect(bar).toHaveText(new RegExp(`Only\\s+${who}\\s+1 of ${theirs.length}`));
+  expect(await call(page, 'hearing')).toMatchObject({ name: who, marks: theirs.length });
+  // (the line's own card, for whoever can't see it: which of theirs this is)
+  const heard: { id: number; by: string; table: number }[] = [];
+  let steps = 0;
+  while ((await call(page, 'hearing')) && steps++ < 700) {
+    const sp = await call<{ id: number; by: string; table: number } | null>(page, 'floorSpeaking');
+    if (sp && sp.id !== heard.at(-1)?.id) { heard.push(sp); await expect(bar).toContainText(`${heard.length} of ${theirs.length}`); }
+    await step(page, 6);
+  }
+  expect(heard.map((h) => h.id), 'theirs, all of them, in order, and nobody else\'s').toEqual(theirs);
+  expect(new Set(heard.map((h) => h.table)).size, 'at more than one table').toBeGreaterThan(1);
+  // everyone again: the floor's own title, and the next voice is the comment written next
+  await expect(bar).toContainText('1Password');
+  const all = await call<{ id: number }[]>(page, 'floorComments'), next = all[all.findIndex((c) => c.id === theirs.at(-1)) + 1].id;
+  await expect.poll(async () => { await step(page, 6); return (await call<{ id: number } | null>(page, 'floorSpeaking'))?.id; }).toBe(next);
+});
+
+test('hearing one person, a hand on the line lands on what they said; Esc, or Everyone, gives the floor back; from a table it stands you up first', async ({ page }) => {
+  await enter(page, 'onepassword', '&narrate&t=1h');
+  const who = 'commandersaki', theirs = saidBy(who), comments = await call<{ id: number; at: number }[]>(page, 'floorComments');
+  await call(page, 'sit'); await step(page, 60);
+  expect((await floor(page)).mode).toBe('table');
+  await call(page, 'profile', who);
+  await page.getByRole('button', { name: `Hear all ${theirs.length} comments` }).click();
+  await step(page, 60);
+  expect((await floor(page)).mode, 'on your feet').toBe('floor');
+  expect(await call(page, 'hearing')).toMatchObject({ name: who });
+  for (const f of [0.55, 0.98, 0.02]) {
+    const d = await drag(page, 0.5, f, 6, 2);
+    await d.up(); await page.waitForTimeout(250); await step(page, 12);
+    const t = await call<number>(page, 'floorT', f), g = await floor(page), id = comments[g.said].id;
+    expect(theirs, `let go at ${f}`).toContain(id);
+    // the nearest of theirs along the line (where it's drawn, not by the hour)
+    const u = await Promise.all(theirs.map((x) => call<number>(page, 'floorU', comments.find((c) => c.id === x)!.at))), off = u.map((x) => Math.abs(x - f)), said = u[theirs.indexOf(id)];
+    expect(Math.abs(said - f), `${t} s: the nearest of theirs`).toBeLessThan(Math.min(...off) + 0.02);
+  }
+  await expect(page.locator('#back')).toHaveText('Everyone');
+  await expect(page.locator('#back')).toHaveAccessibleName('Hear everyone again');
+  await page.locator('#back').click(); await step(page, 4);
+  expect(await call(page, 'hearing'), 'everyone').toBeNull();
+  expect((await floor(page)).mode, 'and still on the floor').toBe('floor');
+  await expect(page.locator('#back')).toHaveText('Back');
+  await call(page, 'profile', who);
+  await page.getByRole('button', { name: `Hear all ${theirs.length} comments` }).click(); await step(page, 4);
+  await page.keyboard.press('Escape'); await step(page, 4);
+  expect(await call(page, 'hearing')).toBeNull();
+  expect((await floor(page)).mode).toBe('floor');
+});
+
+test('a table can be tapped: you walk up to it; its people have their names in front of them, and a name can be tapped to meet them; tapped again, you sit down', async ({ page }) => {
+  await enter(page, 'onepassword', '&t=2h');
+  type Card = { name: string; table: number; x: number; z: number; want: boolean };
+  const tables = await call<{ k: number; x: number; z: number }[]>(page, 'tables'), vp = page.viewportSize()!;
+  /** a point of the room, if it can be pressed: on the screen, nothing of the page over it, and that's what is there */
+  const reach = async (x: number, y: number, z: number, is: (u: { kind: string; on: string | number }) => boolean) => {
+    const p = await call<{ x: number; y: number } | null>(page, 'project', x, y, z);
+    if (!p || p.x < 12 || p.y < 70 || p.x > vp.width - 12 || p.y > vp.height - 100) return null;
+    return (await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.tagName, [p.x, p.y])) === 'CANVAS' && is(await call(page, 'under', p.x, p.y)) ? p : null;
+  };
+  const walked = async () => { for (let k = 0; k < 60; k++) { await step(page, 10); if (k > 2 && !(await call<{ walking: boolean }>(page, 'where')).walking && !(await call<{ busy: boolean }>(page, 'floorView')).busy) return; } };
+  const company = (await call<{ k: number; who: number }[]>(page, 'chatter')).filter((c) => c.who >= 0).map((c) => c.k);
+  // a table in conversation, tapped on its top: you go and stand beside it, in its lane
+  let k = -1;
+  for (const t of tables.filter((t) => company.includes(t.k))) {
+    const p = await reach(t.x, 0.765, t.z, (u) => u.kind === 'table' && u.on === t.k);
+    if (p) { k = t.k; await press(page, p.x, p.y); break; }
+  }
+  expect(k, 'a table in view').toBeGreaterThanOrEqual(0);
+  await walked();
+  const at = await call<{ x: number; z: number }>(page, 'where'), t = tables[k];
+  expect(Math.hypot(at.x - t.x, at.z - t.z), `beside table ${k}`).toBeLessThan(3);
+  await call(page, 'lookAt', t.x, t.z); await step(page, 40);
+  // the names out: people in the room, each at their own table, close enough to read
+  const cards = (await call<Card[]>(page, 'cards')).filter((c) => c.want), cam = (await call<{ cam: [number, number] }>(page, 'floorView')).cam, here = new Set((await call<{ name: string }[]>(page, 'heads')).map((h) => h.name));
+  expect(cards.filter((c) => c.table === k).length, 'this table\'s people').toBeGreaterThan(1);
+  for (const c of cards) {
+    expect(here.has(c.name), `${c.name} is in the room`).toBe(true);
+    expect((await call<{ home: number }>(page, 'floorPlace', c.name)).home, `${c.name}'s own table`).toBe(c.table);
+    expect(Math.hypot(c.x - cam[0], c.z - cam[1]), `${c.name}'s card is near enough to read`).toBeLessThan(8.5);
+  }
+  // one of them, tapped: that's who you meet
+  let who = '';
+  for (const c of cards) { const p = await reach(c.x, 0.81, c.z, (u) => u.on === c.name); if (p) { who = c.name; await press(page, p.x, p.y); break; } }
+  expect(who, 'a card in plain view').not.toBe('');
+  await expect(page.locator('#profile h2')).toHaveText(who);
+  await page.locator('#profile .x').click();
+  // (the moment the floor opened, they weren't here to have one)
+  await call(page, 'floorAt', 0); await step(page, 20);
+  expect((await call<Card[]>(page, 'cards')).filter((c) => c.want && cards.some((o) => o.name === c.name)).map((c) => c.name)).toEqual([]);
+  await call(page, 'floorAt', 7200); await step(page, 40);
+  // the table again: you sit down at it
+  const top = await reach(t.x, 0.765, t.z, (u) => u.kind === 'table' && u.on === k);
+  expect(top, 'its top in view').not.toBeNull();
+  await press(page, top!.x, top!.y); await step(page, 40);
+  expect((await floor(page)).mode, 'sat down').toBe('table');
+  expect((await call<{ table: { pos: number[] } }>(page, 'scene')).table.pos[0]).toBeCloseTo(t.x, 1);
+});
+
+test('while the camera follows the conversation, the first press is yours: a drag has the view at once and comes down to your feet without a jump, a tap is set down where it was, someone tapped is met, and the table being heard can be sat at', async ({ page }) => {
+  const touch = !!test.info().project.use.hasTouch;
+  const over = async () => { await enter(page, 'onepassword', '&t=2h'); expect(await call(page, 'floorView')).toMatchObject({ following: true, busy: false }); };
+  /** the furthest the camera goes in one sixtieth of a second from here on, and how high it ends up */
+  const glide = (n: number) => page.evaluate((n) => {
+    const t = (window as unknown as { __tohn: T }).__tohn; let was = t.scene().cam, most = 0;
+    for (let k = 0; k < n; k++) { t.frame(1 / 60, false); const c = t.scene().cam; most = Math.max(most, Math.hypot(c[0] - was[0], c[1] - was[1], c[2] - was[2])); was = c; }
+    return { most, up: was[1] - t.towerDebug().roomY };
+  }, n);
+  // a drag across the room
+  await over();
+  const y0 = (await call<{ cam: number[] }>(page, 'scene')).cam[1] - (await call<{ roomY: number }>(page, 'towerDebug')).roomY, vp = page.viewportSize()!;
+  expect(y0, 'up over the hall').toBeGreaterThan(4);
+  const x = vp.width * 0.7, y = vp.height * 0.55;
+  if (touch) {
+    const cdp = await page.context().newCDPSession(page), at = (type: string, x?: number) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: x === undefined ? [] : [{ x, y, id: 1 }] } as never);
+    await at('touchStart', x); await at('touchMove', x - 20); await at('touchMove', x - 90); await at('touchEnd');
+  } else { await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x - 20, y); await page.mouse.move(x - 90, y); await page.mouse.up(); }
+  const yaw = (await call<{ yaw: number }>(page, 'where')).yaw;
+  const g = await glide(150);
+  expect(await call(page, 'floorView'), 'it is yours').toMatchObject({ following: false });
+  expect(g.up, 'on your feet').toBeCloseTo(1.5, 1); expect(g.most, 'and no jump on the way').toBeLessThan(0.3);
+  expect((await call<{ yaw: number }>(page, 'where')).yaw, 'looking where the drag left you').toBeCloseTo(yaw, 2);
+  // a tap on bare floor: set down there
+  await over();
+  let bare: { x: number; y: number } | null = null;
+  for (const [fx, fy] of [[0.5, 0.75], [0.6, 0.7], [0.4, 0.72], [0.66, 0.6], [0.35, 0.62], [0.52, 0.82], [0.3, 0.8]]) {
+    const p = { x: vp.width * fx, y: vp.height * fy };
+    if (!bare && (await call<{ kind: string | null }>(page, 'under', p.x, p.y)).kind === null && (await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.tagName, [p.x, p.y])) === 'CANVAS') bare = p;
+  }
+  expect(bare, 'some bare floor').not.toBeNull();
+  const from = (await call<{ cam: [number, number] }>(page, 'floorView')).cam;
+  await press(page, bare!.x, bare!.y);
+  const down = await glide(240), to = (await call<{ cam: [number, number] }>(page, 'floorView')).cam;
+  expect(down.up).toBeCloseTo(1.5, 1); expect(down.most).toBeLessThan(0.6);
+  expect(Math.hypot(to[0] - from[0], to[1] - from[1]), 'you went somewhere').toBeGreaterThan(0.8);
+  // someone, tapped: their card, and the camera is still following
+  await over();
+  let met = '';
+  for (const h of await call<{ name: string; x: number; y: number; z: number }[]>(page, 'heads')) {
+    const p = await call<{ x: number; y: number } | null>(page, 'project', h.x, h.y - (await call<{ roomY: number }>(page, 'towerDebug')).roomY, h.z);
+    if (!p || p.x < 12 || p.y < 90 || p.x > vp.width - 12 || p.y > vp.height - 170) continue;
+    if ((await call<{ on: unknown }>(page, 'under', p.x, p.y)).on !== h.name || (await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.tagName, [p.x, p.y])) !== 'CANVAS') continue;
+    met = h.name; await press(page, p.x, p.y); break;
+  }
+  await expect(page.locator('#profile h2')).toHaveText(met);
+  expect(await call(page, 'floorView')).toMatchObject({ following: true });
+  // the camera at a table, for whoever speaks there: a seat is offered, and E (or the button) takes it
+  await enter(page, 'onepassword', '&narrate&t=1h');
+  const seat = page.locator('#sitdown');
+  await expect.poll(async () => { await step(page, 10); return (await seat.getAttribute('class'))?.includes('show'); }).toBe(true);
+  expect(await call(page, 'floorView')).toMatchObject({ following: true });
+  await expect(seat).toHaveText(/^(Sit down here|Join \S+)/);
+  const heard = (await call<{ table: number }>(page, 'floorSpeaking')).table, tables = await call<{ x: number; z: number }[]>(page, 'tables');
+  if (touch) await seat.tap(); else await page.keyboard.press('e');
+  await step(page, 30);
+  expect((await floor(page)).mode).toBe('table');
+  expect((await call<{ table: { pos: number[] } }>(page, 'scene')).table.pos[0], 'at the table being heard').toBeCloseTo(tables[heard].x, 1);
+});
+
+test('someone\'s card has a photo of them, taken where they are, and taking it changes nothing in the room; whoever isn\'t there has a drawing', async ({ page }) => {
+  await enter(page, 'onepassword', '&t=2h');
+  const pixels = () => page.evaluate(() => new Promise<string>((r) => requestAnimationFrame(() => { (window as unknown as { __tohn: T }).__tohn.frame(0, true); r(document.querySelector('canvas')!.toDataURL()); })));
+  await pixels();
+  const before = await pixels();
+  expect(before.length, 'a picture of a room, not a blank').toBeGreaterThan(50_000);
+  const here = await call<{ name: string }[]>(page, 'heads'), shots: string[] = [];
+  for (const who of [here[3].name, here[here.length - 5].name]) {
+    await call(page, 'profile', who);
+    const photo = page.locator('#profile .ava canvas');
+    await expect(photo).toBeVisible();
+    // a face in the light (the middle of it): neither black, nor blown out, nor one flat colour
+    const [mean, spread, url] = await photo.evaluate((c: HTMLCanvasElement) => {
+      const d = c.getContext('2d')!.getImageData(c.width * 0.3, c.height * 0.3, c.width * 0.4, c.height * 0.4).data, n = d.length / 4;
+      let sum = 0, sq = 0;
+      for (let i = 0; i < d.length; i += 4) { const v = (d[i] + d[i + 1] + d[i + 2]) / 3; sum += v; sq += v * v; }
+      return [sum / n, Math.sqrt(sq / n - (sum / n) ** 2), c.toDataURL()] as const;
+    });
+    expect(mean, `${who}: exposed`).toBeGreaterThan(40); expect(mean).toBeLessThan(215);
+    expect(spread, `${who}: a picture of something`).toBeGreaterThan(20);
+    shots.push(url);
+    await page.locator('#profile .x').click();
+  }
+  expect(shots[0], 'two people, two pictures').not.toBe(shots[1]);
+  expect(await pixels(), 'the room, to the pixel, as it was').toBe(before);
+  const all = await call<{ by: string }[]>(page, 'floorComments'), gone = all.map((c) => c.by).find((n) => !here.some((h) => h.name === n))!;
+  await call(page, 'profile', gone);
+  await expect(page.locator('#profile h2')).toHaveText(gone);
+  await expect(page.locator('#profile svg').first()).toBeVisible();
+  await expect(page.locator('#profile .ava canvas')).toHaveCount(0);
+});
+
+test('sitting down before you\'ve landed takes you to the table, and keeps you there', async ({ page }) => {
+  await page.goto(`/?record&manual&webgl&data=/fx/onepassword/live/&play=${PLAY}&narrate&t=1h`);
+  await page.waitForFunction(() => (window as unknown as W).__ready === true);
+  await page.evaluate(() => (window as unknown as W).__tohn.enter(0));
+  await page.waitForFunction(() => (window as unknown as W).__tohn.mode() === 'floor');
+  await step(page, 45);
+  expect((await call<{ busy: boolean }>(page, 'floorView')).busy, 'still on the way in').toBe(true);
+  await call(page, 'sit'); await step(page, 75);
+  for (let k = 0; k < 8; k++) {
+    await step(page, 30);
+    const s = await call<{ cam: number[]; table: { pos: number[]; r: number } | null }>(page, 'scene');
+    expect((await floor(page)).mode).toBe('table');
+    expect(Math.hypot(s.cam[0] - s.table!.pos[0], s.cam[2] - s.table!.pos[2]) - s.table!.r, 'the camera is at the table').toBeLessThan(4.5);
+  }
+});
+
+test('on your feet you\'re never inside anybody, whichever table you get up from', async ({ page }) => {
+  await enter(page, 'onepassword', '&narrate&t=3h');
+  const near = () => page.evaluate(() => { const t = (window as unknown as { __tohn: T }).__tohn, c = t.scene().cam; return Math.min(...t.heads().map((h: { x: number; y: number; z: number }) => Math.hypot(h.x - c[0], h.y - c[1], h.z - c[2]))); });
+  const tables = await call<{ x: number; z: number }[]>(page, 'tables');
+  for (const k of [0, 1, 2, 5, 9, 14, 20, 27]) {
+    await call(page, 'sit', k); await step(page, 45);
+    expect((await floor(page)).mode, `at table ${k}`).toBe('table');
+    await call(page, 'standUp');
+    for (let n = 0; n < 12; n++) { await step(page, 4); expect(await near(), `getting up from table ${k}`).toBeGreaterThan(0.35); }
+    expect(await near(), `standing at table ${k}`).toBeGreaterThan(0.5);
+    const w = await call<{ x: number; z: number }>(page, 'where');
+    expect(Math.hypot(w.x - tables[k].x, w.z - tables[k].z), 'and still beside it').toBeLessThan(3);
+    await expect(page.locator('#sitdown'), 'with the way back down').toHaveClass(/show/);
+  }
+});
+
+test('whoever is speaking is seen to: their face to the lens, their mouth moving, the caption clear of every face; on foot and at a table', async ({ page }) => {
+  await enter(page, 'onepassword', '&narrate&t=1h');
+  /** the scene for a while, looked at every third of a second */
+  const watch = (secs: number) => page.evaluate(async (secs) => {
+    const t = (window as unknown as { __tohn: T }).__tohn, rows: { who: string; there: boolean; off: number; mouth: number; loud: boolean; covered: number }[] = [];
+    let lips = 0, last = '';
+    for (let n = 0; n < secs * 30; n++) {
+      t.frame(1 / 30, false);
+      if (n % 10 === 0) await new Promise((r) => setTimeout(r, 4));      // (what comes from the server gets a turn)
+      const say = t.saying();
+      if (!say) { last = ''; continue; }
+      if (say.who !== last) { last = say.who; lips = 0; }
+      const me = t.acting().find((a: { name: string }) => a.name === say.who);
+      if (me) lips = Math.max(lips, me.open);
+      if (n % 10 || t.floorView().busy) continue;
+      const s = t.scene(), p = s.people.find((x: { name: string }) => x.name === say.who), i = t.people().find((x: { name: string }) => x.name === say.who);
+      if (!p || !i) { rows.push({ who: say.who, there: false, off: 0, mouth: 0, loud: false, covered: 0 }); continue; }
+      if (i.walking) continue;
+      const to = Math.atan2(s.cam[0] - p.head[0], s.cam[2] - p.head[2]), a = p.facing + p.turn + Math.max(-1.1, Math.min(1.1, p.yaw)) - to;
+      // the caption against every head big enough to be a face
+      const c = t.caption(); let covered = 0;
+      if (c?.spot) for (const h of t.heads()) {
+        const q = t.project(h.x, h.y - (s.cam[1] - t.towerDebug().cam[1]) - t.towerDebug().roomY, h.z);
+        if (!q || q.r < innerHeight * 0.05) continue;
+        const dx = Math.max(c.x - q.x, 0, q.x - (c.x + c.w)), dy = Math.max(c.y - q.y, 0, q.y - (c.y + c.h));
+        if (Math.hypot(dx, dy) < q.r * 0.6) covered++;
+      }
+      rows.push({ who: say.who, there: true, off: Math.abs(Math.atan2(Math.sin(a), Math.cos(a))), mouth: lips, loud: false, covered });
+    }
+    return rows;
+  }, secs);
+  const check = (rows: Awaited<ReturnType<typeof watch>>, where: string) => {
+    expect(rows.length, `${where}: someone to look at`).toBeGreaterThan(20);
+    const share = (f: (r: (typeof rows)[number]) => boolean) => rows.filter(f).length / rows.length;
+    expect(share((r) => !r.there), `${where}: a voice with nobody there to say it`).toBeLessThan(0.03);
+    expect(share((r) => r.there && r.off > 1.3), `${where}: the back or the side of a speaker's head`).toBeLessThan(0.05);
+    expect(share((r) => r.covered > 0), `${where}: words over a face`).toBeLessThan(0.05);
+    const people = new Map<string, number>(); for (const r of rows) people.set(r.who, Math.max(people.get(r.who) ?? 0, r.mouth));
+    expect(people.size, `${where}: more than one of them`).toBeGreaterThan(1);
+    expect([...people].filter(([, m]) => m < 0.15).map(([n]) => n), `${where}: spoke with their mouth shut`).toEqual([]);
+  };
+  check(await watch(80), 'on foot');
+  await call(page, 'sit'); await step(page, 60);
+  check(await watch(80), 'at a table');
+});
+
+test('someone whose hour is up while they\'re speaking finishes, in the room', async ({ page }) => {
+  // five people over a day: more than an hour goes by between most of what they say
+  await enter(page, 'n5', '&narrate');
+  const comments = await call<{ id: number; at: number; by: string }[]>(page, 'floorComments');
+  const late = comments.filter((c, i) => comments[i + 1] && comments[i + 1].at - c.at > 3700 && !comments.slice(i + 1).some((d) => d.by === c.by && d.at - c.at < 3600));
+  expect(late.length).toBeGreaterThan(1);
+  let seen = 0, steps = 0;
+  const done = new Set<number>();
+  while (steps++ < 700 && done.size < comments.length - 1) {
+    await step(page, 8);
+    const sp = await call<{ id: number; by: string; at: unknown } | null>(page, 'floorSpeaking');
+    if (!sp) continue;
+    done.add(sp.id);
+    if (!late.some((c) => c.id === sp.id)) continue;
+    expect(sp.at, `${sp.by} is there to say it`).not.toBeNull();
+    expect((await call<{ name: string }[]>(page, 'heads')).some((h) => h.name === sp.by), `${sp.by} is seen`).toBe(true);
+    seen++;
+  }
+  expect(seen, 'looked at while they spoke').toBeGreaterThan(20);
+});
+
+test('the other tables talk among themselves, people who are there, never the table that has the floor; the room sounds as full as it is', async ({ page }) => {
+  await enter(page, 'onepassword', '&narrate&t=2h');
+  const talkers = new Set<string>();
+  let tables = 0;
+  for (let k = 0; k < 40; k++) {
+    await step(page, 15);
+    const sp = await call<{ table: number } | null>(page, 'floorSpeaking');
+    const wrong = await page.evaluate((mine) => {
+      const on = (window as unknown as { __tohn: T }).__tohn.chatter().filter((c: { talking: boolean; who: number }) => c.talking && c.who >= 0);
+      return { mine: on.some((c: { k: number }) => c.k === mine), n: on.length, who: on.map((c: { k: number; who: number }) => `${c.k}:${c.who}`) };
+    }, sp?.table ?? -1);
+    expect(wrong.mine, 'the table with the floor listens').toBe(false);
+    tables = Math.max(tables, wrong.n); wrong.who.forEach((w: string) => talkers.add(w));
+  }
+  expect(tables, 'several at once').toBeGreaterThan(2);
+  expect(talkers.size, 'taking turns').toBeGreaterThan(tables);
+});
