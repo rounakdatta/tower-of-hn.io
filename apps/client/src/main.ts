@@ -1,6 +1,6 @@
 // Tower of HN: Hacker News as a living tower.
 import * as THREE from 'three/webgpu';
-import { pass, screenUV, screenCoordinate, smoothstep, vec3, fract, dot, float, uniform } from 'three/tsl';
+import { pass, screenUV, screenCoordinate, smoothstep, vec3, fract, dot, float, uniform, lights } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { dof } from 'three/addons/tsl/display/DepthOfFieldNode.js';
 import { LiveSync, type Floor, type Head, type Turn } from './sync.ts';
@@ -68,15 +68,13 @@ try { await renderer.init(); } catch (e) {
 const scene = new THREE.Scene();
 scene.fog = new THREE.FogExp2(0x0a0e1a, 0.0052);
 const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.05, 2400);
-scene.add(new THREE.HemisphereLight(0x7080b0, 0x1a120c, 0.5));
-const moon = new THREE.DirectionalLight(0xc3d2ff, 0.7);
+const night = new THREE.HemisphereLight(0x7080b0, 0x1a120c, 0.5), moon = new THREE.DirectionalLight(0xc3d2ff, 0.7);
 moon.position.set(-60, 90, -100);
-scene.add(moon);
+scene.add(night, moon);
 // cutscene lighting: a cool rim behind whoever the camera looks at, only while seated
 const rim = new THREE.DirectionalLight(0x9ec4ff, 0);
 scene.add(rim, rim.target);
 
-const pipeline = new THREE.RenderPipeline(renderer);
 const scenePass = pass(scene, camera);
 const color = scenePass.getTextureNode('output');
 const uGrain = uniform(0);
@@ -98,19 +96,15 @@ const plainOut = color.add(bloomed).mul(vignette).mul(warm).add(grain);
 const dofOut = dof(color, softZ, uFocus, uFall, uBokeh).add(bloomed).mul(vignette).mul(warm).add(grain);
 /** lite: no bloom, no shallow focus (a phone whose GPU can't keep up even at 1x gets these back as frame rate) */
 const liteOut = color.mul(vignette).mul(warm);
+/** the finish on the picture. Each kind keeps its own pipeline: one whose output changed was built again, bloom and all, in
+ *  the frame you sat down and the frame you got up */
+const plain = new THREE.RenderPipeline(renderer, plainOut), film = new THREE.RenderPipeline(renderer, dofOut), bare = new THREE.RenderPipeline(renderer, liteOut);
 let dofOn = false, lite = params.has('lite');
-pipeline.outputNode = lite ? liteOut : plainOut;
 /** shallow focus only at the table: film-like close-ups, no cost elsewhere */
-function setDof(on: boolean) {
-  if (on === dofOn) return;
-  dofOn = on;
-  pipeline.outputNode = lite ? liteOut : on ? dofOut : plainOut;
-  pipeline.needsUpdate = true;
-}
+function setDof(on: boolean) { dofOn = on; }
 function goLite() {
   if (lite) return;
   lite = true;
-  pipeline.outputNode = liteOut; pipeline.needsUpdate = true;
   console.info('render: lite (no bloom, no depth of field)');
 }
 
@@ -118,6 +112,9 @@ buildSky(scene);
 buildCity(scene);
 buildSnow(scene);
 const tower = new Tower(scene);
+// (outdoors is lit by the night and the moon alone: the lamps of a hall don't reach the street, nor should a phone work out that they don't)
+const outdoors = lights([night, moon]);
+scene.traverse((o) => { const m = (o as THREE.Mesh).material as THREE.MeshStandardNodeMaterial | undefined; if (m?.isMeshStandardNodeMaterial) m.lightsNode = outdoors; });
 const interior = new Interior();
 const crowd = new Crowd();
 scene.add(interior.group, crowd.group);
@@ -147,7 +144,7 @@ roomStage.clock = () => clock;
 // FLOOR_TIMELINE (head.play "floor", with "crowd"): the whole floor in one building, every table and every person on it,
 // and one line for the floor's own clock: drag it and the whole room goes to that moment (floormode.ts)
 const hallView = new HallView();
-scene.add(hallView.group);
+scene.add(hallView.group, hallView.glow);
 const hallAudience = new Audience({ clip: hallView.uClip });
 scene.add(hallAudience.group);
 hallAudience.group.visible = false;
@@ -1275,14 +1272,14 @@ function bestSpot(consume = true): TableSpot {
 
 /** (FLOOR_TIMELINE) a high table: one person's, with nowhere to sit, so you join them at it */
 const highTable = (s: TableSpot | null | undefined) => building && !!s && !s.bar && !!floorMode.plan?.tables[s.index]?.tall;
-/** Where you stand at a table: at its edge, toward `from`, inside the glass. */
+/** Where you stand at a table: at its edge, toward `from`, inside the glass. In a building the edge is where whoever has the
+ *  floor stands (you'd be inside them): there it's the clear lane behind them, where you can see the table past everyone. */
 function standAt(sp: TableSpot, from: THREE.Vector3) {
-  const away = new THREE.Vector3(from.x - sp.pos.x, 0, from.z - sp.pos.z);
-  if (away.lengthSq() < 1e-4) away.set(sp.pos.x || 1, 0, sp.pos.z);
-  away.normalize();
-  const p = new THREE.Vector3(sp.pos.x + away.x * (sp.radius + 1.05), 0, sp.pos.z + away.z * (sp.radius + 1.05));
-  const r = Math.hypot(p.x, p.z);
-  if (r > ROOM.R - 0.65) p.multiplyScalar((ROOM.R - 0.65) / r);
+  const lane = building && !sp.bar && !highTable(sp), r = sp.radius + (lane ? 1.55 : 1.05), dx = from.x - sp.pos.x, dz = from.z - sp.pos.z;
+  let a = dx * dx + dz * dz < 1e-4 ? Math.atan2(sp.pos.z, sp.pos.x || 1) : Math.atan2(dz, dx);
+  if (lane) a = clearest(sp.pos, r, roomY + EYE, a, { x: sp.pos.x, y: roomY + 1.1, z: sp.pos.z }, headsRound(sp, -1));
+  const p = new THREE.Vector3(sp.pos.x + Math.cos(a) * r, 0, sp.pos.z + Math.sin(a) * r), out = Math.hypot(p.x, p.z);
+  if (out > ROOM.R - 0.65) p.multiplyScalar((ROOM.R - 0.65) / out);
   return p;
 }
 
@@ -1391,7 +1388,8 @@ function standUp() {
   rig.pos.copy(camera.position);
   const up = () => { ui.tableLabels(spots, roomY, walkToTable, bestSpot(false)); ui.showLabels(true); map.show(true); };
   if (hearNext) { const who = hearNext; hearNext = ''; up(); hearOnly(who); return; }     // (off to hear someone: the camera goes there, not to your feet)
-  rig.fly([camera.position.clone(), camera.position.clone().lerp(stand, 0.5).setY(roomY + EYE), stand], [rig.target.clone(), look, look.clone()], 1.3, clock, () => {
+  // (up over whoever is between: they've stood closer round since you sat down)
+  rig.fly([camera.position.clone(), camera.position.clone().lerp(stand, 0.5).setY(roomY + (building ? 2.15 : EYE)), stand], [rig.target.clone(), look, look.clone()], 1.3, clock, () => {
     if (mode !== 'floor') return;
     walk.begin(stand, Math.atan2(c.x - stand.x, c.z - stand.z));
     up();
@@ -1546,7 +1544,7 @@ function canReply(name: string) { return replyOn() && spots.some((s) => !s.bar &
 function nameAt(a: ReturnType<typeof aimAt>) { return a.kind === 'person' ? a.name : null; }
 /** the table you're standing beside (close enough to sit), if any */
 function nearTable() {
-  let best: TableSpot | null = null, bd = 1.45;
+  let best: TableSpot | null = null, bd = building ? 1.9 : 1.45;      // (a building's: anywhere in a table's lane)
   for (const s of spots) { if (s.bar) continue; const d = Math.hypot(s.pos.x - walk.pos.x, s.pos.z - walk.pos.z) - s.radius; if (d < bd) { bd = d; best = s; } }
   return best;
 }
@@ -1602,34 +1600,28 @@ function showProfile(name: string, prefer?: number) {
 addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); showFocus(); });
 
 /**
- * Compile the room's shaders (tables, people and their faces, the clearing glass) while the splash is up, out of
- * sight far below the city: the first flight into a floor would otherwise stall a phone right as it begins.
+ * Everything indoors (the hall, its people and their faces, the names on the tables, the clearing glass) is built behind
+ * the door, a little at a time and off the frame: flying in, sitting down and getting up never wait for a shader. What
+ * there is to build is settled before the first await, so it's out of the scene again before any frame could show it.
  */
 async function warmShaders() {
-  const vis = interior.group.visible;
-  interior.group.position.y = crowd.group.position.y = -400; interior.group.visible = true;
-  crowd.set([{ name: 'warm-up', pose: { pos: new THREE.Vector3(0, 0, 0), facing: 0, seated: true } }]);
-  tower.setDoor(0, 0.5); tower.update(clock, 0);
-  // (CROWD_V2: the audience and the galleries too; three skips what isn't visible)
-  const v2 = crowdV2(), aud = audience.group.visible, gal = v2 ? interior.warmGalleries() : null;
-  if (v2) { audience.group.visible = true; audience.group.position.y = -400; }
-  // (FLOOR_TIMELINE: the building's hall and its audience as well, so the first flight into a building never stalls)
-  const fl = floorOn(), hallWas = hallView.group.visible, hallAud = hallAudience.group.visible, scraps = fl ? hallView.warm() : null;
-  if (fl) {
-    hallView.group.add(scraps!); hallView.group.visible = true; hallView.group.position.y = -400;
-    hallAudience.group.visible = true; hallAudience.group.position.y = -400;
-  }
-  crowd.warm(true); if (v2) audience.warm(true); if (fl) { hallAudience.warm(true); cards.warm(true); }
-  try { await renderer.compileAsync(scene, camera); } catch { /* then they compile on first use */ }
-  crowd.warm(false); if (v2) audience.warm(false); if (fl) { hallAudience.warm(false); cards.warm(false); }
+  if (mode !== 'tower' || doorSlot >= 0) return;            // (already on the way in: it's being built as it's drawn)
+  const hall = floorOn(), v2 = !hall && crowdV2(), was = renderer.getRenderTarget();
+  const show = (on: boolean) => {
+    tower.setDoor(on ? 0 : -1, 0.5); tower.update(clock, 0);
+    crowd.warm(on);
+    if (hall) { hallView.warm(on); hallAudience.group.visible = on; hallAudience.warm(on); cards.warm(on); return; }
+    interior.group.visible = on;
+    if (v2) { audience.group.visible = on; audience.warm(on); }
+  };
+  const gal = v2 ? interior.warmGalleries() : null;
+  renderer.setRenderTarget(scenePass.renderTarget);         // (a shader is built for what it draws into)
+  show(true);
+  const built = renderer.compileAsync(scene, camera);
+  show(false);
+  renderer.setRenderTarget(was);
   gal?.removeFromParent();
-  scraps?.removeFromParent();
-  if (fl && !building) { hallView.group.visible = hallWas; hallAudience.group.visible = hallAud; }
-  if (v2 && !room.stage) { audience.group.visible = aud; }
-  if (mode === 'tower' && doorSlot < 0) {
-    crowd.set([]); interior.group.visible = vis;
-    tower.setDoor(-1); tower.update(clock, 0);
-  }
+  try { await built; } catch { /* then they're built on first use */ }
 }
 
 // ---------------------------------------------------------------- the lock screen and control centre: what's playing
@@ -1856,7 +1848,7 @@ function frame(dt: number, draw = true) {
   camera.getWorldDirection(fwd);
   audio.listener(camera.position, fwd, camera.up);
   captionFrame(dt);
-  if (draw) pipeline.render();
+  if (draw) (lite ? bare : dofOn ? film : plain).render();
 }
 
 for (let a = 0; ; a++) {
@@ -1977,7 +1969,7 @@ if (recording) {
     towerDebug: () => ({ roomY, doorSlot, hidden: tower.hidden, cam: camera.position.toArray().map((v) => +v.toFixed(2)),
       slots: tower.slots.map((sl, i) => ({ i, sid: sl.sid, rank: sync.head?.tower.indexOf(sl.sid ?? -1), y: +sl.y.toFixed(2), label: (tower as unknown as { drawn: string[] }).drawn[i] })).filter((x) => x.rank !== undefined && x.rank >= 0 && x.rank < 5) }),
     standUp: () => standUp(),
-    sit: () => sit(bestSpot()),
+    sit: (k?: number) => sit(k === undefined ? bestSpot() : spots[k]),
     profile: (name: string) => showProfile(name),
     /** hearing one person: whom, which of their comments the narration is at, and what's left to say */
     hearing: () => (only ? { name: only.name, said: Array.from(only.said), marks: Number(document.querySelector<SVGElement>('.tl-mark')?.dataset.marks ?? 0) } : null),
@@ -2123,14 +2115,20 @@ if (recording) {
   const pacer = new Pacer(beatOf(beats), DPR_CAP, touch, (p) => { if (p.lite) goLite(); if (p.dpr !== dpr) renderer.setPixelRatio((dpr = p.dpr)); });
   pacer.lite = lite; timed = true;
   let shown = 0;
-  renderer.setAnimationLoop((t) => {
-    const dt = pacer.tick(t, mode === 'table' || (mode === 'floor' && walk.enabled && !walk.busy));
-    if (!dt) return;
-    frame(dt);
-    if (fpsTag) fpsTick(t - shown);
-    shown = t;
+  // the tower first, off the frame: it comes up whole, and the door answers meanwhile. Then its first frame has both kinds of
+  // finish built (one is seen), and what's indoors follows while you're still at the door
+  scenePass.compileAsync(renderer).catch(() => { /* then it's built as it's drawn */ }).then(() => {
+    let first = !lite;
+    renderer.setAnimationLoop((t) => {
+      const dt = pacer.tick(t, mode === 'table' || (mode === 'floor' && walk.enabled && !walk.busy));
+      if (!dt) return;
+      if (first) { first = false; frame(0, false); film.render(); }
+      frame(dt);
+      if (fpsTag) fpsTick(t - shown);
+      shown = t;
+    });
+    warmShaders();
   });
-  warmShaders();
   ui.splash(() => {
     audio.ensure();
     arrive();

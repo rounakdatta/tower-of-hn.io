@@ -65,6 +65,9 @@ export class HallView {
     this.lift.position.set((x / d) * r, 1.06, (z / d) * r);
     this.lift.lookAt(0, 1.06 + this.group.position.y, 0);
   }
+  /** its light, which never leaves the scene, dark while there's no hall: a material is built for whatever lights there are,
+   *  so lamps that came and went with the hall had everything in view built again, in the frame you started flying in */
+  readonly glow = new THREE.Group();
   /** the three warm lights of the room: over the liveliest tables, moving with the conversation */
   lights: THREE.PointLight[] = [];
   private fill: THREE.HemisphereLight;
@@ -146,10 +149,11 @@ export class HallView {
     smat.opacityNode = smoothstep(1.0, 0.4, uv().sub(0.5).length().mul(2)).mul(0.72);
     smat.maskNode = inside;
     this.shades = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), smat, HALL_TABLES + HALL_CHAIRS);
-    for (const im of [this.posts, this.tables, this.chairs, this.lamps, this.pools, this.shades]) { im.frustumCulled = false; im.count = 0; }
+    for (const im of [this.posts, this.tables, this.chairs, this.lamps, this.pools, this.shades]) im.count = 0;
     this.pools.renderOrder = 1; this.shades.renderOrder = SHADE_ORDER;
-    for (let i = 0; i < 3; i++) { const l = new THREE.PointLight(0xffd3a6, 0, 9, 1.6); this.lights.push(l); this.group.add(l); }
-    this.fill = new THREE.HemisphereLight(0xf3dfd0, 0x3a2a24, 0.5);
+    for (let i = 0; i < 3; i++) this.lights.push(new THREE.PointLight(0xffd3a6, 0, 9, 1.6));
+    this.fill = new THREE.HemisphereLight(0xf3dfd0, 0x3a2a24, 0);
+    this.glow.add(...this.lights, this.fill);
     // the lift, in the glass (setLift puts it where the door is): a dark frame round a warm doorway that brightens as
     // someone comes in (uLift, as in the tower's own room), its chime the sign someone has walked in
     const frame = new THREE.Mesh(new THREE.BoxGeometry(1.25, 2.12, 0.1), new THREE.MeshStandardNodeMaterial({ color: 0x23201d, metalness: 0.7, roughness: 0.35 }));
@@ -160,7 +164,8 @@ export class HallView {
     (frame.material as THREE.MeshStandardNodeMaterial).maskNode = inside; glowMat.maskNode = inside;
     this.lift.add(frame, doorway);
     // (no cords: from above, the hall's worth of them crossed the whole picture; the lamps hang in the dark)
-    this.group.add(this.floorMesh, this.edge, this.ceil, this.posts, this.tables, this.chairs, this.lamps, this.pools, this.shades, this.fill, this.lift);
+    this.group.add(this.floorMesh, this.edge, this.ceil, this.posts, this.tables, this.chairs, this.lamps, this.pools, this.shades, this.lift);
+    this.group.traverse((o) => { o.frustumCulled = false; });      // (all round you: there's nothing to gain, and warm() is seen from anywhere)
     this.group.visible = false;
   }
 
@@ -175,7 +180,7 @@ export class HallView {
     // a high hall for a wide floor (a ceiling at a man's height over fifty metres of floor is a cellar), never lower
     // than the tower's own room
     this.height = Math.max(FLOOR_H * 0.93, Math.min(11, plan.R * 0.3));
-    this.group.position.y = roomY;
+    this.group.position.y = this.glow.position.y = roomY;
     this.ceil.position.y = this.height;
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
     let chair = 0, shade = 0;
@@ -289,14 +294,9 @@ export class HallView {
     this.posts.instanceMatrix.needsUpdate = true;
   }
 
-  /** the hall's materials on scraps, for the renderer to compile at start (so the first floor doesn't stall); take it away after */
-  warm(): THREE.Object3D {
-    const g = new THREE.Group(), geo = new THREE.PlaneGeometry(0.1, 0.1);
-    for (const im of [this.tables, this.chairs, this.lamps, this.pools, this.shades, this.posts]) g.add(new THREE.InstancedMesh(geo, im.material as THREE.Material, 1));
-    g.add(new THREE.Mesh(geo, this.floorMesh.material as THREE.Material), new THREE.Mesh(geo, this.ceil.material as THREE.Material), new THREE.Mesh(geo, this.edge.material as THREE.Material));
-    return g;
-  }
+  /** (at start) all of it there to be seen, so its shaders are built before anyone is on their way in */
+  warm(on: boolean) { this.group.visible = this.edge.visible = on; }
 
-  hide() { this.group.visible = false; this.reveal = null; }
+  hide() { this.group.visible = false; this.reveal = null; for (const l of this.lights) l.intensity = 0; this.fill.intensity = 0; }
   get posts$() { return this.postCount; }
 }
