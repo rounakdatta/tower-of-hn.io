@@ -4,7 +4,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { PLAY, step, call, enter, floor, drag, look, onMap, until, type W } from './room/drive.ts';
+import { PLAY, step, call, enter, named, floor, drag, look, onMap, until, type W } from './room/drive.ts';
 
 type T = Record<string, (...a: any[]) => any>;
 interface Other { name: string; far: number; home: number; seated: boolean; company: number }
@@ -393,7 +393,7 @@ test('whoever leans right back from the lens is still in their own photo', async
 });
 
 test('no table\'s sign lies across the map, whichever way you look', async ({ page }) => {
-  await enter(page, 'onepassword', '&t=2h');
+  await enter(page, 'onepassword', '&t=2h'); await named(page);
   let up = 0, waited = 0;
   for (const k of [1, 0]) {
     await call(page, 'goTo', k); await step(page, 150);

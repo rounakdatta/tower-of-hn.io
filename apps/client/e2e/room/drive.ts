@@ -31,6 +31,9 @@ export async function enter(page: Page, fx: string, extra = '') {
   await page.waitForFunction(() => (window as unknown as W).__tohn.mode() === 'floor');
   await step(page, 180);                                   // the flight in, through the glass, and the walls drawing back
 }
+/** until the floor's name has come and gone: it's up in the page's own time, however far the scene has been stepped since,
+ *  and no table's sign goes under it */
+export const named = (page: Page) => page.waitForTimeout(2700);
 export const floor = (page: Page) => call<Floor>(page, 'floor');
 export const slider = (page: Page) => page.getByRole('slider', { name: /^Floor timeline/ });
 /** where x% of the line is on screen (just above it: on a phone the strip reaches down over the pills) */
