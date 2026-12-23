@@ -86,6 +86,31 @@ test('there\'s a way in however small the window: half a phone\'s screen, a phon
   }
 });
 
+test('the floor\'s name comes up as you land, and nothing is written through it: the first words said wait under everything, the signs till it has gone', async ({ page }) => {
+  await page.goto(`/?record&manual&webgl&data=/fx/onepassword/live/&play=${PLAY}&narrate`);
+  await page.waitForFunction(() => (window as unknown as W).__ready === true);
+  const got = await page.evaluate(async () => {
+    const t = (window as unknown as W).__tohn as T, card = document.getElementById('card')!, subs = document.getElementById('subs')!, seen: { at: number; sign: boolean; words: boolean; said: boolean }[] = [];
+    t.enter(0);
+    for (let n = 0; n < 900 && !card.classList.contains('go'); n++) { t.frame(1 / 30, false); if (n % 5 === 4) await new Promise((r) => setTimeout(r)); }
+    for (const a of card.getAnimations()) { a.pause(); a.currentTime = 1000; }                // (where it rests)
+    const c = card.getBoundingClientRect(), on = (e: Element) => { const r = e.getBoundingClientRect(); return r.left < c.right && r.right > c.left && r.top < c.bottom && r.bottom > c.top; };
+    for (let n = 1; n <= 240; n++) {
+      t.frame(1 / 30, false);
+      if (n % 3) continue;
+      await new Promise((r) => setTimeout(r));
+      const said = subs.classList.contains('show');
+      seen.push({ at: n / 30, sign: [...document.querySelectorAll('#labels .tlabel.on')].some(on), words: said && on(subs), said });
+    }
+    return { name: card.textContent, tall: c.height, seen };
+  });
+  expect(got.name).toContain('1Password'); expect(got.tall).toBeGreaterThan(40);
+  const up = got.seen.filter((s) => s.at < 2.5), gone = got.seen.filter((s) => s.at > 3);
+  expect(up.some((s) => s.said), 'somebody is talking already').toBe(true);
+  expect(up.filter((s) => s.sign || s.words)).toEqual([]);
+  expect(gone.some((s) => s.sign || s.words), 'that\'s where they go').toBe(true);
+});
+
 test('quicker than the shaders: straight in through the door and onto a floor, they\'re built one at a time between frames, and it\'s all there', async ({ page }) => {
   await page.setViewportSize({ width: 480, height: 270 });
   // which frame each shader is built in (built as they came into view, eight of them held one frame up)

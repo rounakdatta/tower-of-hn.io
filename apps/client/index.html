@@ -262,12 +262,14 @@
   #fade { position:fixed; inset:0; background:#000; opacity:0; pointer-events:none; z-index:5 }
   #fade.go { animation:fade .9s ease }
   @keyframes fade { 0% { opacity:0 } 35% { opacity:1 } 100% { opacity:0 } }
-  #card { position:fixed; left:50%; top:40%; transform:translate(-50%,-50%); text-align:center; pointer-events:none; opacity:0; z-index:4; width:min(900px, 90vw);
-          text-shadow:0 2px 20px rgba(0,0,0,.85) }
+  /* the floor's name as you land: gone before the camera has come down to whoever speaks first, and with the hall itself */
+  #card { position:fixed; left:50%; top:40%; transform:translate(-50%,-50%); text-align:center; pointer-events:none; opacity:0; z-index:4; width:max-content; max-width:min(900px, 90vw);
+          text-shadow:0 2px 20px rgba(0,0,0,.85); text-wrap:balance }
   #card .k { font-size:12px; letter-spacing:4px; text-transform:uppercase; color:#ffb27a; font-weight:700 }
   #card .t { margin-top:10px; font-size:clamp(24px, 4vw, 44px); font-weight:700; letter-spacing:-.5px; line-height:1.12 }
-  #card.go { animation:card 3.6s ease forwards }
-  @keyframes card { 0% { opacity:0; transform:translate(-50%,-46%) } 18% { opacity:1; transform:translate(-50%,-50%) } 75% { opacity:1 } 100% { opacity:0; transform:translate(-50%,-53%) } }
+  @media (max-width: 699px) { #card .k { font-size:11px; letter-spacing:1.5px } }
+  #card.go { animation:card 2.9s ease forwards }
+  @keyframes card { 0% { opacity:0; transform:translate(-50%,-46%) } 15% { opacity:1; transform:translate(-50%,-50%) } 72% { opacity:1 } 100% { opacity:0; transform:translate(-50%,-53%) } }
   #toast { position:fixed; right:20px; top:calc(8.5vh + 16px); padding:9px 14px; border-radius:10px; background:var(--glass); border:1px solid var(--line); z-index:4;
            backdrop-filter:blur(12px); -webkit-backdrop-filter:blur(12px); opacity:0; transform:translateY(-6px); transition:opacity .3s, transform .3s; pointer-events:none; font-size:13px }
   #toast.show { opacity:1; transform:none } #toast b { color:#ffd2a8 }

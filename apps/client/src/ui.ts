@@ -6,6 +6,7 @@ import type { TableSpot } from './interior.ts';
 import type { Line } from './performer.ts';
 import { MOOD, moodOf, tableMood, deliveryWord, rowOf, peopleOf } from './mood.ts';
 import { Subtitles, type Caption } from './subtitles.ts';
+import type { Box } from './caption.ts';
 
 interface Sign { el: HTMLButtonElement; key: string; w: number; h: number; /** the frame it was last placed in */ shown: number; on: boolean; /** (a building) its counts as written, and where they're written */ counts?: string; nodes?: (Element | null)[]; /** its transform and opacity as written */ tf?: string; op?: string }
 
@@ -34,15 +35,22 @@ export class UI {
 
   mode(m: 'tower' | 'floor' | 'table') {
     document.body.dataset.mode = m;
+    if (m !== 'floor') { $('card').classList.remove('go'); this.titled = 0; }      // (sat down, or left: the floor's name with it)
   }
 
   live(text: string) { $('live').textContent = text; }
-  /** A cinematic title card when you arrive somewhere. */
-  card(kicker: string, title: string) {
+  /** The floor's name, big, over the hall as you land. While it's up (the card's animation, index.html) no sign and no
+   *  caption goes under it: the first words said used to be written straight through it. */
+  card(kicker: string, title: string, now: number) {
     const c = $('card');
     c.innerHTML = `<div class="k">${esc(kicker)}</div><div class="t">${esc(title)}</div>`;
-    c.classList.remove('go'); void c.offsetWidth; c.classList.add('go');
+    c.classList.remove('go');
+    const w = c.offsetWidth, h = c.offsetHeight;          // (reading them also starts the animation afresh)
+    this.title = { x: (innerWidth - w) / 2 - 14, y: innerHeight * 0.4 - h / 2 - 14, w: w + 28, h: h + 28 }; this.titled = now + 2.6;
+    c.classList.add('go');
   }
+  private title: Box = { x: 0, y: 0, w: 0, h: 0 };
+  private titled = 0;
   private toastTimer = 0;
   /** A short note at the top; with `act`, a note you can tap to go there (it stays a little longer). */
   toast(html: string, act?: () => void) {
@@ -241,12 +249,12 @@ export class UI {
    *  for it: a dark table with nobody at it says that itself) */
   asOf: ((s: TableSpot) => { turns: number; people: number } | null) | null = null;
   private cand: { s: TableSpot; d: number; x: number; y: number }[] = [];
-  /** the signs that are up (px, from their top left): a caption keeps clear of them */
-  rects: { x: number; y: number; w: number; h: number }[] = [];
+  /** the signs that are up, and the floor's name while it is (px, from their top left): a caption keeps clear of them */
+  rects: Box[] = [];
   /** where the title bar ends (signs stay under it) and where the map is (they wait beside it: it's glass, and words
    *  under it show through), measured when the window's size changes */
   private under = 0; private sized = ''; private map = { x: 0, y: 0, w: 0, h: 0 };
-  signs(you: THREE.Vector3, focus: TableSpot | null, speaking: (s: TableSpot) => Line | null) {
+  signs(you: THREE.Vector3, focus: TableSpot | null, speaking: (s: TableSpot) => Line | null, now: number) {
     const data = this.signData;
     if (!data || !this.labelsOn || !this.camera) { this.rects.length = 0; return; }
     // (the viewport read once: on a phone, reading it after a write to the page makes the browser lay the page out again,
@@ -269,6 +277,7 @@ export class UI {
     }
     this.cand.sort((p, q) => p.d - q.d);
     this.rects.length = 0;
+    if (now < this.titled) this.rects.push(this.title);
     let used = 0;
     // (a building's whole floor can be in view: a few more than fit are tried, the nearest first, and the rest wait)
     let tried = 0;

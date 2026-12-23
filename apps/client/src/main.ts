@@ -1203,7 +1203,7 @@ async function enterFloor(sid: number, push = false, listen = false) {
       else walk.begin(stand, Math.atan2(-stand.x, -stand.z));     // facing into the room
       // (CROWD_V2) the honest count: everyone who commented, the people the hall holds
       ui.card(v2 ? `Floor ${rank + 1} · ${floor.story.comments.toLocaleString('en-US')} comments${stage.people > 1 ? ` · ${stage.people.toLocaleString('en-US')} people` : ''}`
-        : `Floor ${rank + 1} · ${floor.story.comments} comments`, floor.story.title);
+        : `Floor ${rank + 1} · ${floor.story.comments} comments`, floor.story.title, clock);
       ui.tableLabels(spots, roomY, walkToTable, bestSpot(false));
       ui.showLabels(true); map.show(true);
       chose = ui.chosen = false;
@@ -1876,8 +1876,8 @@ function frame(dt: number, draw = true) {
     if (here && here !== lastNear) mixer.greet(here, camera.position);                     // they notice you
     lastNear = here;
     offerSeat(walk.walking ? null : here);
-    if (building) { const l = floorVoice.current(); ui.signs(walk.pos, null, (s) => (l && l.spot === s ? l : null)); }
-    else ui.signs(walk.pos, mixer.focus, (s) => mixer.speaking(s));
+    if (building) { const l = floorVoice.current(); ui.signs(walk.pos, null, (s) => (l && l.spot === s ? l : null), clock); }
+    else ui.signs(walk.pos, mixer.focus, (s) => mixer.speaking(s), clock);
     walkSubtitles();
     if (building) floorMap(); else map.draw(clock, spots, walk.pos, walk.yaw, { focus: mixer.focus, talking: (s) => !!mixer.speaking(s), people: crowd.people, door: interior.door, lift: uLift.value });
     // first person at a desk: what the dot in the middle is on, and what a click would do
@@ -1887,7 +1887,7 @@ function frame(dt: number, draw = true) {
     }
   } else if (mode === 'floor') {
     offerSeat(beside());
-    if (building) { walkSubtitles(); costed('map', floorMap); const l = floorVoice.current(); mapYou.set(camera.position.x, 0, camera.position.z); costed('signs', () => ui.signs(mapYou, null, (s) => (l && l.spot === s ? l : null))); }
+    if (building) { walkSubtitles(); costed('map', floorMap); const l = floorVoice.current(); mapYou.set(camera.position.x, 0, camera.position.z); costed('signs', () => ui.signs(mapYou, null, (s) => (l && l.spot === s ? l : null), clock)); }
   }
   neonTick(clock);
   if ((mode === 'floor' || mode === 'table') && !building && ++lampTick % 4 === 0) lampMoods(dt * 4);
