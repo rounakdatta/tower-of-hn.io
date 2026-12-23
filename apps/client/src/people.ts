@@ -677,15 +677,16 @@ export class Crowd {
     this.flush();
   }
 
-  /** Once a frame, after the camera has moved: who is in view, and who is close enough to be drawn in full. */
-  view(camera: THREE.PerspectiveCamera) {
+  /** Once a frame, after the camera has moved: who is in view, and who is close enough to be drawn in full. Nobody nearer
+   *  the camera than `clear` is drawn. */
+  view(camera: THREE.PerspectiveCamera, clear = 0) {
     camera.updateMatrixWorld();
     this.frustum.setFromProjectionMatrix(this.m.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     const c = camera.position, y = this.group.position.y + 0.9, counts = [0, 0];
     this.people.forEach((p, i) => {
       if (p.hidden) return;
       const at = this.ball.center.set(p.pose.pos.x, y + p.pose.pos.y, p.pose.pos.z);
-      if (!this.frustum.intersectsSphere(this.ball)) return;
+      if (!this.frustum.intersectsSphere(this.ball) || Math.hypot(at.x - c.x, at.z - c.z) < clear) return;
       const l = at.distanceToSquared(c) < NEAR * NEAR ? 0 : 1;
       this.lods[l].pid.array[counts[l]++] = i;
     });
@@ -695,8 +696,6 @@ export class Crowd {
       for (const m of d.meshes) { (m.geometry as THREE.InstancedBufferGeometry).instanceCount = n; m.visible = n > 0; }
     });
   }
-  /** (at start) one of everything, so its shaders compile before anyone is there to see it */
-  warm(on: boolean) { for (const d of this.lods) for (const m of d.meshes) { (m.geometry as THREE.InstancedBufferGeometry).instanceCount = on ? 1 : 0; m.visible = on; } }
   private frustum = new THREE.Frustum();
   private m = new THREE.Matrix4();
   private ball = new THREE.Sphere(new THREE.Vector3(), 1.2);

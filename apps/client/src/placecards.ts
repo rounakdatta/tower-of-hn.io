@@ -76,16 +76,16 @@ export class PlaceCards {
       if (i < 0) break;                                    // (all still lying down: next time)
       const t = plan.tables[w.table], at = cardOf(t, t.seats[w.seat]);
       Object.assign(this.cards[i], at, { who: w.who, table: w.table, y: t.tall ? TALL_TOP : TABLE_TOP, up: 0, want: true });
-      this.write(i, plan.people[w.who].name);
+      this.write(i, plan.people[w.who].name, t.tall ? LAMPLIT : PAPER);
     }
   }
   private place(i: number, c: Card) {
     this.mesh.setMatrixAt(i, this.m.compose(this.p.set(c.x, c.y, c.z), this.q.setFromAxisAngle(this.yAxis, c.facing), this.s.set(1, Math.max(1e-4, easeOut(c.up)), 1)));
   }
   /** the name, as large as fits, over a line in the colour they wear (as their name has in the caption) */
-  private write(i: number, name: string) {
+  private write(i: number, name: string, paper: string) {
     const g = this.g, x = (i % COLS) * CW, y = Math.floor(i / COLS) * CH;
-    g.fillStyle = PAPER; g.fillRect(x, y, CW, CH);
+    g.fillStyle = paper; g.fillRect(x, y, CW, CH);
     g.textAlign = 'center'; g.textBaseline = 'alphabetic';
     let size = 48;
     const font = () => { g.font = `650 ${size}px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif`; };
@@ -113,11 +113,10 @@ export class PlaceCards {
     return best;
   }
 
-  /** (at start) one of them, so their shader compiles before anyone is there to see it */
-  warm(on: boolean) { this.mesh.count = on ? 1 : 0; }
-
   /** (for checks) the cards that are out: whose, at which table, where, and how far up */
   state() { return this.cards.filter((c) => c.who >= 0).map((c) => ({ name: this.plan!.people[c.who].name, table: c.table, x: c.x, z: c.z, up: c.up, want: c.want })); }
 }
 
 const PAPER = '#ece2d0';
+/** at a high table a card stands right under the light: the same paper came out white, and the name burnt away with it */
+const LAMPLIT = '#8b8172';

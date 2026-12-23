@@ -1,8 +1,8 @@
 // Few things shared among many tables (the room's lights, its murmurs): they go to the tables that want them, and nobody
-// ever sees or hears one move.
+// ever sees or hears one move. And how the camera gets about.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Shared } from './util.ts';
+import { easeCalm, Shared } from './util.ts';
 import { rng } from './floorgen.ts';
 
 test('whatever is wanted, a light is only ever moved while it\'s out, and ends up over the tables that want it most', () => {
@@ -32,4 +32,18 @@ test('one that is still wanted stays where it is, whatever else changes; a cut p
   for (let k = 0; k < 100; k++) s.update([7, 9], 0.1, () => moved++);
   assert.deepEqual([s.at, s.up, moved], [[7, 9], [1, 1], 3], '9 never flickered');
   s.clear(); assert.deepEqual([s.at, s.up], [[-1, -1], [0, 0]]);
+});
+
+test('the camera sets off and arrives gently, never whips through the middle, and never goes past the end', () => {
+  const N = 400_000; let last = 0, fastest = 0;
+  for (let i = 0; i <= N; i++) {
+    const v = easeCalm(i / N);
+    assert.ok(v >= last, `${v} at ${i / N}, after ${last}`);
+    fastest = Math.max(fastest, (v - last) * N); last = v;
+  }
+  // (a hair past 1 is off the end of the camera's path, and that threw: it's in the last thousandth that rounding did it)
+  for (let i = 1; i < 200_000; i++) assert.ok(easeCalm(1 - i * 1e-9) <= 1, `past the end, ${i}e-9 short of it`);
+  assert.deepEqual([easeCalm(0), easeCalm(0.5), easeCalm(1)], [0, 0.5, 1]);
+  assert.ok(fastest < 1.9, `${fastest.toFixed(2)} times its average speed`);
+  assert.ok(easeCalm(0.05) < 0.002 && easeCalm(0.95) > 0.998);
 });

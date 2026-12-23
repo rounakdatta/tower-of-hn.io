@@ -125,9 +125,13 @@ test('set down on somebody, you stand just beside them, on your own side; on nob
   near(standing({ x: 1, z: 1 }, [them], 6, { x: 1, z: 5 }), { x: 1, z: 1.39 });
   near(standing({ x: 3, z: 1 }, [them], 6, { x: 0, z: 0 }), { x: 3, z: 1 });
   near(standing({ x: 9, z: 0 }, [], 6, { x: 0, z: 0 }), { x: 6, z: 0 });
+  // (with room to spare: further from them, and from someone you'd only just have squeezed past)
+  near(standing({ x: 1.2, z: 1 }, [them], 6, { x: 0, z: 0 }, 0.2), { x: 1.59, z: 1 });
+  near(standing({ x: 1.4, z: 1 }, [them], 6, { x: 0, z: 0 }), { x: 1.4, z: 1 });
+  near(standing({ x: 1.4, z: 1 }, [them], 6, { x: 0, z: 0 }, 0.2), { x: 1.59, z: 1 });
 });
 
-test('set down in a crowd, you\'re in nobody, and no further off than the nearest gap; packed solid, it\'s the clearest place there is', () => {
+for (const room of [0, 0.2]) test(`set down in a crowd${room ? ', with room to spare' : ''}, you're in nobody, and no further off than the nearest gap; packed solid, it's the clearest place about`, () => {
   const rim = 9;
   let past = 0;
   for (let seed = 1; seed <= 90; seed++) {
@@ -135,19 +139,19 @@ test('set down in a crowd, you\'re in nobody, and no further off than the neares
     const r = rng(seed * 7919), solid = seed % 3 === 0, mid = { x: (r() - 0.5) * 9, z: (r() - 0.5) * 6 }, obs: { x: number; z: number; r: number }[] = [];
     if (solid) for (let i = -8; i <= 8; i++) for (let j = -8; j <= 8; j++) obs.push({ x: i * 0.45 + (r() - 0.5) * 0.08, z: j * 0.45 + (r() - 0.5) * 0.08, r: 0.34 });
     else for (let n = 20 + r() * 60, spread = 1 + r() * 1.6; n > 0; n--) { const a = r() * 2 * Math.PI, d = Math.sqrt(r()) * spread; obs.push({ x: mid.x + Math.cos(a) * d, z: mid.z + Math.sin(a) * d, r: 0.34 }); }
-    const on = obs[solid ? obs.length >> 1 : 0], q = standing(on, obs, rim, { x: 0, z: 0 });
+    const on = obs[solid ? obs.length >> 1 : 0], q = standing(on, obs, rim, { x: 0, z: 0 }, room);
     /** how far into somebody (or past the glass) a place is */
-    const into = (x: number, z: number) => { let m = Math.hypot(x, z) - rim - 0.02; for (const o of obs) m = Math.max(m, o.r - Math.hypot(x - o.x, z - o.z)); return m; };
+    const into = (x: number, z: number) => { let m = Math.hypot(x, z) - rim - 0.02; for (const o of obs) m = Math.max(m, o.r + room - Math.hypot(x - o.x, z - o.z)); return m; };
     // every place within reach, looked at one by one
     let gap = Infinity, least = Infinity;
     for (let x = -3; x <= 3; x += 0.08) for (let z = -3; z <= 3; z += 0.08) {
       const d = Math.hypot(x, z), m = into(on.x + x, on.z + z);
       if (d < 2.7 && m < -0.12) gap = Math.min(gap, d);      // (room to spare: a gap a hair wide can fall between two looks)
-      if (d < 2.7) least = Math.min(least, m);
+      if (d < 2.7) least = Math.min(least, m + d * 0.1);      // (a metre further has to be 10 cm clearer)
     }
     const at = into(q.x, q.z), far = Math.hypot(q.x - on.x, q.z - on.z), what = `crowd ${seed}: ${at.toFixed(2)} m into somebody, ${far.toFixed(2)} m away`;
     assert.equal(gap === Infinity, solid, `crowd ${seed} is the kind it's meant to be`);
-    if (solid) assert.ok(at < least + 0.06, `${what}; ${least.toFixed(2)} at best`);
+    if (solid) assert.ok(Math.max(0, at) + far * 0.1 < least + 0.09, `${what}; ${least.toFixed(2)} at best`);
     else { assert.ok(at <= 1e-9 && far < gap + 0.45, `${what}, with a gap at ${gap.toFixed(2)}`); if (far > 0.45) past++; }
   }
   assert.ok(past > 10, `in ${past} of the crowds the way out isn't just past the first person`);

@@ -16,6 +16,10 @@ export const pick = <T>(r: () => number, xs: readonly T[]): T => xs[Math.floor(r
 export const clamp = (x: number, a = 0, b = 1) => Math.min(b, Math.max(a, x));
 export const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 export const easeInOut = (k: number) => (k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2);
+/** 0..1 → 0..1 as a hand moves something (least jerk): the camera's. Never faster than 1.9 times its average speed; the
+ *  cubic above is three times as fast in the middle, and whipped the view round on a flight that was calm at both ends.
+ *  (Never past 1, by however little: rounding took it there, and off the end of the camera's path.) */
+export const easeCalm = (k: number) => Math.min(1, k * k * k * (k * (k * 6 - 15) + 10));
 export const easeOut = (k: number) => 1 - Math.pow(1 - k, 3);
 /** Frame-rate independent exponential approach. */
 export const damp = (a: number, b: number, rate: number, dt: number) => lerp(a, b, 1 - Math.exp(-rate * dt));

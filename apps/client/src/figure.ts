@@ -191,6 +191,10 @@ export function headGeo(lod: Lod): THREE.BufferGeometry {
     }
     for (let j = 0; j < nv; j++) for (let i = 0; i < nu; i++) { const a = j * nu + i, b = j * nu + ((i + 1) % nu); idx.push(a, a + nu, b, b, a + nu, b + nu); }
     const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
+    // (light goes some way into skin and comes out again: what faces down on the front of a face, the underside of the nose
+    // most of all, is lit as if it faced down half as steeply. A hard ball's nose is black underneath)
+    const n = g.attributes.normal, up = new THREE.Vector3();
+    for (let i = 0; i < n.count; i++) { const y = dir[i * 3 + 1]; up.fromBufferAttribute(n, i); if (dir[i * 3 + 2] > 0.3 && up.y < y) { up.y = y + (up.y - y) * 0.45; up.normalize(); n.setXYZ(i, up.x, up.y, up.z); } }
     tag(g, dir, pos, 0);
   }
   if (lod < 2) for (const side of [-1, 1]) {
@@ -375,6 +379,13 @@ export const bounced = Fn(() => {
   return diffuseColor.rgb.mul(vec3(1, 0.6, 0.36)).mul(s);
 });
 
+/** What fills in where no lamp reaches: how bright it is (whoever lights the room sets it) */
+export const uFill = uniform(0);
+/** Darker skin is given more of that light, as any film crew gives it: with only its share, the side of a face away from the
+ *  lamp was black, mouth and all, where a paler one could still be read. It's the night's, through the glass all round. On
+ *  skin alone: eyes and clothes gain no more than the skin does. */
+const fairly = (skin: N) => min(diffuseColor.rgb, skin).mul(clamp(float(0.3).div(dot(skin, vec3(0.2126, 0.7152, 0.0722))).sub(1), 0, 7)).mul(mix(vec3(0.16, 0.18, 0.24), vec3(0.66, 0.78, 1), normalWorld.y.mul(0.5).add(0.5))).mul(uFill);
+
 /** fading in or out: an ordered dither on the pixel grid (nothing transparent to sort, no flicker frame to frame) */
 const dither = (see: N) => see.greaterThan(hash(screenCoordinate.x.add(screenCoordinate.y.mul(57)).floor()).mul(0.98).add(0.01));
 /** Skin has a shoulder, like film: brightness above a knee rolls off instead of clipping, so a face close under a lamp
@@ -464,7 +475,7 @@ export function bodyMaterial(person: () => Person): THREE.MeshStandardNodeMateri
   })();
   mat.roughnessNode = select(vPaint.w.greaterThan(1.5).and(vPaint.w.lessThan(2.5)), float(0.55), select(vPaint.w.greaterThan(3.5).and(vPaint.w.lessThan(4.5)), float(0.45), float(0.82)));
   mat.maskNode = dither(vSee);
-  mat.emissiveNode = bounced();
+  mat.emissiveNode = bounced().add(fairly(vSkin.xyz));
   mat.outputNode = finish(1, false);
   return mat;
 }
@@ -503,7 +514,7 @@ export function headMaterial(person: () => Person, near = true): THREE.MeshStand
   })();
   mat.roughnessNode = select(vDir.w.greaterThan(1.5), float(0.35), float(0.58));
   mat.maskNode = dither(vSee);
-  mat.emissiveNode = bounced();
+  mat.emissiveNode = bounced().add(fairly(vSkin.xyz));
   mat.outputNode = finish(1.1, true);
   return mat;
 }

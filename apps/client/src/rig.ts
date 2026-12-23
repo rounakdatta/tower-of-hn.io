@@ -1,6 +1,6 @@
 // The camera rig: film cuts, smooth glides, and a slow drift so no shot is ever dead still.
 import * as THREE from 'three/webgpu';
-import { easeInOut } from './util.ts';
+import { easeCalm } from './util.ts';
 
 export class Rig {
   pos = new THREE.Vector3();
@@ -47,11 +47,12 @@ export class Rig {
   /**
    * One continuous flight through several points (a centripetal Catmull-Rom spline: no stop and no kink at any
    * of them), the gaze moving through its own points alongside. Speed eases in and out over the whole flight.
+   * `steer` is asked every frame on the way: it may move the points it gave (a little, and smoothly: where you come down).
    */
-  private route: { pos: THREE.CatmullRomCurve3; look: THREE.CatmullRomCurve3; t0: number; dur: number; done?: () => void } | null = null;
-  fly(points: THREE.Vector3[], looks: THREE.Vector3[], dur: number, now: number, done?: () => void) {
+  private route: { pos: THREE.CatmullRomCurve3; look: THREE.CatmullRomCurve3; t0: number; dur: number; done?: () => void; steer?: (dt: number) => void } | null = null;
+  fly(points: THREE.Vector3[], looks: THREE.Vector3[], dur: number, now: number, done?: () => void, steer?: (dt: number) => void) {
     this.dur = 0;
-    this.route = { pos: new THREE.CatmullRomCurve3(points, false, 'centripetal'), look: new THREE.CatmullRomCurve3(looks, false, 'centripetal'), t0: now, dur, done };
+    this.route = { pos: new THREE.CatmullRomCurve3(points, false, 'centripetal'), look: new THREE.CatmullRomCurve3(looks, false, 'centripetal'), t0: now, dur, done, steer };
     this.drift.set(0, 0, 0); this.driftT = 0;
   }
   /** 0..1 along the current flight (1 when there is none) */
@@ -59,12 +60,13 @@ export class Rig {
 
   update(now: number, dt: number) {
     if (this.route) {
-      const r = this.route, k = Math.min(1, (now - r.t0) / r.dur), e = easeInOut(k);
+      const r = this.route, k = Math.min(1, (now - r.t0) / r.dur), e = easeCalm(k);
+      r.steer?.(dt);
       r.pos.getPointAt(e, this.pos);
       r.look.getPointAt(e, this.target);
       if (k >= 1) { this.route = null; r.done?.(); }
     } else if (this.dur > 0) {
-      const k = Math.min(1, (now - this.t0) / this.dur), e = easeInOut(k);
+      const k = Math.min(1, (now - this.t0) / this.dur), e = easeCalm(k);
       this.pos.lerpVectors(this.from.p, this.to.p, e);
       this.target.lerpVectors(this.from.t, this.to.t, e);
       // arc the path upward a little, like a crane, so glides never clip through things

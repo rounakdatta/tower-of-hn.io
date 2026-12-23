@@ -33,6 +33,17 @@ test('somebody standing on the near side of the table: it goes round just far en
   }
 });
 
+test('somebody else\'s head never fills the picture while there\'s room to go round it', () => {
+  // up from right behind the one person at a high table: beside them, not over their shoulder
+  const c = { x: 0, z: 0 }, table: Dot = { x: 0, y: 1.1, z: 0 }, them: Dot = { x: 1.05, y: 1.5, z: 0 }, r = 1.35;
+  const far = (a: number) => Math.hypot(Math.cos(a) * r - them.x, Math.sin(a) * r - them.z);
+  for (const a0 of [0, 0.1, -0.1]) assert.ok(far(clearest(c, r, 1.5, a0, table, [them])) > 0.95, `an arm's length off, from ${a0}`);
+  assert.equal(clearest(c, r, 1.5, Math.PI, table, [them]), Math.PI, 'across from them already: there you stay');
+  // (someone as near, but behind you, isn't in it)
+  const behind: Dot = { x: -2.2, y: 1.5, z: 0 };
+  assert.equal(clearest(c, r, 1.5, Math.PI, table, [behind]), Math.PI);
+});
+
 test('they answer someone to their left: the camera goes round toward the way they look, not all the way', () => {
   const c = { x: 0, z: 0 }, r = 2.4, who: Dot = { x: -1.8, y: 1.5, z: 0 };       // facing +x, across the table
   const off = (a: number, look: number) => { const d = look - Math.atan2(Math.cos(a) * r - who.x, Math.sin(a) * r - who.z); return Math.abs(Math.atan2(Math.sin(d), Math.cos(d))); };

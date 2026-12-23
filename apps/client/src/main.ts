@@ -202,9 +202,9 @@ let floorLine: FloorModel | null = null;
 let builtFloor: Floor | null = null;
 const floorOn = () => sync.play('floor') && sync.play('crowd');
 /** (FLOOR_TIMELINE) a camera move in a building: a flight, or under prefers-reduced-motion a cut (the same place, no travel) */
-function moveCam(points: THREE.Vector3[], looks: THREE.Vector3[], dur: number, done?: () => void) {
+function moveCam(points: THREE.Vector3[], looks: THREE.Vector3[], dur: number, done?: () => void, steer?: (dt: number) => void) {
   if (reducedMotion) { rig.cut(points[points.length - 1], looks[looks.length - 1], 0); done?.(); return; }
-  rig.fly(points, looks, dur, clock, done);
+  rig.fly(points, looks, dur, clock, done, steer);
 }
 /** this room is a building (FLOOR_TIMELINE), and its walls have drawn back since we came in */
 let building = false, revealed = false;
@@ -478,20 +478,36 @@ function overview() {
   rig.fovTarget = tall ? 70 : 58;
   moveCam([camera.position.clone(), pos], [rig.target.clone(), look], Math.max(0.9, Math.min(1.8, camera.position.distanceTo(pos) / 9)));
 }
-/** Through the air to your feet at `at` (room space, the floor), facing `yaw`: straight down from over the hall, up over
- *  everyone's heads on the way if it starts lower. */
-function floorLand(at: THREE.Vector3, yaw: number) {
+/** Where you come down to your feet: at `at` if there's room round it (more than it takes to squeeze past someone), or the
+ *  nearest place there is, looked for again all the way down, because they walk about meanwhile. `yaw`: which way you'll be
+ *  looking, or what at. (Picked once, as you got up, it could be the inside of whoever came to stand there.) */
+function landing(at: { x: number; z: number }, yaw: number | THREE.Vector3) {
+  const wish = new THREE.Vector3(at.x, 0, at.z), stand = new THREE.Vector3(), look = new THREE.Vector3();
+  let free = walk.near(wish, 0.2), due = 0.1;
+  const set = (x: number, z: number) => {
+    stand.set(x, roomY + EYE, z);
+    if (typeof yaw === 'number') look.set(x + Math.sin(yaw), stand.y - 0.08, z + Math.cos(yaw)); else look.copy(yaw);
+  };
+  set(free.x, free.z);
+  return { stand, look, begin: () => walk.begin(stand, Math.atan2(look.x - stand.x, look.z - stand.z)), steer: (dt: number) => {
+    if ((due -= dt) <= 0) { due = 0.1; free = walk.near(wish, 0.2); }
+    const k = 1 - Math.exp(-dt * 6);
+    set(stand.x + (free.x - stand.x) * k, stand.z + (free.z - stand.z) * k);
+  } };
+}
+/** Through the air to your feet at `at` (room space, the floor), looking along `yaw` (or at it): straight down from over the
+ *  hall, up over everyone's heads on the way if it starts lower. */
+function floorLand(at: THREE.Vector3, yaw: number | THREE.Vector3) {
   follow = overhead = false; followSpot = null;
   if (mode !== 'floor') return;
-  const stand = new THREE.Vector3(at.x, roomY + EYE, at.z), look = stand.clone().add(new THREE.Vector3(Math.sin(yaw), -0.08, Math.cos(yaw)));
-  const from = camera.position.clone(), d = Math.hypot(from.x - at.x, from.z - at.z);
+  const { stand, look, begin, steer } = landing(at, yaw), from = camera.position.clone(), d = Math.hypot(from.x - stand.x, from.z - stand.z);
   if (walk.enabled) { rig.pos.copy(camera.position); rig.target.copy(walk.look); rig.matchLens(); walk.disable(); }
   rig.fovTarget = 56;
   const over = Math.max((from.y + stand.y) / 2, Math.min(roomY + hallView.height - 0.8, stand.y + Math.min(6, d * 0.2)));
-  moveCam([from, from.clone().lerp(stand, 0.55).setY(over), stand], [rig.target.clone(), look, look.clone()], followTime(d), () => {
+  moveCam([from, from.clone().lerp(stand, 0.55).setY(over), stand], [rig.target.clone(), look, look], followTime(d), () => {
     if (mode !== 'floor' || follow || scrubber.scrubbing) return;      // (asked to follow on the way down: it goes on from here)
-    walk.begin(stand, yaw);
-  });
+    begin();
+  }, steer);
 }
 /** the address bar names the floor's moment (a link starts there) */
 let floorSharedAt = -2;
@@ -888,9 +904,9 @@ function walkToTable(s: TableSpot) {
   if (s.bar) { sit(s, true); return; }
   if (mode !== 'floor' || (!walk.enabled && !follow)) return;
   chose = ui.chosen = true;
-  const from = walk.enabled ? walk.pos : camera.position, p = standAt(s, from), yaw = Math.atan2(s.pos.x - p.x, s.pos.z - p.z);
-  if (walk.enabled && !(building && Math.hypot(p.x - from.x, p.z - from.z) > STROLL)) walk.goTo(p, yaw);
-  else floorLand(p, yaw);
+  const from = walk.enabled ? walk.pos : camera.position, p = standAt(s, from), look = facing(s, 1.3);
+  if (walk.enabled && !(building && Math.hypot(p.x - from.x, p.z - from.z) > STROLL)) walk.goTo(p, Math.atan2(look.x - p.x, look.z - p.z));
+  else floorLand(p, look);
 }
 /** further than this (m), you're taken there */
 const STROLL = 8;
@@ -1289,12 +1305,17 @@ function bestSpot(consume = true): TableSpot {
 
 /** (FLOOR_TIMELINE) a high table: one person's, with nowhere to sit, so you join them at it */
 const highTable = (s: TableSpot | null | undefined) => building && !!s && !s.bar && !!floorMode.plan?.tables[s.index]?.tall;
+/** What you're looking at, standing by a table, `y` up: the middle of it; at a high table, as much whoever is at it. */
+function facing(sp: TableSpot, y: number) {
+  const one = highTable(sp) ? floorMode.plan!.tables[sp.index].seats[0] : null;
+  return new THREE.Vector3(one ? (sp.pos.x + one.x) / 2 : sp.pos.x, roomY + y, one ? (sp.pos.z + one.z) / 2 : sp.pos.z);
+}
 /** Where you stand at a table: at its edge, toward `from`, inside the glass. In a building the edge is where whoever has the
  *  floor stands (you'd be inside them): there it's the clear lane behind them, where you can see the table past everyone. */
 function standAt(sp: TableSpot, from: THREE.Vector3) {
-  const lane = building && !sp.bar && !highTable(sp), r = sp.radius + (lane ? 1.55 : 1.05), dx = from.x - sp.pos.x, dz = from.z - sp.pos.z;
+  const round = building && !sp.bar, r = sp.radius + (round && !highTable(sp) ? 1.55 : 1.05), dx = from.x - sp.pos.x, dz = from.z - sp.pos.z;
   let a = dx * dx + dz * dz < 1e-4 ? Math.atan2(sp.pos.z, sp.pos.x || 1) : Math.atan2(dz, dx);
-  if (lane) a = clearest(sp.pos, r, roomY + EYE, a, { x: sp.pos.x, y: roomY + 1.1, z: sp.pos.z }, headsRound(sp, -1));
+  if (round) a = clearest(sp.pos, r, roomY + EYE, a, { x: sp.pos.x, y: roomY + 1.1, z: sp.pos.z }, headsRound(sp, -1));
   const p = new THREE.Vector3(sp.pos.x + Math.cos(a) * r, 0, sp.pos.z + Math.sin(a) * r), out = Math.hypot(p.x, p.z);
   if (out > ROOM.R - 0.65) p.multiplyScalar((ROOM.R - 0.65) / out);
   return p;
@@ -1390,7 +1411,9 @@ director.onNewReply = (by) => ui.toast(you.me && by === you.me ? '<b>That’s yo
 function standUp() {
   leanBack = false;
   hideLine();
-  const sp = director.spot, said = director.said;
+  const sp = director.spot, said = director.said, table = sp ?? { pos: new THREE.Vector3(0, 0, 0), radius: 0.6 } as TableSpot;
+  // (the clear side of the table as you see it now, before whoever was playing at it goes back to their own place)
+  const at = standAt(table, camera.position);
   director.stop(); setDof(false);
   if (building) { if (sp) unseatActors(sp); }
   else if (sp && !sp.bar) mixer.handBack(sp, said);
@@ -1399,19 +1422,14 @@ function standUp() {
   ui.hint('');
   // (FLOOR_TIMELINE) on your feet: the floor's line again (no table lit on it), and the floor's narration from here
   if (building && builtFloor && floorMode.clock) { sweepActors(); showFloorLine(); floorVoice.start(builtFloor, floorMode.clock, spots, Math.max(0, latest(floorMode.clock, floorMode.t))); }
-  const c = sp?.pos ?? new THREE.Vector3(0, 0, 0);
-  const p = standAt(sp ?? { pos: c, radius: 0.6 } as TableSpot, camera.position);
-  const stand = new THREE.Vector3(p.x, roomY + EYE, p.z), look = new THREE.Vector3(c.x, roomY + 1.0, c.z);
+  const { stand, look, begin, steer } = landing(at, facing(table, highTable(sp) ? 1.25 : 1.0));
   rig.pos.copy(camera.position);
   // (the signs and the map as you rise, whatever becomes of the way up: they came with the landing, and a hand on the
   // line, up over the hall instead, left you without them)
   ui.tableLabels(spots, roomY, walkToTable, bestSpot(false)); ui.showLabels(true); map.show(true);
   if (hearNext) { const who = hearNext; hearNext = ''; hearOnly(who); return; }     // (off to hear someone: the camera goes there, not to your feet)
   // (up over whoever is between: they've stood closer round since you sat down)
-  rig.fly([camera.position.clone(), camera.position.clone().lerp(stand, 0.5).setY(roomY + (building ? 2.15 : EYE)), stand], [rig.target.clone(), look, look.clone()], 1.3, clock, () => {
-    if (mode !== 'floor' || follow) return;
-    walk.begin(stand, Math.atan2(c.x - stand.x, c.z - stand.z));
-  });
+  moveCam([camera.position.clone(), camera.position.clone().lerp(stand, 0.5).setY(roomY + (building ? 2.15 : EYE)), stand], [rig.target.clone(), look, look], 1.3, () => { if (mode === 'floor' && !follow) begin(); }, steer);
 }
 
 /** Back out through the glass in front of you, still facing the room: the tower comes into view as you pull away,
@@ -1464,6 +1482,7 @@ document.getElementById('pause')!.onclick = (e) => { director.togglePause(); (e.
 addEventListener('keydown', (e) => {
   // (an Esc that gave the mouse back is only that: it doesn't also leave the floor)
   if (reply?.open) { if (e.key === 'Escape') reply.escape(); return; }      // typing a reply never drives the room
+  if (e.key === 'Escape' && document.body.classList.contains('card-open')) { ui.profile(null); return; }   // one thing at a time
   if (e.key === 'Escape') { if (walk.locked || performance.now() - walk.unlockedAt < 500) return; if (mode === 'table') stepOut(1); else if (only) hearEveryone(); else if (mode === 'floor') { leanBack = false; stepOut(1); } }
   else if (e.key === ' ' && mode === 'table') { e.preventDefault(); director.togglePause(); }
   else if (e.key === ' ' && mode === 'floor' && building && !(e.target as HTMLElement)?.closest?.('button, input, textarea')) { e.preventDefault(); floorVoice.togglePause(); }
@@ -1586,8 +1605,7 @@ walk.onTap = (x, y) => {
   }
   if (!a.at) return;
   if (walk.enabled) { walk.goTo(a.at); return; }
-  const p = walk.near(a.at);
-  floorLand(p, Math.atan2(p.x - camera.position.x, p.z - camera.position.z));   // (led: you're set down there, looking on)
+  floorLand(a.at, Math.atan2(a.at.x - camera.position.x, a.at.z - camera.position.z));   // (led: you're set down there, looking on)
 };
 
 // ---------------------------------------------------------------- commenters: who they are
@@ -1601,7 +1619,7 @@ function pictureOf(name: string) {
   else if (a >= 0 && audience.present(a)) { audience.headAt(a, at); at.y += roomY; yaw = audience.places[a].facing + audience.headTurn(a, clock).yaw; }
   else return null;
   // (who is drawn, and how finely, is worked out for the lens that's looking: this one, and then ours again)
-  return portrait.take(at, yaw, (lens) => { crowd.view(lens); if (a >= 0) { audience.resort(); audience.update(lens, clock, 0); audience.resort(); } });
+  return portrait.take(at, yaw, (lens, clear) => { crowd.view(lens, clear); if (a >= 0) { audience.resort(); audience.update(lens, clock, 0, clear); audience.resort(); } });
 }
 const profiles = new Map<string, Promise<unknown>>();
 function showProfile(name: string, prefer?: number) {
@@ -1631,36 +1649,59 @@ addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; cam
 
 /** (a layer of the scene: what's being tried on, and the lights) */
 const BACKSTAGE = 31;
+/** how many things are still off stage (for checks) */
+let backstage = 0;
 /**
- * Everything indoors (the hall, its people and their faces, the names on the tables, the clearing glass) is made ready
- * while you're still outside: flying in, sitting down and getting up never wait for a shader. One thing at a time, in the
- * order they're needed: asked for all at once, whatever the browser itself has to draw waits in line behind them (on a cold
- * machine, seconds without a frame just after the door was opened). And each is then drawn once, into one pixel nobody
- * sees: a driver leaves the last of a shader, and sending the thing it draws, until the first time it's really used.
+ * Everything indoors (the clearing glass, the hall, its people and their faces, the names on the tables) is made ready while
+ * you're still outside: flying in, sitting down and getting up never wait for a shader. In the order it's needed, and a few
+ * at a time: asked for all at once, whatever the browser itself has to draw waits in line behind them (on a cold machine,
+ * seconds without a frame just after the door was opened). Each is then drawn once, into one pixel nobody sees: a driver
+ * leaves the last of a shader, and sending the thing it draws, until the first time it's really used.
+ *
+ * Until it's ready a thing is in the scene, but off stage: whoever is quicker than all this (a link straight to a floor, a
+ * slow machine) sees it appear a moment later. Built in the frame they first came into view, the last of them held that
+ * frame up for three seconds.
  */
 async function warmShaders() {
-  const hall = floorOn(), v2 = !hall && crowdV2(), outside = () => mode === 'tower' && doorSlot < 0;
-  const parts: ((on: boolean) => void)[] = hall ? [(on) => hallView.warm(on), (on) => { hallAudience.group.visible = on; hallAudience.warm(on); }]
-    : [(on) => { interior.group.visible = on; }, (on) => { if (v2) { audience.group.visible = on; audience.warm(on); } }];
-  parts.push((on) => { tower.setDoor(on ? 0 : -1, 0.5); tower.update(clock, 0); }, (on) => crowd.warm(on), (on) => { if (hall) cards.warm(on); });
-  if (!outside()) return;
-  const gal = v2 ? interior.warmGalleries() : null, target = scenePass.renderTarget, seen = new Set<THREE.Object3D>(), things: { part: (on: boolean) => void; o: THREE.Object3D }[] = [];
-  const look = (f: (o: THREE.Object3D) => void) => scene.traverseVisible((o) => { if ('material' in o && !seen.has(o)) { seen.add(o); f(o); } });
-  look(() => { /* (what's drawn already) */ });
-  for (const part of parts) { part(true); look((o) => things.push({ part, o })); part(false); }
+  const hall = floorOn(), v2 = !hall && crowdV2(), gal = v2 ? interior.warmGalleries() : null, target = scenePass.renderTarget;
+  // (what shares a material shares its shader)
+  const sets = new Map<unknown, THREE.Mesh[]>();
+  for (const o of [tower.door, ...(hall ? [hallView.group, hallAudience.group] : v2 ? [interior.group, audience.group] : [interior.group]), crowd.group, walk.marker]) o.traverse((x) => {
+    if (!('material' in x)) return;
+    x.layers.disableAll();
+    const s = sets.get(x.material); if (s) s.push(x as THREE.Mesh); else sets.set(x.material, [x as THREE.Mesh]);
+  });
   scene.traverse((o) => { if ((o as THREE.Light).isLight) o.layers.enable(BACKSTAGE); });
-  /** it's in the scene for as long as `f` runs, and never when a frame could show it; drawn into what the scene is drawn into
-   *  (a shader is built for that) */
-  const on = <T>(part: (on: boolean) => void, f: () => T) => { part(true); renderer.setRenderTarget(target); try { return f(); } finally { renderer.setRenderTarget(null); part(false); } };
-  for (const { part, o } of things) {
-    if (!outside()) break;                                  // (on the way in: what's left is built as it's drawn)
-    try { await on(part, () => renderer.compileAsync(o, camera, scene)); } catch { continue; /* then it's built when it's needed */ }
-    await new Promise((r) => requestAnimationFrame(r));
-    if (!outside()) break;
-    on(part, () => {
-      target.viewport.set(0, 0, 1, 1); camera.layers.set(BACKSTAGE); o.layers.enable(BACKSTAGE);
-      try { renderer.render(scene, camera); } finally { o.layers.disable(BACKSTAGE); camera.layers.set(0); target.viewport.set(0, 0, target.width, target.height); }
-    });
+  const all = [...sets.values()];
+  backstage = all.length;
+  /** `some`, and nothing else, is there to be seen for as long as `f` runs (never when a frame could show it), and drawn into
+   *  what the scene is drawn into (a shader is built for that) */
+  const on = <T>(some: THREE.Mesh[], f: () => T) => {
+    const undo: (() => void)[] = [], put = <O, K extends keyof O>(o: O, k: K, v: O[K]) => { const was = o[k]; if (was !== v) { o[k] = v; undo.push(() => { o[k] = was; }); } };
+    for (const o of some) {
+      for (let p: THREE.Object3D | null = o; p; p = p.parent) put(p, 'visible', true);
+      put(o as THREE.Object3D, 'frustumCulled', false);
+      const g = o.geometry as THREE.InstancedBufferGeometry, im = o as THREE.InstancedMesh;
+      if (g.isInstancedBufferGeometry && !g.instanceCount) put(g, 'instanceCount', 1);
+      if (im.isInstancedMesh && !im.count) put(im, 'count', 1);
+      o.layers.enable(BACKSTAGE);
+    }
+    camera.layers.set(BACKSTAGE); renderer.setRenderTarget(target);
+    try { return f(); } finally { renderer.setRenderTarget(null); camera.layers.set(0); for (const o of some) o.layers.disable(BACKSTAGE); for (const u of undo) u(); }
+  };
+  // (WebGPU builds them on threads of their own)
+  const few = (renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend ? 3 : 1;
+  while (all.length) {
+    const some = all.splice(0, few).flat();
+    try {
+      await on(some, () => renderer.compileAsync(scene, camera));
+      if (mode === 'tower') {
+        await new Promise((r) => requestAnimationFrame(r));
+        on(some, () => { target.viewport.set(0, 0, 1, 1); try { renderer.render(scene, camera); } finally { target.viewport.set(0, 0, target.width, target.height); } });
+      }
+    } catch { /* then it's built when it's first drawn */ }
+    for (const o of some) o.layers.set(0);
+    backstage = all.length;
   }
   gal?.removeFromParent();
 }
@@ -1996,6 +2037,8 @@ if (params.has('debug')) (window as any).__dbg = {
   lookAt: (x: number, z: number) => { walk.yaw = Math.atan2(x - walk.pos.x, z - walk.pos.z); },
   sit: () => sit(bestSpot()),
   peeking: () => !!preview,
+  /** things indoors whose shaders aren't built yet */
+  backstage: () => backstage,
 };
 if (recording) {
   (window as any).__tohn = {

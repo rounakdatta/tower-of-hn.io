@@ -181,24 +181,28 @@ export function frontPlaces(R: number, t: HallTable, others: HallTable[], keep: 
 }
 
 /** Where somebody can stand, as near `p` as can be: within `rim` of the middle, and clear of everything in `obs` (people,
- *  tables). Packed too tight for that, the clearest place within 3 m. `from`: which side to come out on, dead in the middle
- *  of something. (Pushing out of one thing after another isn't enough: in a crowd, out of one person's way is into the
- *  next one's.) */
-export function standing(p: { x: number; z: number }, obs: readonly Keep[], rim: number, from: { x: number; z: number }): { x: number; z: number } {
-  let { x, z } = p;
+ *  tables), with `room` to spare (m). Packed too tight for that, the clearest place within 3 m, near before far: a metre
+ *  further has to be 10 cm clearer. `from`: which side to come out on, dead in the middle of something. */
+export function standing(p: { x: number; z: number }, obs: readonly Keep[], rim: number, from: { x: number; z: number }, room = 0): { x: number; z: number } {
+  const inside = (x: number, z: number) => { const r = Math.hypot(x, z), k = r > rim ? rim / r : 1; return { x: x * k, z: z * k }; };
+  const into = (q: { x: number; z: number }) => { let m = Math.max(0, Math.hypot(q.x, q.z) - rim - 0.01); for (const o of obs) m = Math.max(m, o.r + room - Math.hypot(q.x - o.x, q.z - o.z)); return m; };
+  const at = inside(p.x, p.z);
+  // straight out of whoever it is (nearly always all it takes)
+  let q = at;
   for (const o of obs) {
-    const dx = x - o.x, dz = z - o.z, d = Math.hypot(dx, dz);
-    if (d >= o.r) continue;
+    const dx = q.x - o.x, dz = q.z - o.z, d = Math.hypot(dx, dz), r = o.r + room;
+    if (d >= r) continue;
     const ux = d > 1e-3 ? dx : from.x - o.x, uz = d > 1e-3 ? dz : from.z - o.z, n = Math.hypot(ux, uz) || 1;
-    x = o.x + (ux / n) * (o.r + 0.05); z = o.z + (uz / n) * (o.r + 0.05);
+    q = { x: o.x + (ux / n) * (r + 0.05), z: o.z + (uz / n) * (r + 0.05) };
   }
-  const r = Math.hypot(x, z);
-  if (r > rim) { x *= rim / r; z *= rim / r; }
-  const into = (x: number, z: number) => { let m = Math.max(0, Math.hypot(x, z) - rim - 0.01); for (const o of obs) m = Math.max(m, o.r - Math.hypot(x - o.x, z - o.z)); return m; };
-  let least = into(x, z);
+  q = inside(q.x, q.z);
+  // (but in a crowd, out of one person's way is into the next one's, and so on right through it: then the nearest gap)
+  if (Math.hypot(q.x - at.x, q.z - at.z) > 0.6) q = at;
+  let least = into(q), cost = least + Math.hypot(q.x - at.x, q.z - at.z) * 0.1;
   for (let d = 0.2; d < 3 && least > 0; d += 0.2) for (let k = 0, n = Math.ceil(d * 24); k < n && least > 0; k++) {
-    const a = (k / n) * 2 * Math.PI, qx = p.x + Math.cos(a) * d, qz = p.z + Math.sin(a) * d, m = into(qx, qz);
-    if (m < least) { least = m; x = qx; z = qz; }
+    const a = (k / n) * 2 * Math.PI, t = { x: at.x + Math.cos(a) * d, z: at.z + Math.sin(a) * d }, m = into(t);
+    if (m > 0 && m + d * 0.1 >= cost) continue;
+    q = t; least = m; cost = m + d * 0.1;
   }
-  return { x, z };
+  return { x: q.x, z: q.z };
 }

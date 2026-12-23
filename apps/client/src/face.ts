@@ -3,7 +3,7 @@
 // are sized to be read from across a table. Shared by everyone the hall draws: whoever is acting (people.ts) and
 // whoever is listening (audience.ts).
 import * as THREE from 'three/webgpu';
-import { Fn, If, vec2, vec3, vec4, float, mix, smoothstep, length, min, max, clamp, step, fract, abs, pow, sin, floor, select } from 'three/tsl';
+import { Fn, If, vec2, vec3, vec4, float, mix, smoothstep, length, min, max, clamp, step, fract, abs, pow, sin, floor, select, uniform } from 'three/tsl';
 import { uTime } from './world.ts';
 
 // (TSL's types fight its own swizzles; the nodes come in as whatever their makers return)
@@ -28,11 +28,13 @@ export interface FaceIn {
 const S = smoothstep as unknown as (a: N, b: N, x: N) => N;
 const f1 = float as unknown as (x: N) => N;
 
+/** 1, or 0 while someone's picture is taken: nobody blinks then (one card in twenty-five had its eyes shut) */
+export const uBlink = uniform(1);
 /** Blinks: now and then, never on a beat, sometimes twice; everyone in their own time */
 const blinks = (phase: N, rate: N): N => {
   const t = uTime.mul(f1(0.27).mul(rate.add(1))).add(phase.mul(37)), cell = floor(t), r = fract(sin(cell.mul(91.7).add(phase.mul(311))).mul(4375.5));
   const shut = (at: N) => { const u = fract(t).sub(at).div(rate.add(1)).mul(3.7); return S(0, 0.07, u).mul(f1(1).sub(S(0.09, 0.2, u))); };
-  return max(shut(r.mul(0.55)), shut(r.mul(0.55).add(0.1)).mul(step(0.86, r)));
+  return max(shut(r.mul(0.55)), shut(r.mul(0.55).add(0.1)).mul(step(0.86, r))).mul(uBlink);
 };
 
 /** The rows as the pixels want them: worked out once per person, in the vertex shader (a pixel sees `phase` a hair
@@ -43,7 +45,9 @@ export const settled = (rows: N[], phase: N): N[] => [rows[0], vec4(rows[1].x.mu
 /** where a beard grows (a direction on the head; `kind` 1 full, 2 round the mouth, 3 a few days' worth) */
 export function beardOn(d: N, kind: N): N {
   const ax = abs(d.x), top = mix(float(-0.29), float(0.02), smoothstep(0.3, 0.92, ax)).sub(smoothstep(0.12, 0.36, ax).mul(float(1).sub(smoothstep(0.36, 0.75, ax))).mul(0.16));
-  const all = smoothstep(top.add(0.03), top.sub(0.03), d.y).mul(smoothstep(-0.35, 0.0, d.z)).mul(smoothstep(-1.0, -0.86, d.y));
+  // (a beard has an edge; a few days' worth thins out. Both are gone by the ear, where the face stops being drawn)
+  const thin = step(2.5, kind), soft = mix(float(0.03), float(0.13), thin);
+  const all = smoothstep(top.add(soft), top.sub(soft), d.y).mul(smoothstep(0.02, mix(float(0.14), float(0.45), thin), d.z)).mul(smoothstep(-1.0, -0.86, d.y));
   return all.mul(select(abs(kind.sub(2)).lessThan(0.5), smoothstep(0.29, 0.22, ax), float(1))).mul(step(0.5, kind));
 }
 

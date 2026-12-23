@@ -74,7 +74,8 @@ export const same = async (page: Page, why: string, settled = true) => {
   expect(live, why).toBe(fresh);
   return live;
 };
-/** What's on the screen itself, without the words over it: how many colours, and how much of it is just one of them. (A
+/** What's on the screen itself, without the words over it: how many colours, how much of it is just one of them, and how
+ *  much is in lamplight (warm: the wood, the lamps, the people; the night outside is blue). (A
  *  room can be all there, lit and talking, and be drawn somewhere nobody sees: only a photograph of the screen tells.) */
 export async function look(page: Page) {
   const png = (await page.screenshot({ style: 'body > :not(canvas) { visibility: hidden !important }' })).toString('base64');
@@ -82,7 +83,8 @@ export async function look(page: Page) {
     const img = await createImageBitmap(new Blob([Uint8Array.from(atob(png), (c) => c.charCodeAt(0))], { type: 'image/png' })), c = new OffscreenCanvas(img.width, img.height).getContext('2d')!;
     c.drawImage(img, 0, 0);
     const d = c.getImageData(0, 0, img.width, img.height).data, n = new Map<number, number>();
-    for (let i = 0; i < d.length; i += 4) { const k = ((d[i] >> 3) << 10) | ((d[i + 1] >> 3) << 5) | (d[i + 2] >> 3); n.set(k, (n.get(k) ?? 0) + 1); }
-    return { colours: n.size, most: Math.max(...n.values()) / (d.length / 4) };
+    let warm = 0;
+    for (let i = 0; i < d.length; i += 4) { const k = ((d[i] >> 3) << 10) | ((d[i + 1] >> 3) << 5) | (d[i + 2] >> 3); n.set(k, (n.get(k) ?? 0) + 1); if (d[i] > 30 && d[i] > d[i + 2] * 1.3) warm++; }
+    return { colours: n.size, most: Math.max(...n.values()) / (d.length / 4), warm: warm / (d.length / 4) };
   }, png);
 }

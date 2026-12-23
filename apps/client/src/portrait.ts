@@ -1,7 +1,9 @@
 // Someone's picture, for their card: taken where they are, that moment, by a second lens held up in front of them. It sees
-// the room as it is (what they're wearing, the face they're making, whoever is behind them), drawn by the shaders that are
-// drawing it already: nothing new to compile, one small extra picture, and read back without waiting for it.
+// the room as it is (what they're wearing, the face they're making, whoever is behind them), but for anybody standing in
+// front of them, drawn by the shaders that are drawing it already: nothing new to compile, one small extra picture, and
+// read back without waiting for it.
 import * as THREE from 'three/webgpu';
+import { uBlink } from './face.ts';
 
 /** the picture (px a side: a card shows it 72 CSS px wide), and how far off the lens is (m): anything nearer than half of
  *  that, a back or a lamp, isn't in it */
@@ -13,8 +15,9 @@ export class Portrait {
   /** `flash`: a light the scene has anyway, borrowed for the picture (one more would change every shader) */
   constructor(private renderer: THREE.WebGPURenderer, private scene: THREE.Scene, private flash: THREE.DirectionalLight) {}
 
-  /** `head`: its middle; `yaw`: the way it's turned; `aim`: tell whoever draws people that this lens is looking. */
-  async take(head: THREE.Vector3, yaw: number, aim: (lens: THREE.PerspectiveCamera) => void): Promise<HTMLCanvasElement> {
+  /** `head`: its middle; `yaw`: the way it's turned; `aim`: tell whoever draws people that this lens is looking, and to
+   *  leave out anyone nearer to it than `clear` (in a crowd, one picture in five was of the head in between). */
+  async take(head: THREE.Vector3, yaw: number, aim: (lens: THREE.PerspectiveCamera, clear: number) => void): Promise<HTMLCanvasElement> {
     const { renderer, scene, flash, lens } = this;
     const film = (this.film ??= new THREE.RenderTarget(SIZE, SIZE, { type: THREE.HalfFloatType, samples: renderer.samples }));
     const a = yaw + 0.32, x = Math.sin(a), z = Math.cos(a), was = { up: flash.intensity, hue: flash.color.getHex(), at: flash.position.clone(), to: flash.target.position.clone() };
@@ -23,9 +26,9 @@ export class Portrait {
     // (from over the lens, a little to one side: a face lit flat has no shape)
     flash.color.setHex(0xffeedd); flash.intensity = 1.1;
     flash.target.position.copy(head); flash.position.set(lens.position.x + z * 0.9, head.y + 1, lens.position.z - x * 0.9);
-    aim(lens);
+    aim(lens, FAR - 0.15);
     const before = renderer.getRenderTarget();
-    renderer.setRenderTarget(film); renderer.render(scene, lens); renderer.setRenderTarget(before);
+    uBlink.value = 0; renderer.setRenderTarget(film); renderer.render(scene, lens); renderer.setRenderTarget(before); uBlink.value = 1;
     flash.intensity = was.up; flash.color.setHex(was.hue); flash.position.copy(was.at); flash.target.position.copy(was.to);
     const px = await renderer.readRenderTargetPixelsAsync(film, 0, 0, SIZE, SIZE) as Uint16Array;
     const c = document.createElement('canvas'), g = c.getContext('2d')!, img = g.createImageData(SIZE, SIZE), up = renderer.coordinateSystem === THREE.WebGLCoordinateSystem;

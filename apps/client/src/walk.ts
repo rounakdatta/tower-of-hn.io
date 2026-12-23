@@ -65,7 +65,7 @@ export class WalkCam {
   private stickV = new THREE.Vector2();                  // the stick's push: x right, y forward, length <= 1
   private stickEl: HTMLDivElement;
   private knobEl: HTMLDivElement;
-  private marker: THREE.Mesh;
+  readonly marker: THREE.Mesh;
   private markerMat: THREE.MeshBasicMaterial;
   private turnTo: number | null = null;
   private stall = { t: 0, left: Infinity };
@@ -143,9 +143,9 @@ export class WalkCam {
   }
   release() { if (this.locked) document.exitPointerLock(); }
 
-  /** where you can stand, nearest p: inside the room, beside whatever is in the way */
-  near(p: THREE.Vector3) {
-    const { x, z } = standing(p, this.obstacles(p), ROOM.R - 0.6, this.pos);
+  /** where you can stand, nearest p: inside the room, beside whatever is in the way, with `room` to spare (m) if there is any */
+  near(p: THREE.Vector3, room = 0) {
+    const { x, z } = standing(p, this.obstacles(p), ROOM.R - 0.6, this.pos, room);
     return new THREE.Vector3(x, 0, z);
   }
   /** Walk to p (inside the room, never into a table or a person), round whatever is in between, then face `face`. */

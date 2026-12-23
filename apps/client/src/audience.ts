@@ -366,8 +366,9 @@ export class Audience {
     r.set(x, z, now, k); this.u.reactAmp.value = amp;
   }
 
-  /** Once a frame: ease the playhead; every SORT_EVERY seconds (or when the camera jumps) sort who is drawn how. */
-  update(camera: THREE.PerspectiveCamera, now: number, dt: number) {
+  /** Once a frame: ease the playhead; every SORT_EVERY seconds (or when the camera jumps) sort who is drawn how. Nobody
+   *  nearer the camera than `clear` is drawn. */
+  update(camera: THREE.PerspectiveCamera, now: number, dt: number, clear = 0) {
     if (!this.n) return;
     const at = this.u.at.value, to = this.atTarget;
     if (at !== to) this.u.at.value = Math.abs(to - at) < 0.02 ? to : at + (to - at) * Math.min(1, dt * 6);
@@ -376,10 +377,10 @@ export class Audience {
     if (!jumped && now - this.lastSort < (this.soon ? 0.05 : SORT_EVERY) && this.lastSort >= 0) return;
     this.soon = false;
     this.lastSort = now; this.camAt.copy(camera.position);
-    this.sort(camera, now);
+    this.sort(camera, now, clear);
   }
 
-  private sort(camera: THREE.PerspectiveCamera, now: number) {
+  private sort(camera: THREE.PerspectiveCamera, now: number, clear: number) {
     // a slightly wider frustum than the lens, so a glide between sorts never shows anyone missing at the edges
     const fov = camera.fov;
     camera.updateMatrixWorld();                           // (the rig has just moved it: this frame's view, not the last one's)
@@ -397,7 +398,7 @@ export class Audience {
       if (!this.building && this.data[d + 7] > this.u.levels.value) continue;          // a gallery, seen from outside the glass
       const x = this.data[d], y = this.data[d + 1] + y0 + 0.9, z = this.data[d + 2];
       this.sph.center.set(x, y, z); this.sph.radius = 1.1;
-      if (!this.frustum.intersectsSphere(this.sph)) continue;
+      if (!this.frustum.intersectsSphere(this.sph) || Math.hypot(x - cx, z - cz) < clear) continue;
       const dist = Math.hypot(x - cx, y - cy, z - cz), l = dist < n0 ? 0 : dist < n1 ? 1 : dist < n2 ? 2 : 3;
       lists[l][counts[l]++] = i;
     }
@@ -410,8 +411,6 @@ export class Audience {
     this.ease = tris > BUDGET ? Math.max(0.3, this.ease * 0.85) : tris < BUDGET * 0.7 ? Math.min(1, this.ease * 1.06) : this.ease;
   }
 
-  /** (at start) one of everything, so its shaders compile before anyone is there to see it */
-  warm(on: boolean) { for (const d of this.lods) for (const m of d.meshes) { (m.geometry as THREE.InstancedBufferGeometry).instanceCount = on ? 1 : 0; m.visible = on; } this.lastSort = -1; }
   /** sort again at the next update (what's drawn just changed: the galleries came into view) */
   resort() { this.lastSort = -1; }
 
@@ -456,9 +455,14 @@ export class Audience {
       const rest: [number, number] = [Math.sin(now * 0.2 + phase * 40) * 0.35, 0.1], was = T[c + 11] >= 0 ? aim(T[c + 4], T[c + 5], T[c + 6]) : rest;
       const to = mine ? [was[0] + Math.sin(now * 0.8 + phase * 12) * 0.32, was[1]] as [number, number] : T[c + 8] >= 0 ? aim(T[c], T[c + 1], T[c + 2]) : rest;
       const t = smooth01((now - T[c + 10] - phase * 0.6) / 0.9);
-      look = mixed(mixed(was, to, smooth01((now - T[c + 3] - phase * 0.45) / 0.55)), look, T[c + 9] > 0.5 ? t : 1 - t);
+      look = mixed(mixed(was, to, smooth01((now - T[c + 3] - phase * 0.45) / 0.55)), look, Math.max(T[c + 9] > 0.5 ? t : 1 - t, this.gasping(d, phase, now)));
     }
     return { yaw: Math.max(-TURN, Math.min(TURN, look[0])), down: look[1] };
+  }
+  /** how far into a gasp someone is, if one is going through the room (it turns everyone to the floor's speaker) */
+  private gasping(d: number, phase: number, now: number) {
+    const r = this.u.react.value, far = Math.hypot(this.data[d] - r.x, this.data[d + 2] - r.y), t = now - r.z - far / 4 - phase * 0.3;
+    return r.w === REACT.gasp ? Math.min(1, smooth01(t / 0.25) * (1 - smooth01(t - 1.1)) * this.u.reactAmp.value * (1 - smooth01((far - 8) / 8))) : 0;
   }
   /** everyone here on the ground within r of (x, z): their indices (for the director: who could block a shot) */
   near(x: number, z: number, r: number, out: number[]) {

@@ -14,7 +14,7 @@ import { positionWorld, vec3, fract, smoothstep, hash, floor as tfloor, mix, flo
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { FLOOR_H, uTime, R as TOWER_R } from './world.ts';
 import { uLift } from './interior.ts';
-import { SHADE_Y, uBounce, bounced } from './figure.ts';
+import { SHADE_Y, uBounce, uFill, bounced } from './figure.ts';
 import { SHADE_ORDER } from './people.ts';
 import type { Plan } from './building.ts';
 import { Shared } from './util.ts';
@@ -170,7 +170,7 @@ export class HallView {
     this.lift.add(frame, doorway);
     // (no cords: from above, the hall's worth of them crossed the whole picture; the lamps hang in the dark)
     this.group.add(this.floorMesh, this.edge, this.ceil, this.posts, this.tables, this.chairs, this.lamps, this.pools, this.shades, this.lift);
-    this.group.traverse((o) => { o.frustumCulled = false; });      // (all round you: there's nothing to gain, and warm() is seen from anywhere)
+    this.group.traverse((o) => { o.frustumCulled = false; });      // (all round you: there's nothing to gain)
     this.group.visible = false;
   }
 
@@ -252,7 +252,7 @@ export class HallView {
       uBounce[i].value.set(t.x, this.group.position.y + (t.tall ? TALL_TOP : TABLE_TOP), t.z, 0);
     });
     this.lights.forEach((l, i) => { const k = this.presence * this.warm3.up[i]; l.intensity = 9 * k; uBounce[i].value.w = 0.3 * k; });
-    this.fill.intensity = 0.42 * this.presence + 0.08;
+    this.fill.intensity = 0.42 * this.presence + 0.08; uFill.value = this.fill.intensity / Math.PI;
   }
 
   /** The walls draw back from the tower's glass to the hall's own, over `dur` seconds (0: at once). */
@@ -300,9 +300,6 @@ export class HallView {
     this.posts.instanceMatrix.needsUpdate = true;
   }
 
-  /** (at start) all of it there to be seen, so its shaders are built before anyone is on their way in */
-  warm(on: boolean) { this.group.visible = this.edge.visible = on; }
-
-  hide() { this.group.visible = false; this.reveal = null; for (const l of this.lights) l.intensity = 0; for (const b of uBounce) b.value.w = 0; this.fill.intensity = 0; }
+  hide() { this.group.visible = false; this.reveal = null; for (const l of this.lights) l.intensity = 0; for (const b of uBounce) b.value.w = 0; this.fill.intensity = uFill.value = 0; }
   get posts$() { return this.postCount; }
 }

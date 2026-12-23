@@ -40,6 +40,9 @@ export function clearest(c: { x: number; z: number }, r: number, y: number, a0: 
       k += hidden(eye, face, h) * 3;
       const near = Math.hypot(h.x - eye.x, h.y - eye.y, h.z - eye.z);
       if (near < 0.7) k += (0.7 - near) * 6;             // (nor from the inside of someone)
+      // (nor with the side of somebody else's head filling the picture)
+      const ahead = (h.x - eye.x) * (face.x - eye.x) + (h.z - eye.z) * (face.z - eye.z) > 0.5 * near * Math.hypot(face.x - eye.x, face.z - eye.z);
+      if (ahead && near < 1.2) k += (1.2 - near) * 2.5;
     }
     if (k < cost - 1e-6) { cost = k; best = a0 + off; }
   }
