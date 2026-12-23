@@ -128,10 +128,10 @@ test('asked to follow on the way up from a table, or on the way to one, the came
 test('taking the camera where somebody stands sets you down beside them, and not in anybody else', async ({ page }) => {
   await enter(page, 'onepassword', '&narrate&t=3h');
   const heads = await call<Head[]>(page, 'heads'), low = Math.min(...heads.map((h) => h.y));
-  // (on their feet, those in the thick of a crowd first: out of one person's way is into the next one's)
+  // (on their feet, those in the thick of a crowd first. The place itself is hall.ts's `standing`, tested there)
   const near = (h: Head) => heads.filter((o) => o !== h && Math.hypot(o.x - h.x, o.z - h.z) < 1).length;
-  const them = heads.filter((h) => !h.table && h.y > low + 0.35).sort((a, b) => near(b) - near(a)).slice(0, 18);
-  expect(them.length, `of ${heads.length}`).toBe(18);
+  const them = heads.filter((h) => !h.table && h.y > low + 0.35).sort((a, b) => near(b) - near(a)).slice(0, 8);
+  expect(them.length, `of ${heads.length}`).toBe(8);
   for (const [k, h] of them.entries()) {
     if (!(await view(page)).following) await hear(page, k % 2 ? 'commandersaki' : 'tptacek');
     await call(page, 'lens', h.x, 1.6, h.z, 0, 1.2, 0); await step(page, 1);

@@ -96,10 +96,12 @@
     #focus { padding:10px 12px; left:auto; right:56px; width:min(440px, 52vw); bottom:10px } #focus .t { -webkit-line-clamp:1; font-size:15px } #focus .act { margin-top:7px } #focus .go { padding:6px 13px }
     #elevator { top:58px; bottom:10px }
   }
-  #floorbar { position:fixed; z-index:3; left:50%; top:max(16px, env(safe-area-inset-top)); transform:translate(-50%,-8px); display:flex; align-items:center; gap:14px; max-width:min(860px, 92vw);
+  /* (centred by its margins, as are the other pills with cut-off words: moved over by half its width it sits between two
+     pixels, and words cut off there have a shader of their own to wait for, in the middle of the flight in) */
+  #floorbar { position:fixed; z-index:3; left:0; right:0; width:fit-content; margin:0 auto; top:max(16px, env(safe-area-inset-top)); transform:translateY(-8px); display:flex; align-items:center; gap:14px; max-width:min(860px, 92vw);
               padding:9px 10px 9px 16px; border-radius:999px; background:var(--glass); border:1px solid var(--line); backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px);
               opacity:0; pointer-events:none; transition:opacity .4s, transform .4s }
-  #floorbar.show { opacity:1; transform:translate(-50%,0); pointer-events:auto }
+  #floorbar.show { opacity:1; transform:none; pointer-events:auto }
   #ftitle { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-weight:600 }
   #ftitle .only { color:var(--hn); font-weight:700 } #ftitle .nth { color:var(--mute); font-weight:500; margin-left:.5em; font-variant-numeric:tabular-nums }
   #ftitle a { text-decoration:none } #ftitle a:hover { text-decoration:underline }
@@ -185,9 +187,9 @@
   body[data-mode="table"] #controls { display:flex }
   #controls .pill { background:rgba(255,255,255,.08); border-color:rgba(255,255,255,.14) }
 
-  #sitdown { position:fixed; left:50%; bottom:calc(64px + env(safe-area-inset-bottom)); transform:translate(-50%, 8px); z-index:4; opacity:0; pointer-events:none;
+  #sitdown { position:fixed; left:0; right:0; width:fit-content; margin:0 auto; bottom:calc(64px + env(safe-area-inset-bottom)); transform:translateY(8px); z-index:4; opacity:0; pointer-events:none;
              background:var(--ink); color:#15110d; border:0; font-weight:700; padding:11px 20px; box-shadow:0 10px 30px rgba(0,0,0,.4); transition:opacity .25s, transform .25s }
-  #sitdown.show { opacity:1; transform:translate(-50%, 0); pointer-events:auto }
+  #sitdown.show { opacity:1; transform:none; pointer-events:auto }
   #sitdown:hover { background:#fff }
   body:not([data-mode="floor"]) #sitdown, body.card-open #sitdown { opacity:0; pointer-events:none }
   #sitdown kbd { font:600 11px/1 ui-monospace, SFMono-Regular, Menlo, monospace; padding:3px 6px; margin-left:6px; border-radius:5px; background:rgba(0,0,0,.08); border:1px solid rgba(0,0,0,.15) }
@@ -271,8 +273,7 @@
   #toast.show { opacity:1; transform:none } #toast b { color:#ffd2a8 }
   #toast.act.show { pointer-events:auto; cursor:pointer } #toast .go { color:var(--hn); font-weight:700; margin-left:4px }
   /* inside, a note sits centred under the title bar (clear of the map, which is top right); on a phone, below the map */
-  body:not([data-mode="tower"]) #toast { left:50%; right:auto; top:calc(env(safe-area-inset-top) + 70px); transform:translate(-50%, -6px); white-space:nowrap; max-width:92vw; overflow:hidden; text-overflow:ellipsis }
-  body:not([data-mode="tower"]) #toast.show { transform:translate(-50%, 0) }
+  body:not([data-mode="tower"]) #toast { left:0; right:0; width:fit-content; margin:0 auto; top:calc(env(safe-area-inset-top) + 70px); white-space:nowrap; max-width:92vw; overflow:hidden; text-overflow:ellipsis }
   @media (max-width: 699px) { body[data-mode="floor"] #toast { top:calc(env(safe-area-inset-top) + 176px) } }
   @media (hover: none) {
     .pill { padding:10px 16px; font-size:14px; min-height:40px }

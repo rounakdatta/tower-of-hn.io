@@ -8,6 +8,7 @@
 // view never bobs (a walking camera that bobs makes phones seasick).
 import * as THREE from 'three/webgpu';
 import { ROOM } from './world.ts';
+import { standing } from './hall.ts';
 
 export const EYE = 1.5;                                  // eye height on a floor, metres
 
@@ -144,24 +145,8 @@ export class WalkCam {
 
   /** where you can stand, nearest p: inside the room, beside whatever is in the way */
   near(p: THREE.Vector3) {
-    const q = new THREE.Vector3(p.x, 0, p.z), obs = this.obstacles(q), rim = ROOM.R - 0.6;
-    for (const o of obs) {
-      const dx = q.x - o.x, dz = q.z - o.z, d = Math.hypot(dx, dz);
-      if (d >= o.r) continue;
-      const ux = d > 1e-3 ? dx / d : this.pos.x - o.x, uz = d > 1e-3 ? dz / d : this.pos.z - o.z, n = Math.hypot(ux, uz) || 1;
-      q.set(o.x + (ux / n) * (o.r + 0.05), 0, o.z + (uz / n) * (o.r + 0.05));
-    }
-    const r = Math.hypot(q.x, q.z);
-    if (r > rim) q.multiplyScalar(rim / r);
-    // (in a crowd, out of one person's way is into another's: then the nearest place that's clear of everybody, or, packed
-    // tight, the clearest there is)
-    const into = (x: number, z: number) => { let m = Math.max(0, Math.hypot(x, z) - rim - 0.01); for (const o of obs) m = Math.max(m, o.r - Math.hypot(x - o.x, z - o.z)); return m; };
-    let least = into(q.x, q.z);
-    for (let d = 0.2; d < 3 && least > 0; d += 0.2) for (let k = 0, n = Math.ceil(d * 24); k < n && least > 0; k++) {
-      const x = p.x + Math.cos((k / n) * 2 * Math.PI) * d, z = p.z + Math.sin((k / n) * 2 * Math.PI) * d, m = into(x, z);
-      if (m < least) { least = m; q.set(x, 0, z); }
-    }
-    return q;
+    const { x, z } = standing(p, this.obstacles(p), ROOM.R - 0.6, this.pos);
+    return new THREE.Vector3(x, 0, z);
   }
   /** Walk to p (inside the room, never into a table or a person), round whatever is in between, then face `face`. */
   goTo(p: THREE.Vector3, face?: number, mark = true) {

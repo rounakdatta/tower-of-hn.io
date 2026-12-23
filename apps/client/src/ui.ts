@@ -229,7 +229,10 @@ export class UI {
     try { localStorage.setItem('tohn-met', JSON.stringify([...this.met].slice(-300))); } catch { /* private mode */ }
   }
   /** is there a sign already where one w by h would go, its middle at (x, y)? */
-  private taken(x: number, y: number, w: number, h: number) { return this.rects.some((r) => Math.abs(r.x + r.w / 2 - x) < (r.w + w) / 2 + 6 && Math.abs(r.y + r.h / 2 - y) < (r.h + h) / 2 + 4); }
+  private taken(x: number, y: number, w: number, h: number) {
+    const on = (r: { x: number; y: number; w: number; h: number }) => Math.abs(r.x + r.w / 2 - x) < (r.w + w) / 2 + 6 && Math.abs(r.y + r.h / 2 - y) < (r.h + h) / 2 + 4;
+    return on(this.map) || this.rects.some(on);
+  }
 
   /** (FLOOR_TIMELINE) a table as of the floor's moment: its comments and people so far (null: not open yet, and no sign
    *  for it: a dark table with nobody at it says that itself) */
@@ -237,15 +240,16 @@ export class UI {
   private cand: { s: TableSpot; d: number; x: number; y: number }[] = [];
   /** the signs that are up (px, from their top left): a caption keeps clear of them */
   rects: { x: number; y: number; w: number; h: number }[] = [];
-  /** where the title bar ends (signs stay under it), measured when the window's size changes */
-  private under = 0; private sized = '';
+  /** where the title bar ends (signs stay under it) and where the map is (they wait beside it: it's glass, and words
+   *  under it show through), measured when the window's size changes */
+  private under = 0; private sized = ''; private map = { x: 0, y: 0, w: 0, h: 0 };
   signs(you: THREE.Vector3, focus: TableSpot | null, speaking: (s: TableSpot) => Line | null) {
     const data = this.signData;
     if (!data || !this.labelsOn || !this.camera) { this.rects.length = 0; return; }
     // (the viewport read once: on a phone, reading it after a write to the page makes the browser lay the page out again,
     // and this loop writes signs between its reads)
     const vw = innerWidth, vh = innerHeight;
-    if (this.sized !== `${vw}x${vh}`) { const b = $('floorbar'), h = b.offsetHeight; this.under = Math.max(64, b.offsetTop + h + 8); if (h) this.sized = `${vw}x${vh}`; }
+    if (this.sized !== `${vw}x${vh}`) { const b = $('floorbar'), h = b.offsetHeight, m = $('map'); this.under = Math.max(64, b.offsetTop + h + 8); this.map = { x: m.offsetLeft, y: m.offsetTop, w: m.offsetWidth, h: m.offsetHeight }; if (h && !m.classList.contains('big')) this.sized = `${vw}x${vh}`; }
     const compact = vw < 700, max = compact ? 4 : 6, box = $('labels'), frame = ++this.frameNo;
     // candidates: tables in front of you, near enough to matter, the one you're with first, then the nearest (the bar
     // is one sign, however many remarks it holds)

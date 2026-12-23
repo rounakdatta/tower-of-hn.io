@@ -179,3 +179,26 @@ export function frontPlaces(R: number, t: HallTable, others: HallTable[], keep: 
   }
   return out;
 }
+
+/** Where somebody can stand, as near `p` as can be: within `rim` of the middle, and clear of everything in `obs` (people,
+ *  tables). Packed too tight for that, the clearest place within 3 m. `from`: which side to come out on, dead in the middle
+ *  of something. (Pushing out of one thing after another isn't enough: in a crowd, out of one person's way is into the
+ *  next one's.) */
+export function standing(p: { x: number; z: number }, obs: readonly Keep[], rim: number, from: { x: number; z: number }): { x: number; z: number } {
+  let { x, z } = p;
+  for (const o of obs) {
+    const dx = x - o.x, dz = z - o.z, d = Math.hypot(dx, dz);
+    if (d >= o.r) continue;
+    const ux = d > 1e-3 ? dx : from.x - o.x, uz = d > 1e-3 ? dz : from.z - o.z, n = Math.hypot(ux, uz) || 1;
+    x = o.x + (ux / n) * (o.r + 0.05); z = o.z + (uz / n) * (o.r + 0.05);
+  }
+  const r = Math.hypot(x, z);
+  if (r > rim) { x *= rim / r; z *= rim / r; }
+  const into = (x: number, z: number) => { let m = Math.max(0, Math.hypot(x, z) - rim - 0.01); for (const o of obs) m = Math.max(m, o.r - Math.hypot(x - o.x, z - o.z)); return m; };
+  let least = into(x, z);
+  for (let d = 0.2; d < 3 && least > 0; d += 0.2) for (let k = 0, n = Math.ceil(d * 24); k < n && least > 0; k++) {
+    const a = (k / n) * 2 * Math.PI, qx = p.x + Math.cos(a) * d, qz = p.z + Math.sin(a) * d, m = into(qx, qz);
+    if (m < least) { least = m; x = qx; z = qz; }
+  }
+  return { x, z };
+}

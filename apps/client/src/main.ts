@@ -1629,29 +1629,40 @@ function showProfile(name: string, prefer?: number) {
 }
 addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); showFocus(); });
 
+/** (a layer of the scene: what's being tried on, and the lights) */
+const BACKSTAGE = 31;
 /**
- * Everything indoors (the hall, its people and their faces, the names on the tables, the clearing glass) is built behind
- * the door, a little at a time and off the frame: flying in, sitting down and getting up never wait for a shader. What
- * there is to build is settled before the first await, so it's out of the scene again before any frame could show it.
+ * Everything indoors (the hall, its people and their faces, the names on the tables, the clearing glass) is made ready
+ * while you're still outside: flying in, sitting down and getting up never wait for a shader. One thing at a time, in the
+ * order they're needed: asked for all at once, whatever the browser itself has to draw waits in line behind them (on a cold
+ * machine, seconds without a frame just after the door was opened). And each is then drawn once, into one pixel nobody
+ * sees: a driver leaves the last of a shader, and sending the thing it draws, until the first time it's really used.
  */
 async function warmShaders() {
-  if (mode !== 'tower' || doorSlot >= 0) return;            // (already on the way in: it's being built as it's drawn)
-  const hall = floorOn(), v2 = !hall && crowdV2(), was = renderer.getRenderTarget();
-  const show = (on: boolean) => {
-    tower.setDoor(on ? 0 : -1, 0.5); tower.update(clock, 0);
-    crowd.warm(on);
-    if (hall) { hallView.warm(on); hallAudience.group.visible = on; hallAudience.warm(on); cards.warm(on); return; }
-    interior.group.visible = on;
-    if (v2) { audience.group.visible = on; audience.warm(on); }
-  };
-  const gal = v2 ? interior.warmGalleries() : null;
-  renderer.setRenderTarget(scenePass.renderTarget);         // (a shader is built for what it draws into)
-  show(true);
-  const built = renderer.compileAsync(scene, camera);
-  show(false);
-  renderer.setRenderTarget(was);
+  const hall = floorOn(), v2 = !hall && crowdV2(), outside = () => mode === 'tower' && doorSlot < 0;
+  const parts: ((on: boolean) => void)[] = hall ? [(on) => hallView.warm(on), (on) => { hallAudience.group.visible = on; hallAudience.warm(on); }]
+    : [(on) => { interior.group.visible = on; }, (on) => { if (v2) { audience.group.visible = on; audience.warm(on); } }];
+  parts.push((on) => { tower.setDoor(on ? 0 : -1, 0.5); tower.update(clock, 0); }, (on) => crowd.warm(on), (on) => { if (hall) cards.warm(on); });
+  if (!outside()) return;
+  const gal = v2 ? interior.warmGalleries() : null, target = scenePass.renderTarget, seen = new Set<THREE.Object3D>(), things: { part: (on: boolean) => void; o: THREE.Object3D }[] = [];
+  const look = (f: (o: THREE.Object3D) => void) => scene.traverseVisible((o) => { if ('material' in o && !seen.has(o)) { seen.add(o); f(o); } });
+  look(() => { /* (what's drawn already) */ });
+  for (const part of parts) { part(true); look((o) => things.push({ part, o })); part(false); }
+  scene.traverse((o) => { if ((o as THREE.Light).isLight) o.layers.enable(BACKSTAGE); });
+  /** it's in the scene for as long as `f` runs, and never when a frame could show it; drawn into what the scene is drawn into
+   *  (a shader is built for that) */
+  const on = <T>(part: (on: boolean) => void, f: () => T) => { part(true); renderer.setRenderTarget(target); try { return f(); } finally { renderer.setRenderTarget(null); part(false); } };
+  for (const { part, o } of things) {
+    if (!outside()) break;                                  // (on the way in: what's left is built as it's drawn)
+    try { await on(part, () => renderer.compileAsync(o, camera, scene)); } catch { continue; /* then it's built when it's needed */ }
+    await new Promise((r) => requestAnimationFrame(r));
+    if (!outside()) break;
+    on(part, () => {
+      target.viewport.set(0, 0, 1, 1); camera.layers.set(BACKSTAGE); o.layers.enable(BACKSTAGE);
+      try { renderer.render(scene, camera); } finally { o.layers.disable(BACKSTAGE); camera.layers.set(0); target.viewport.set(0, 0, target.width, target.height); }
+    });
+  }
   gal?.removeFromParent();
-  try { await built; } catch { /* then they're built on first use */ }
 }
 
 // ---------------------------------------------------------------- the lock screen and control centre: what's playing
