@@ -17,6 +17,7 @@ import { uLift } from './interior.ts';
 import { SHADE_Y } from './figure.ts';
 import { SHADE_ORDER } from './people.ts';
 import type { Plan } from './building.ts';
+import { Shared } from './util.ts';
 
 /** towerd's floors have at most 60 tables */
 export const HALL_TABLES = 64;
@@ -207,7 +208,7 @@ export class HallView {
     (this.aChair.array as Float32Array).fill(0);
     this.aTable.needsUpdate = true; this.aChair.needsUpdate = true;
     this.postsAt = -1;
-    this.lightsOut();
+    this.warm3.clear();                                  // (a new floor: the lights start dark, over nothing)
     this.group.visible = true;
   }
 
@@ -228,33 +229,20 @@ export class HallView {
 
   /** how much of the room's light reaches the scene (0..1): faded in as we fly up to the glass, as the tower's room is */
   presence = 0;
-  private over = [-1, -1, -1];
-  private up = [0, 0, 0];
-  /**
-   * The room's three warm lights, over the tables that need them most (indices, the first the most). A light stays where
-   * it is while its table is still wanted; one that isn't goes down, moves while it's dark, and comes up over the new
-   * table, so no light ever jumps across the room. `dt` Infinity: at once (the camera is cutting).
-   */
-  light(plan: Plan, want: number[], dt: number) {
-    const step = dt * 3.5;
-    this.lights.forEach((l, i) => {
-      const keep = this.over[i] >= 0 && want.includes(this.over[i]);
-      this.up[i] = Math.max(0, Math.min(1, this.up[i] + (keep ? step : -step)));
-      if (!keep && this.up[i] === 0) {
-        const k = this.over[i] = want.find((w) => !this.over.includes(w)) ?? -1, t = plan.tables[k];
-        if (t) {
-          // (whoever stands at a high table has their back to the glass: their light hangs on the room's side of it)
-          const r = Math.hypot(t.x, t.z), at = t.tall && r > 1 ? 1 - 0.45 / r : 1;
-          l.position.set(t.x * at, LAMP_Y + 0.2, t.z * at);
-          if (step > 1) this.up[i] = 1;
-        }
-      }
-      l.intensity = 9 * this.presence * this.up[i];
+  private warm3 = new Shared(3);
+  /** The room's three warm lights, over the tables that need them most (indices, the first the most). `dt` Infinity: at
+   *  once (the camera is cutting). */
+  light(plan: Plan, want: readonly number[], dt: number) {
+    this.warm3.update(want, dt * 3.5, (i, k) => {
+      const t = plan.tables[k];
+      if (!t) return;
+      // (whoever stands at a high table has their back to the glass: their light hangs on the room's side of it)
+      const r = Math.hypot(t.x, t.z), at = t.tall && r > 1 ? 1 - 0.45 / r : 1;
+      this.lights[i].position.set(t.x * at, LAMP_Y + 0.2, t.z * at);
     });
+    this.lights.forEach((l, i) => { l.intensity = 9 * this.presence * this.warm3.up[i]; });
     this.fill.intensity = 0.42 * this.presence + 0.08;
   }
-  /** a new floor: the lights start dark, over nothing */
-  private lightsOut() { this.over.fill(-1); this.up.fill(0); }
 
   /** The walls draw back from the tower's glass to the hall's own, over `dur` seconds (0: at once). */
   open(now: number, dur = 1.8) {

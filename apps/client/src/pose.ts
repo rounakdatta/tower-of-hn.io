@@ -49,6 +49,17 @@ export const SITTING: readonly Rest[] = [
   { l: [-0.095, 0.605, 0.2, ...DOWN], r: [0.095, 0.605, 0.2, ...DOWN] },                                                 // hands in their lap
 ];
 
+const UP_L: [number, number, number] = [0.35, 0.85, -0.1], UP_R: [number, number, number] = [-0.35, 0.85, -0.1];
+/** What hands do while someone talks (they go there and back from how they rest): on their feet, then in a chair */
+export const TALKING: readonly Rest[] = [
+  { l: [-0.222, 0.745, 0.03, ...IN_L], r: [0.165, 1.03, 0.255, ...UP_R], hip: 0.015 },                                  // a hand held out, palm up
+  { l: [-0.14, 1.02, 0.255, ...UP_L], r: [0.145, 1.0, 0.265, ...UP_R] },                                                 // both hands open: "so..."
+  { l: [-0.125, 1.13, 0.235, 0.5, 0.1, 0.6], r: [0.222, 0.745, 0.03, ...IN_R], hip: -0.015 },                            // making a point
+  { l: [-0.19, 0.772, 0.355, ...DOWN], r: [0.16, 0.945, 0.32, ...UP_R] },
+  { l: [-0.145, 0.935, 0.315, ...UP_L], r: [0.15, 0.915, 0.33, ...UP_R] },
+  { l: [-0.13, 1.03, 0.27, 0.5, 0.1, 0.6], r: [0.175, 0.772, 0.375, ...DOWN] },
+];
+
 /** Everything a pose is made of. The caller keeps one and changes its numbers (nothing here makes garbage). */
 export interface Stance {
   /** 0 in a chair, 1 on their feet */
@@ -241,6 +252,8 @@ export function shifted(phase: number, t: number) {
   return cell % 2 ? w : 1 - w;
 }
 export const RESTS: readonly Rest[] = [...STANDING, ...SITTING];
+/** restPoses()'s rows: where TALKING starts, and how many there are of each kind (standing, then sitting) */
+export const TALK_ROW = RESTS.length, TALKS = TALKING.length / 2;
 /** Someone's hands and stance at rest into `s`: between their two poses in a chair (`ids` 0, 1) and on their feet (2, 3), as
  *  far out of the chair as `s.stand` says. Standing, the hands go with the shoulders. Returns how much of a mug they hold. */
 export function restInto(s: Stance, ids: ArrayLike<number>, k: number): number {
@@ -264,12 +277,12 @@ export function restInto(s: Stance, ids: ArrayLike<number>, k: number): number {
   return mug;
 }
 
-/** The resting poses, solved for someone of average build: STANDING, then SITTING, a row each (the audience's shader
+/** The resting poses, solved for someone of average build: STANDING, SITTING, then TALKING, a row each (the audience's shader
  *  reads them). Everyone's head is where it would be anyway: the poses are what the rest of them does. */
 export function restPoses(): Float32Array {
-  const out = new Float32Array(RESTS.length * POSE), s = stance();
-  RESTS.forEach((p, i) => {
-    s.stand = i < STANDING.length ? 1 : 0;
+  const all = [...RESTS, ...TALKING], out = new Float32Array(all.length * POSE), s = stance();
+  all.forEach((p, i) => {
+    s.stand = i < STANDING.length || (i >= TALK_ROW && i < TALK_ROW + TALKS) ? 1 : 0;
     s.hy = headY(1, s.stand);
     s.l.set(p.l); s.r.set(p.r); s.hip = p.hip ?? 0; s.apart = p.apart ?? 1; s.step = p.step ?? 0;
     solve(out, i * POSE, s);

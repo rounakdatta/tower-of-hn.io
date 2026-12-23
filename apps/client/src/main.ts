@@ -24,6 +24,7 @@ import { Director } from './director.ts';
 import { HallView } from './hallview.ts';
 import { FloorMode } from './floormode.ts';
 import { FloorVoice } from './floorvoice.ts';
+import { HallSound } from './hallsound.ts';
 import { floorModel, type FloorModel } from './floorline.ts';
 import { tOf, uOf, latest, seatFrom, tableAt, countUpTo } from './floortime.ts';
 import { esc, hash32 } from './util.ts';
@@ -141,12 +142,21 @@ const hallStage = new Stage(crowd, hallAudience, interior, room);
 hallStage.clock = () => clock;
 const floorMode = new FloorMode(hallView, hallAudience);
 floorMode.ripple = !reducedMotion;
+// the hall as you hear it round the voices: its echo, people talking at other tables, a laugh, a mug, steps (hallsound.ts)
+const hallSound = new HallSound(audio, (k) => { const s = spots[k]; return s ? { x: s.pos.x, y: roomY + 1.25, z: s.pos.z } : null; });
 const floorVoice = new FloorVoice(sync, audio, crowd, room, () => stage);
 floorVoice.lens = camera.position;
 // (whoever is spoken to may be out in the audience: that's where the speaker looks)
 director.where = mixer.where = (name, out) => stage.headOf(name, out);
 // (the comment about to be said has happened: the room is at its moment, so its writer is in it to say it)
 floorVoice.onComment = (i) => { const c = floorMode.clock; if (c?.comments[i] && !scrubber.scrubbing && !scrubber.holding) floorShow(c.comments[i].at, true); };
+// how a line goes down: a ripple through everyone round it (seen), and in a hall, heard: they laugh, or the talk stops
+director.onStir = floorVoice.onStir = (what, spot) => {
+  audience.react(what.kind, spot.pos.x, spot.pos.z, clock + what.after, what.amp);
+  if (!building || floorMode.people < 3) return;
+  if (what.kind === 'laugh') after(what.after + 0.15, () => hallSound.laugh({ x: spot.pos.x, y: roomY + 1.4, z: spot.pos.z }, what.amp));
+  else if (what.kind === 'gasp') after(what.after, () => hallSound.hush(clock));
+};
 // (lean back in a building: when the floor has been said, on to the next floor down the ranking, as at a table)
 floorVoice.onEnd = () => {
   if (!leanBack || mode !== 'floor' || !sync.head) return;
@@ -677,6 +687,7 @@ walk.onMove = () => {
   if (touch && !localStorage.getItem('tohn-stick')) { localStorage.setItem('tohn-stick', '1'); walk.ghost(false); }
 };
 walk.onUse = () => { const t = nearTable(); if (t) sit(t, true); };
+walk.onStep = (hard) => hallSound.step(hard);
 // a click on someone or a table acts at once; a click on open floor takes the mouse (first person)
 walk.capturable = (x, y) => !aimAt(x, y).kind;
 walk.onLock = (locked) => {
@@ -1032,8 +1043,12 @@ async function enterFloor(sid: number, push = false, listen = false) {
     floorJumpAt = clock;
     floorShow(deepT ?? floorMode.start, true);
     deepT = null;
+    // (the echo of a hall this size is worked out on the way in: a few ms, when there's nothing else to do)
+    const RH = [ROOM.R, hallView.height];
+    after(0.6, () => { if (building && mode !== 'tower') hallSound.enter(RH[0], RH[1]); });
   } else {
     audience = roomAudience; stage = roomStage; ROOM.R = R; ui.asOf = null; room.present = null; director.live = null; builtFloor = null;
+    hallSound.leave(); audio.hall(7, 2.23);
     hallAudience.group.visible = false; floorMode.leave();
     interior.group.visible = true; interior.presence(0);
     const lay = interior.layout(floor, roomYaw, deepTable);
@@ -1312,6 +1327,7 @@ function leaveFloor() {
   if (activeStory >= 0) sync.unwatch(activeStory);
   activeStory = -1; activeFloor = null;
   mode = 'tower'; ui.mode('tower'); audio.setMode('tower'); awake();
+  hallSound.leave();
   walk.disable(); walk.ghost(false); ui.aim('');
   ui.floorHeader(null); ui.clearLabels(); map.show(false); ui.hint(''); ui.sitDown(null); ui.profile(null);
   subLine = null; ui.subtitle(null);
@@ -1703,6 +1719,7 @@ function frame(dt: number, draw = true) {
     costed('actors', floorActors);
     followFrame();
     costed('voice', () => floorVoice.update(audio.now(), dt));
+    costed('sound', () => hallHears(dt));
     if (!scrubber.scrubbing && !scrubber.holding && !floorBefore) {
       if (mode === 'floor' && floorVoice.playing) floorShow(floorVoice.time());
       else if (mode === 'table') seatedFrame();
@@ -1738,6 +1755,27 @@ for (let a = 0; ; a++) {
   }
 }
 ui.mode('tower');
+/** (a building, every frame) the hall as you hear it: which tables are talking round you, whether one is close enough to
+ *  lean in to, and the steps of whoever walks past */
+const hallNow = { people: 0, tables: [] as number[], near: -1, speaking: false, seated: false }, trod: number[] = [];
+function hallHears(dt: number) {
+  const seated = mode === 'table', lit = floorMode.liveliest, here = !seated && walk.enabled ? nearTable() : null;
+  const said = seated ? director.spot?.index ?? -1 : floorVoice.current()?.spot.index ?? -1;
+  hallNow.people = floorMode.people; hallNow.seated = seated; hallNow.speaking = seated ? !!director.line : said >= 0;
+  hallNow.tables.length = 0;
+  for (const k of lit) if (k !== lit[0] && k !== said && floorMode.chatting(k)) hallNow.tables.push(k);
+  hallNow.near = here && here.index !== said && floorMode.chatting(here.index) ? here.index : -1;
+  hallSound.update(clock, dt, hallNow);
+  for (let i = 0; i < crowd.people.length; i++) {
+    const p = crowd.people[i];
+    if (!p.walk) continue;
+    const n = Math.floor(p.gait[0] / Math.PI), was = trod[i], q = p.pose.pos;
+    trod[i] = n;                                         // (a foot comes down every half turn of the stride)
+    if (n === was || p.hidden || p.gait[1] < 0.05 || Math.hypot(q.x - camera.position.x, roomY - camera.position.y, q.z - camera.position.z) > 8) continue;
+    hallSound.stepAt({ x: q.x, y: roomY + 0.05, z: q.z });
+  }
+}
+
 /** Inside: the sign lights, the camera comes down to the top floor, and (first visit) how to move is shown. */
 function arrive() {
   entered = true;
@@ -1861,6 +1899,9 @@ if (recording) {
         drawn: hallAudience.drawn(), said: k, by: c && k >= 0 ? c.comments[k].by : null, playing: floorPlaying(), mode, line: !!floorLine, band: floorLine?.band() ?? null,
         valuetext: document.querySelector('#timeline .tl-knob')?.getAttribute('aria-valuetext') ?? '', flipped: floorMode.flipped, looked: floorMode.looked };
     },
+    /** what's under the voices (hallsound.ts), and the tables talking among themselves (chatter.ts): who has the word */
+    sound: () => ({ ...hallSound.state(), now: { ...hallNow, tables: hallNow.tables.slice() } }),
+    chatter: () => floorMode.talk.map((c, k) => ({ k, who: c.who, before: c.before, listen: c.listen, talking: floorMode.chatting(k), x: spots[k]?.pos.x, z: spots[k]?.pos.z, r: spots[k]?.radius, at: hallAudience.places[c.who] ?? null })),
     /** (FLOOR_TIMELINE) what the building's own per-frame work costs, by part (ms, mean over the last 120 frames) */
     floorCost: () => Object.fromEntries(Object.entries(floorCosts).map(([k, v]) => [k, +(v.reduce((a, b) => a + b, 0) / Math.max(1, v.length)).toFixed(4)])),
     /** (FLOOR_TIMELINE) the room to moment t, as a drag would put it there */

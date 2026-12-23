@@ -37,6 +37,10 @@ export class WalkCam {
   route: (a: THREE.Vector3, b: THREE.Vector3) => THREE.Vector3[] = (_a, b) => [b];
   onTap: (x: number, y: number) => void = () => {};
   onMove: () => void = () => {};
+  /** a foot comes down (`hard`: 0 strolling, 1 hurrying) */
+  onStep: (hard: number) => void = () => {};
+  /** how far since the last one (m) */
+  private strode = 0;
   /** E (or Enter): sit at the table you're beside */
   onUse: () => void = () => {};
   /** the mouse was captured or let go */
@@ -275,6 +279,9 @@ export class WalkCam {
         const cx = (this.pos.x - bx) / dt, cz = (this.pos.z - bz) / dt, c = Math.hypot(cx, cz), k = c > 3 ? 3 / c : 1;
         this.vel.x += cx * 0.5 * k; this.vel.y += cz * 0.5 * k;
       }
+      const pace = this.vel.length(), stride = 0.5 + 0.16 * pace;     // (0.73 m strolling, 0.92 m in a hurry)
+      this.strode += Math.min(pace * dt, 0.5);
+      if (this.strode > stride) { this.strode %= stride; this.onStep(Math.max(0, Math.min(1, (pace - WALK) / (HURRY - WALK)))); }
       this.onMove();
     }
     if (this.marker.visible) {

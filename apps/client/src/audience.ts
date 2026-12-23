@@ -2,20 +2,23 @@
 // however many there are. Nobody here costs the CPU a thing per frame: each person is a few numbers in a texture (what
 // they look like, where they are, the two poses they rest in), and the vertex shader does the living: they shift from one
 // pose to the other in their own time, blink, turn their heads to whoever is speaking (a ripple, nearest first, never in
-// step), and react as one room (a laugh, a gasp, nods, travelling out from the table). They're drawn by the same shaders
+// step), talk among themselves at the tables nobody is listening to (chatter.ts), and react as one room (a laugh, a gasp,
+// nods, travelling out from the table). They're drawn by the same shaders
 // as the people who act (figure.ts), at four levels of detail by distance, and only those in view: every few frames the
 // CPU sorts the room into lists of indices (a few thousand numbers), and that is all.
 import * as THREE from 'three/webgpu';
 import {
-  uniform, textureLoad, ivec2, int, float, vec2, vec3, vec4, sin, atan, clamp, smoothstep, mix, step, abs, select, attribute, length, texture, normalize, fract, floor,
+  If, uniform, textureLoad, ivec2, int, float, vec2, vec3, vec4, sin, atan, clamp, smoothstep, mix, step, abs, max, select, attribute, length, texture, normalize, fract, floor,
 } from 'three/tsl';
 import { bodyGeo, headGeo, hairGeo, shadeGeo, bodyMaterial, headMaterial, hairMaterial, shadeMaterial, euler, lookOf, writeLook, LOOK, type Lod, type N, type Person } from './figure.ts';
-import { BONES, SEAT_LIFT, headY, restPoses, restsOf } from './pose.ts';
+import { BONES, SEAT_LIFT, TALKS, TALK_ROW, headY, restPoses, restsOf } from './pose.ts';
 import { SHADE_ORDER } from './people.ts';
 import { uTime } from './world.ts';
 import type { Place } from './hall.ts';
+import { TRAIL, silence, type Chat } from './chatter.ts';
 
-/** people per texture row; texels per person: their look, [x y z facing], [seated, usual pose, other pose, level] */
+/** people per texture row; texels per person: their look, [x y z facing], [seated, usual pose, other pose, level (the
+ *  building, all on one floor: their table)] */
 const ROW = 64, TX = LOOK + 2, AT = LOOK * 4, SEAT = AT + 4;
 /** levels of detail: in full under the first (m), then simpler past each of the others */
 const NEAR = [4.5, 13, 30];
@@ -59,7 +62,7 @@ export class Audience {
   private lods: { meshes: THREE.Mesh[]; pid: THREE.InstancedBufferAttribute; tris: number }[] = [];
   /** the shaders' inputs */
   readonly u = {
-    data: texture(this.tex), live: texture(this.liveTex), poses: texture(restTexture()),
+    data: texture(this.tex), live: texture(this.liveTex), poses: texture(restTexture()), talk: texture(new THREE.DataTexture(new Float32Array(4), 1, 1, THREE.RGBAFormat, THREE.FloatType)),
     focusA: uniform(new THREE.Vector3()), focusB: uniform(new THREE.Vector3()), focusT: uniform(-100),
     react: uniform(new THREE.Vector4(0, 0, -100, 0)), reactAmp: uniform(0),
     /** the playhead (in narration turns, eased): who has joined by now */
@@ -84,6 +87,28 @@ export class Audience {
   private grid = new Map<number, number[]>();
   /** everyone on the ground (the standing room): what walkers and you, on foot, keep clear of */
   ground: number[] = [];
+
+  /** (the building) every table's own conversation, three texels each: [the head of whoever has the word, since when], [the
+   *  head of whoever had it before, when this one is done], [who, 1: listening to the floor's voice, since when, who before] */
+  private talk = new Float32Array(12);
+  private talkTex = new THREE.DataTexture(this.talk, 3, 1, THREE.RGBAFormat, THREE.FloatType);
+  /** So many tables, all quiet. */
+  tables(n: number) {
+    this.talkTex.dispose();
+    this.talk = new Float32Array(Math.max(1, n) * 12);
+    this.talkTex = new THREE.DataTexture(this.talk, Math.max(1, n) * 3, 1, THREE.RGBAFormat, THREE.FloatType);
+    this.u.talk.value = this.talkTex;
+    for (let k = 0, c = silence(); k < Math.max(1, n); k++) this.chat(k, c);
+  }
+  /** Table k's conversation, as it is now. */
+  chat(k: number, c: Chat) {
+    const o = k * 12, t = this.talk, h = this.pc;
+    if (c.who >= 0) { this.headAt(c.who, h); t[o] = h.x; t[o + 1] = h.y; t[o + 2] = h.z; }
+    if (c.before >= 0) { this.headAt(c.before, h); t[o + 4] = h.x; t[o + 5] = h.y; t[o + 6] = h.z; }
+    t[o + 3] = c.since; t[o + 7] = c.until;
+    t[o + 8] = c.who; t[o + 9] = c.listen ? 1 : 0; t[o + 10] = c.turned; t[o + 11] = c.before;
+    this.talkTex.needsUpdate = true;
+  }
 
   constructor(building: BuildingOpts | null = null) {
     this.building = building;
@@ -119,11 +144,12 @@ export class Audience {
     const joined = this.building ? select(live.x.greaterThan(0.5), flipK, float(1).sub(flipK))
       : select(live.x.lessThan(0), float(1), smoothstep(live.x.sub(0.5), live.x.add(0.5), this.u.at));
     const awayK = clamp(uTime.sub(live.z).div(0.35), 0, 1);
-    let here = joined.mul(select(live.y.greaterThan(0.5), float(1).sub(awayK), awayK.max(step(live.z, float(-50))))).mul(step(seat.w, this.u.levels)) as N;
-    if (this.building) here = here.mul(step(length(vec2(pos.x, pos.z)), float(this.building.clip)));
+    const here = joined.mul(select(live.y.greaterThan(0.5), float(1).sub(awayK), awayK.max(step(live.z, float(-50)))))
+      .mul(this.building ? step(length(vec2(pos.x, pos.z)), float(this.building.clip)) : step(seat.w, this.u.levels)) as N;
     // a reaction travels out from where it happened, 4 m a second, each person a little in their own time
-    const R = this.u.react, tl = uTime.sub(R.z).sub(length(vec2(pos.x.sub(R.x), pos.z.sub(R.y))).div(4)).sub(phase.mul(0.3)) as N;
-    const env = smoothstep(0, 0.25, tl).mul(float(1).sub(smoothstep(1.1, 2.1, tl))).mul(this.u.reactAmp), is = (k: number): N => step(abs(R.w.sub(k)), float(0.5)).mul(env);
+    // (a hall fifty metres across: it dies away over the tables further off)
+    const R = this.u.react, far = length(vec2(pos.x.sub(R.x), pos.z.sub(R.y))), tl = uTime.sub(R.z).sub(far.div(4)).sub(phase.mul(0.3)) as N;
+    const env = smoothstep(0, 0.25, tl).mul(float(1).sub(smoothstep(1.1, 2.1, tl))).mul(this.u.reactAmp).mul(this.building ? float(1).sub(smoothstep(8, 16, far)) : float(1)), is = (k: number): N => step(abs(R.w.sub(k)), float(0.5)).mul(env);
     const nod = is(REACT.nod), laugh = is(REACT.laugh), gasp = is(REACT.gasp), lean = is(REACT.lean);
     // how they rest: between their usual pose and their other one (pose.ts: shifted)
     const every = fract(phase.mul(7.3)).mul(12).add(16), u = uTime.div(every).add(phase.mul(9)), cell = floor(u), turned = smoothstep(0, 1, u.sub(cell).mul(every).div(1.3));
@@ -131,34 +157,59 @@ export class Audience {
     // their height: legs, back and all when standing, only the back in a chair (the hands stay on the table)
     const tall = headTall(height, float(1)).div(headY(1, 1)), up = headTall(height, float(0)).sub(headY(1, 0)), hips = mix(float(0.8), float(0.5), sit);
     // leaning in, rocked back by a gasp, shaken by a laugh: from the hips
-    const pitch = lean.mul(0.16).sub(gasp.mul(0.12)).add(laugh.mul(abs(sin(tl.mul(11)))).mul(-0.05)).mul(motion), bounce = abs(sin(tl.mul(13))).mul(0.03).mul(laugh).mul(motion);
+    const said = this.building ? this.table(int(seat.w.max(0))) : null;
+    // whoever has the word at their own table: the hands go up into a gesture and back as they talk, in beats
+    const mine = said ? step(abs(said.who.sub(float(pid))), float(0.5)) : float(0);
+    const talk = said ? mine.mul(smoothstep(0, 0.25, uTime.sub(said.since))).mul(float(1).sub(smoothstep(-TRAIL, 0, uTime.sub(said.until)))).mul(motion).toVar() : null;
+    const beat = sin(uTime.mul(5.3).add(phase.mul(31))), hands = talk ? talk.mul(smoothstep(-0.35, 0.4, sin(uTime.mul(1.7).add(phase.mul(17))).add(sin(uTime.mul(0.93).add(phase.mul(5)))))).mul(beat.mul(0.1).add(0.86)).toVar() : null;
+    const how = said ? float(TALK_ROW).add(sit.mul(TALKS)).add(floor(fract(said.since.mul(7.13).add(phase.mul(3))).mul(TALKS))) : null;
+    const pitch = lean.mul(0.16).add(talk ? talk.mul(0.05) : float(0)).sub(gasp.mul(0.12)).add(laugh.mul(abs(sin(tl.mul(11)))).mul(-0.05)).mul(motion), bounce = abs(sin(tl.mul(13))).mul(0.03).mul(laugh).mul(motion);
     const bent = (p: N): N => { const above = p.y.sub(hips).max(0); return vec3(p.x, p.y.add(bounce.mul(step(0.05, above))), p.z.add(above.mul(pitch))); };
     const bone = (k: N) => {
       const at = (o: number, r: N): N => textureLoad(this.u.poses, ivec2(k.mul(2).add(o), int(r)));
-      const p = mix(at(0, seat.y), at(0, seat.z), other) as N;
-      return { p: bent(vec3(p.x, mix(p.y.mul(tall), p.y.add(up.mul(smoothstep(0.8, 1.15, p.y))), sit), p.z)), w: p.w, q: normalize(mix(at(1, seat.y), at(1, seat.z), other)) };
+      const p = mix(at(0, seat.y), at(0, seat.z), other).toVar() as N, q = mix(at(1, seat.y), at(1, seat.z), other).toVar() as N;
+      // (what's in their hand stays in it)
+      if (hands) If(hands.greaterThan(0.002), () => { p.xyz.assign(mix(p.xyz, at(0, how!).xyz, hands)); q.assign(mix(q, at(1, how!), hands)); });
+      return { p: bent(vec3(p.x, mix(p.y.mul(tall), p.y.add(up.mul(smoothstep(0.8, 1.15, p.y))), sit), p.z)), w: p.w, q: normalize(q) };
     };
     // where they look: whoever is speaking (from A to B, a beat later the further they are, each in their own time);
     // one in eight are elsewhere, as people in a crowd are (headTurn() says the same, for whoever takes over from them)
     const headAt = vec3(0, mix(headTall(height, float(1)), headTall(height, float(0)), sit), 0) as N, eyes = pos.add(headAt);
     const lag = length(pos.sub(this.u.focusB)).mul(0.05).add(phase.mul(0.45)).add(0.12), F = mix(this.u.focusA, this.u.focusB, smoothstep(0, 0.9, uTime.sub(this.u.focusT).sub(lag)));
-    const to = F.sub(eyes) as N, flat = length(vec2(to.x, to.z)), raw = atan(to.x, to.z).sub(facing), yawTo = atan(sin(raw), raw.cos());
-    // (the building: a hall fifty metres across doesn't all turn to one voice; the nearer tables do, the far ones keep
-    // to their own)
-    const heed = this.building ? float(1).sub(smoothstep(7, 17, flat)) : float(1), elsewhere = step(phase, float(0.125));
-    const yaw = mix(clamp(yawTo, -TURN, TURN).mul(heed), sin(uTime.mul(0.2).add(phase.mul(40))).mul(0.6), elsewhere);
-    const pitchTo = atan(to.y.negate(), flat).clamp(-0.45, 0.75), tip = sin(uTime.mul(0.9).add(phase.mul(10.7))).mul(0.01).add(sin(tl.mul(8)).mul(0.12).mul(nod)).sub(laugh.mul(0.14)).sub(gasp.mul(0.08)).mul(motion);
-    const headQ = euler(mix(pitchTo.mul(heed), float(0.05), elsewhere).add(tip), yaw, sin(uTime.mul(0.7).add(phase.mul(9))).mul(0.03).mul(motion));
+    const aim = (at: N) => { const to = at.sub(eyes) as N, raw = atan(to.x, to.z).sub(facing); return vec2(atan(sin(raw), raw.cos()), atan(to.y.negate(), length(vec2(to.x, to.z))).clamp(-0.45, 0.75)) as N; };
+    const idle = sin(uTime.mul(0.2).add(phase.mul(40))), elsewhere = step(phase, float(0.125)).mul(float(1).sub(mine));
+    let look2 = aim(F) as N, nods = sin(tl.mul(8)).mul(0.12).mul(nod) as N;
+    if (said) {
+      // (the building) a hall doesn't all turn to one voice: a table listens to it, or keeps to its own talk, turned to
+      // whoever has the word there (they look back at whoever had it before, and round the table); a gasp turns everyone
+      const rest = vec2(idle.mul(0.35), 0.1), s = uTime.sub(said.since).sub(phase.mul(0.45)), was = mix(rest, aim(said.last), step(0, said.before)) as N;
+      const now = mix(mix(rest, aim(said.head), step(0, said.who)), was.add(vec2(sin(uTime.mul(0.8).add(phase.mul(12))).mul(0.32), 0)), mine) as N;
+      const turned = smoothstep(0, 0.9, uTime.sub(said.turned).sub(phase.mul(0.6)));
+      look2 = mix(mix(was, now, smoothstep(0, 0.55, s)), look2, max(mix(float(1).sub(turned), turned, said.listen), gasp.min(1))) as N;
+      // some of them nod along
+      nods = nods.add(sin(s.mul(8)).mul(0.09).mul(smoothstep(1, 1.2, s)).mul(float(1).sub(smoothstep(1.8, 2.1, s))).mul(step(0.6, fract(phase.mul(17).add(said.since.mul(3.1))))).mul(step(0, said.who)).mul(float(1).sub(mine)).mul(float(1).sub(said.listen)));
+    }
+    const yawTo = look2.x, pitchTo = look2.y, yaw = mix(clamp(yawTo, -TURN, TURN), idle.mul(0.6), elsewhere);
+    const tip = sin(uTime.mul(0.9).add(phase.mul(10.7))).mul(0.01).add(nods).add(talk ? beat.mul(0.05).mul(talk) : float(0)).sub(laugh.mul(0.14)).sub(gasp.mul(0.08)).mul(motion);
+    const headQ = euler(mix(pitchTo, float(0.05), elsewhere).add(tip), yaw, sin(uTime.mul(0.7).add(phase.mul(9))).mul(0.03).mul(motion));
     // arriving or leaving: they grow from a little smaller as they fade in (the building, under reduced motion: only the fade)
     const g = mix(float(0.8), float(1), here), size = (this.building ? mix(float(1), g, motion) : g).mul(step(0.002, here));
     const ca = facing.cos(), sa = facing.sin(), way = (v: N): N => vec3(v.x.mul(ca).add(v.z.mul(sa)), v.y, v.z.mul(ca).sub(v.x.mul(sa)));
     // the face listens: a resting smile of their own, eyes on the speaker (past the head's turn they go the rest of the
     // way), the room's reaction on it
-    const open = laugh.mul(0.34).add(gasp.mul(0.28)), z = float(0), brow = gasp.mul(0.8).add(lean.mul(0.15));
-    const gaze = clamp(yawTo.sub(clamp(yawTo, -TURN, TURN)).mul(1.6).add(yaw.mul(0.3)), -1, 1).mul(heed).mul(float(1).sub(elsewhere));
+    // (a mouth going, for whoever is talking at a table you can't make out)
+    const chatty = talk ? talk.mul(abs(sin(uTime.mul(8.7).add(phase.mul(23))))).mul(abs(sin(uTime.mul(2.9).add(phase.mul(11)))).mul(0.34).add(0.16)) : float(0);
+    const open = laugh.mul(0.34).add(gasp.mul(0.28)).add(chatty), z = float(0), brow = gasp.mul(0.8).add(lean.mul(0.15)).add(hands ? hands.mul(0.35) : float(0));
+    const gaze = clamp(yawTo.sub(clamp(yawTo, -TURN, TURN)).mul(1.6).add(yaw.mul(0.3)), -1, 1).mul(float(1).sub(elsewhere));
     const face = [vec4(open, laugh.mul(0.4).sub(gasp.mul(0.7)), z, z), vec4(gasp.mul(0.25).add(1), laugh.mul(0.35), z, laugh), vec4(brow, brow, gasp.mul(0.25), phase.mul(0.22).add(0.08).add(laugh.mul(0.85)).sub(gasp.mul(0.1))),
-      vec4(z, laugh.mul(0.8), laugh.mul(0.4), z), vec4(gaze, clamp(pitchTo.negate().mul(0.5), -1, 1).mul(heed), open.mul(0.8), z)];
+      vec4(z, laugh.mul(0.8), laugh.mul(0.4), z), vec4(gaze, clamp(pitchTo.negate().mul(0.5), -1, 1), open.mul(0.8), z)];
     return { look, bone, head: { p: bent(headAt), q: headQ }, at: (p, wide = true) => way(wide ? p.mul(vec3(width, 1, width)) : p).mul(size).add(pos), way, see: here, face, jaw: open.mul(0.8) };
+  }
+
+  /** (the building) a table's own conversation, in the shader (chat()) */
+  private table(k: N) {
+    const at = (n: number): N => textureLoad(this.u.talk, ivec2(k.mul(3).add(n), 0)).toVar() as N, a = at(0), b = at(1), c = at(2);
+    return { head: a.xyz as N, since: a.w as N, last: b.xyz as N, until: b.w as N, who: c.x as N, listen: c.y as N, turned: c.z as N, before: c.w as N };
   }
 
   /** Everyone in the hall, in the order they were placed. Their looks come from their names (as at the tables). */
@@ -194,7 +245,7 @@ export class Audience {
   private write(i: number, name: string, pl: Place) {
     const o = this.off(i), lk = lookOf(name), rests = restsOf(lk.phase);
     writeLook(this.data, o, lk);
-    this.data.set([pl.x, pl.y, pl.z, pl.facing, pl.sit ? 1 : 0, rests[pl.sit ? 0 : 2], rests[pl.sit ? 1 : 3], pl.level], o + AT);
+    this.data.set([pl.x, pl.y, pl.z, pl.facing, pl.sit ? 1 : 0, rests[pl.sit ? 0 : 2], rests[pl.sit ? 1 : 3], this.building ? pl.table ?? -1 : pl.level], o + AT);
     this.live.set(this.building ? [0, 0, -100, -100] : [-1, 0, -100, 0], i * 4);
     if (pl.level === 0) { const k = cellKey(pl.x, pl.z); (this.grid.get(k) ?? this.grid.set(k, []).get(k)!).push(i); this.ground.push(i); }
   }
@@ -234,7 +285,7 @@ export class Audience {
   place(i: number, pl: Place) {
     const d = this.off(i);
     this.places[i] = pl;
-    this.data[d + AT] = pl.x; this.data[d + AT + 1] = pl.y; this.data[d + AT + 2] = pl.z; this.data[d + AT + 3] = pl.facing; this.data[d + SEAT + 3] = pl.level;
+    this.data[d + AT] = pl.x; this.data[d + AT + 1] = pl.y; this.data[d + AT + 2] = pl.z; this.data[d + AT + 3] = pl.facing; this.data[d + SEAT + 3] = this.building ? pl.table ?? -1 : pl.level;
     if (pl.level === 0) { const k = cellKey(pl.x, pl.z); (this.grid.get(k) ?? this.grid.set(k, []).get(k)!).push(i); this.ground.push(i); }
     this.tex.needsUpdate = true;
     this.lastSort = -1;
@@ -343,7 +394,7 @@ export class Audience {
       if (this.live[o + 1] > 0.5 && (this.live[o + 2] < -50 || now - this.live[o + 2] > 0.4)) continue;   // away (faded out, or never shown)
       if (this.building ? this.live[o] < 0.5 && now - this.live[o + 3] > FADE + 0.05 : this.live[o] >= 0 && this.live[o] > Math.max(this.u.at.value, this.atTarget) + 0.6) continue;   // not joined yet (the building: not in the room, faded out)
       const d = this.off(i) + AT;
-      if (this.data[d + 7] > this.u.levels.value) continue;          // a gallery, seen from outside the glass
+      if (!this.building && this.data[d + 7] > this.u.levels.value) continue;          // a gallery, seen from outside the glass
       const x = this.data[d], y = this.data[d + 1] + y0 + 0.9, z = this.data[d + 2];
       this.sph.center.set(x, y, z); this.sph.radius = 1.1;
       if (!this.frustum.intersectsSphere(this.sph)) continue;
@@ -391,12 +442,23 @@ export class Audience {
   /** Which way person i's head is turned right now (yaw from the way they face, and how far down), as person() has it in
    *  the shader: whoever takes over from them, or hands back to them, does it there. */
   headTurn(i: number, now: number): { yaw: number; down: number } {
-    const o = this.off(i), d = o + AT, phase = this.data[o + 3], u = this.u, h = this.headAt(i, this.pc), A = u.focusA.value, B = u.focusB.value;
-    if (phase <= 0.125) return { yaw: Math.sin(now * 0.2 + phase * 40) * 0.6, down: 0.05 };
-    const lag = Math.hypot(this.data[d] - B.x, this.data[d + 1] - B.y, this.data[d + 2] - B.z) * 0.05 + phase * 0.45 + 0.12, w = smooth01((now - u.focusT.value - lag) / 0.9);
-    const x = A.x + (B.x - A.x) * w - h.x, y = A.y + (B.y - A.y) * w - h.y, z = A.z + (B.z - A.z) * w - h.z, flat = Math.hypot(x, z), raw = Math.atan2(x, z) - this.data[d + 3];
-    const heed = this.building ? 1 - smooth01((flat - 7) / 10) : 1, yaw = Math.atan2(Math.sin(raw), Math.cos(raw));
-    return { yaw: Math.max(-TURN, Math.min(TURN, yaw)) * heed, down: Math.max(-0.45, Math.min(0.75, Math.atan2(-y, flat))) * heed };
+    const o = this.off(i), d = o + AT, D = this.data, phase = D[o + 3], u = this.u, h = this.headAt(i, this.pc), A = u.focusA.value, B = u.focusB.value;
+    const c = this.building && D[d + 7] >= 0 ? D[d + 7] * 12 : -1, T = this.talk, mine = c >= 0 && T[c + 8] === i;
+    if (phase <= 0.125 && !mine) return { yaw: Math.sin(now * 0.2 + phase * 40) * 0.6, down: 0.05 };
+    const aim = (x: number, y: number, z: number): [number, number] => {
+      const raw = Math.atan2(x - h.x, z - h.z) - D[d + 3];
+      return [Math.atan2(Math.sin(raw), Math.cos(raw)), Math.max(-0.45, Math.min(0.75, Math.atan2(h.y - y, Math.hypot(x - h.x, z - h.z))))];
+    };
+    const mixed = (p: [number, number], q: [number, number], k: number): [number, number] => [p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k];
+    const lag = Math.hypot(D[d] - B.x, D[d + 1] - B.y, D[d + 2] - B.z) * 0.05 + phase * 0.45 + 0.12, w = smooth01((now - u.focusT.value - lag) / 0.9);
+    let look = aim(A.x + (B.x - A.x) * w, A.y + (B.y - A.y) * w, A.z + (B.z - A.z) * w);
+    if (c >= 0) {                                          // (the building: their own table's talk, unless it's listening)
+      const rest: [number, number] = [Math.sin(now * 0.2 + phase * 40) * 0.35, 0.1], was = T[c + 11] >= 0 ? aim(T[c + 4], T[c + 5], T[c + 6]) : rest;
+      const to = mine ? [was[0] + Math.sin(now * 0.8 + phase * 12) * 0.32, was[1]] as [number, number] : T[c + 8] >= 0 ? aim(T[c], T[c + 1], T[c + 2]) : rest;
+      const t = smooth01((now - T[c + 10] - phase * 0.6) / 0.9);
+      look = mixed(mixed(was, to, smooth01((now - T[c + 3] - phase * 0.45) / 0.55)), look, T[c + 9] > 0.5 ? t : 1 - t);
+    }
+    return { yaw: Math.max(-TURN, Math.min(TURN, look[0])), down: look[1] };
   }
   /** everyone here on the ground within r of (x, z): their indices (for the director: who could block a shot) */
   near(x: number, z: number, r: number, out: number[]) {

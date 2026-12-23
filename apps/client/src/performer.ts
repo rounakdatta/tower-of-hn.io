@@ -97,6 +97,18 @@ export function act(g: Gesture, t: Expr, k: number, aim: number, side: number, b
   }
 }
 
+/** What a line does to the room round it: what people do, how long into the line (s), and how much of it. */
+export interface Stir { kind: 'nod' | 'laugh' | 'gasp' | 'lean'; after: number; amp: number }
+/** A gasp at a heated line, a laugh at the end of a joke, leaning in at a question, nods when someone agrees; null: they
+ *  just listen. `at`: now, on the audio clock (a joke's laugh waits for its last second). */
+export function stir(p: Plan, at: number): Stir | null {
+  if (p.stand || p.ST === 'retort' || p.C.includes('insult') || (p.E === 'angry' && p.I >= 0.45)) return { kind: 'gasp', after: 0.35, amp: Math.min(1, 0.6 + p.I * 0.5) };
+  if (p.laughEnd) return { kind: 'laugh', after: Math.max(0, p.end - at - 1.0), amp: 0.9 };
+  if (p.ST === 'question' || p.C.includes('question')) return { kind: 'lean', after: 0.6, amp: 0.8 };
+  if (p.ST === 'agree' || p.ST === 'praise') return { kind: 'nod', after: 0.9, amp: 0.8 };
+  return null;
+}
+
 const NONE = new Map<number, string>();
 const LIPS_AT = new Float64Array(4), BEATS = new Float64Array(3);
 

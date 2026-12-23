@@ -4,7 +4,7 @@ import * as THREE from 'three/webgpu';
 import type { LiveSync, Floor, Sidecar, Clip, Turn } from './sync.ts';
 import { emoGain, type AudioEngine } from './audio.ts';
 import type { Crowd } from './people.ts';
-import { FACE, tone, RISE_LEAD, Performer, type Plan } from './performer.ts';
+import { FACE, stir, tone, RISE_LEAD, Performer, type Plan, type Stir } from './performer.ts';
 import { pause, talking } from './pace.ts';
 export { FACE };
 import type { TableSpot } from './interior.ts';
@@ -534,18 +534,16 @@ export class Director {
     this.reactionAt = s.end - s.start > 7 ? now + (s.end - s.start) * 0.55 : 0;
   }
 
-  /** The audience hears it too: heads turn to whoever speaks, and how it's said ripples out from the table (a gasp at a
-   *  heated line, nods when someone agrees, leaning in at a question, a laugh at the end of a joke). */
+  /** a comment begins that stirs the room (performer.ts: stir) */
+  onStir: (what: Stir, spot: TableSpot) => void = () => {};
+  /** The audience hears it too: heads turn to whoever speaks, and how it's said ripples out from the table. */
   private crowdHears(s: Scheduled, plan: ReturnType<Performer['plan']>, first: boolean, now: number) {
     const a = this.audience!, sp = this.spot!;
     if (s.who >= 0) a.focus(this.crowd.headPos(s.who, this.tmp), now, s.who);
     else a.focus(this.tmp.set(sp.pos.x, this.roomY + 1.1, sp.pos.z), now);
     if (!first) return;
-    const at = this.audio.now(), x = sp.pos.x, z = sp.pos.z;
-    if (plan.stand || plan.ST === 'retort' || plan.C.includes('insult') || (plan.E === 'angry' && plan.I >= 0.45)) a.react('gasp', x, z, now + 0.35, Math.min(1, 0.6 + plan.I * 0.5));
-    else if (plan.laughEnd) a.react('laugh', x, z, now + Math.max(0, plan.end - at - 1.0), 0.9);
-    else if (plan.ST === 'question' || plan.C.includes('question')) a.react('lean', x, z, now + 0.6, 0.8);
-    else if (plan.ST === 'agree' || plan.ST === 'praise') a.react('nod', x, z, now + 0.9, 0.8);
+    const what = stir(plan, this.audio.now());
+    if (what) this.onStir(what, sp);
   }
 
   // ---------------------------------------------------------------- performance: blocking, gestures, reactions

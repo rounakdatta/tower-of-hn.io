@@ -15,7 +15,7 @@ import { emoGain, type AudioEngine } from './audio.ts';
 import type { TableSpot } from './interior.ts';
 import type { Room } from './room.ts';
 import type { Stage } from './stage.ts';
-import { Performer, tone, type Line } from './performer.ts';
+import { Performer, stir, tone, type Line, type Stir } from './performer.ts';
 import { pause, startAt, talking } from './pace.ts';
 import { relax, restingSmile, type Crowd } from './people.ts';
 import type { FloorClock } from './floortime.ts';
@@ -74,7 +74,7 @@ export class FloorVoice {
     // (a pause anywhere, at a table or here, suspended the sound: what starts now is heard)
     if (this.audio.ctx?.state === 'suspended' && !document.hidden) this.audio.ctx.resume().catch(() => {});
     this.k = this.from = Math.max(0, Math.min(c.comments.length, from));
-    this.done = 0; this.cursor = this.audio.now() + 0.05; this.stage = ''; this.spans = []; this.announced = -1;
+    this.done = 0; this.cursor = this.audio.now() + 0.05; this.stage = ''; this.spans = []; this.announced = this.stirred = -1;
     this.playing = c.comments.length > 0; this.paused = false;
     this.prefetch();
   }
@@ -120,6 +120,9 @@ export class FloorVoice {
   onComment: (i: number) => void = () => {};
   /** the floor's last comment has been said */
   onEnd: () => void = () => {};
+  /** a comment begins that stirs the room (performer.ts: stir), and the last one that did */
+  onStir: (what: Stir, spot: TableSpot) => void = () => {};
+  private stirred = -1;
   /** each comment said lately: when its words start and end (audio time) */
   private spans: { i: number; s0: number; s1: number; partial: boolean }[] = [];
 
@@ -163,6 +166,11 @@ export class FloorVoice {
     for (const [spot, perf] of this.perfs) {
       const lines = this.sched.filter((s) => s.spot === spot), cur = talking(lines, now);
       perf.animate(lines, cur, now, dt, { onCamera: cur?.who, cam: this.lens ?? undefined });
+      if (cur && cur.i !== this.stirred) {
+        this.stirred = cur.i;
+        const what = stir(perf.plan(cur, lines), now);
+        if (what) this.onStir(what, spot);
+      }
       if (!lines.length && !this.speakingAt(spot)) { perf.reset(); this.perfs.delete(spot); }
     }
     // speakers who have had their say go back to their places (not while they're due again)

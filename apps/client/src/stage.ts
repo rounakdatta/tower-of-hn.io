@@ -60,7 +60,7 @@ export class Stage {
     // (the plan is in world space: turned to face the way we came in)
     plan.people.forEach((p, i) => {
       this.ix.set(p.name, i); names.push(p.name); this.homes.push(p.home);
-      places.push({ x: p.x, z: p.z, y: 0, level: 0, facing: p.facing, sit: p.seated });
+      places.push({ x: p.x, z: p.z, y: 0, level: 0, facing: p.facing, sit: p.seated, table: p.home });
     });
     this.people = names.length;
     this.audience.set(names, places);

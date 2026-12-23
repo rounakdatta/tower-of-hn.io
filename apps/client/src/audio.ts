@@ -1,5 +1,6 @@
 // Audio: half of the premium feel. Spatial voices in a real-sounding room, a city
-// underneath, and synthesized sound effects (no asset files).
+// underneath, and synthesized sound effects. (A hall's own sound, its murmur and its people, is hallsound.ts's.)
+import { echo } from './roomtone.ts';
 
 type V3 = { x: number; y: number; z: number };
 
@@ -19,7 +20,11 @@ export class AudioEngine {
   ctx: AudioContext | null = null;
   private master!: GainNode;
   private voiceBus!: GainNode;
+  /** into the room's echo: whatever goes in here comes back from the walls (its level is in the echo itself) */
   private reverbSend!: GainNode;
+  private reverb: { node: ConvolverNode; gain: GainNode } | null = null;
+  /** the last voices decoded, the oldest first (the hall's murmur is made of them) */
+  readonly heard: AudioBuffer[] = [];
   private city!: GainNode;
   private room!: GainNode;
   private cache = new Map<string, Promise<AudioBuffer>>();
@@ -83,12 +88,10 @@ export class AudioEngine {
     comp.threshold.value = -16; comp.knee.value = 12; comp.ratio.value = 3; comp.attack.value = 0.006; comp.release.value = 0.25;
     this.master = ctx.createGain(); this.master.gain.value = 0.9;
     this.master.connect(comp).connect(ctx.destination);
-    const reverb = ctx.createConvolver();
-    reverb.buffer = this.impulse(1.5, 2.6);
-    this.reverbSend = ctx.createGain(); this.reverbSend.gain.value = 0.16;
-    this.reverbSend.connect(reverb).connect(this.master);
-    this.voiceBus = ctx.createGain(); this.voiceBus.gain.value = 1;
-    this.voiceBus.connect(this.master); this.voiceBus.connect(this.reverbSend);
+    this.reverbSend = ctx.createGain();
+    this.voiceBus = ctx.createGain();
+    this.voiceBus.connect(this.master);
+    this.hall(7, 2.23);                                  // (the tower's own room)
     // the city: brown noise, low-passed, with a slow swell
     this.city = ctx.createGain(); this.city.gain.value = 0;
     const cityLp = ctx.createBiquadFilter(); cityLp.type = 'lowpass'; cityLp.frequency.value = 320;
@@ -104,12 +107,31 @@ export class AudioEngine {
     this.setMode('tower');
   }
 
+  /** the room's two ways in, for whoever else makes sound in it: straight to the ear, and into the echo */
+  get dry(): AudioNode { return this.master; }
+  get wet(): AudioNode { return this.reverbSend; }
+  /** The echo of a room this big (m). The old one fades under it, so a change of floors is never a click. */
+  private size = '';
+  hall(R: number, h: number) {
+    const ctx = this.ctx, size = `${R.toFixed(1)}:${h.toFixed(1)}`;
+    if (!ctx || this.virtual || this.size === size) return;
+    this.size = size;
+    const [l, r] = echo(ctx.sampleRate, R, h), buf = ctx.createBuffer(2, l.length, ctx.sampleRate);
+    buf.copyToChannel(l, 0); buf.copyToChannel(r, 1);
+    const node = ctx.createConvolver(), gain = ctx.createGain(), t = ctx.currentTime, old = this.reverb;
+    node.normalize = false; node.buffer = buf;
+    gain.gain.value = 0; gain.gain.setTargetAtTime(1, t, 0.12);
+    this.reverbSend.connect(node).connect(gain).connect(this.master);
+    this.reverb = { node, gain };
+    if (old) { old.gain.gain.setTargetAtTime(0, t, 0.12); setTimeout(() => { this.reverbSend.disconnect(old.node); old.node.disconnect(); old.gain.disconnect(); }, 900); }
+  }
+
   setMode(mode: 'tower' | 'floor' | 'table') {
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
-    // inside, the real tables are the room's sound: the city and the made-up murmur only fill the gaps
-    this.city.gain.setTargetAtTime(mode === 'tower' ? 0.07 : 0.012, t, 0.8);
-    this.room.gain.setTargetAtTime(mode === 'tower' ? 0 : mode === 'floor' ? 0.026 : 0.014, t, 0.8);
+    // inside, people are the room's sound (hallsound.ts, mixer.ts): the city and the air only fill the gaps
+    this.city.gain.setTargetAtTime(mode === 'tower' ? 0.07 : 0.005, t, 0.8);
+    this.room.gain.setTargetAtTime(mode === 'tower' ? 0 : mode === 'floor' ? 0.011 : 0.006, t, 0.8);
   }
 
   now() { return this.virtual ? this.vclock : this.ctx?.currentTime ?? 0; }
@@ -128,7 +150,7 @@ export class AudioEngine {
     let p = this.cache.get(url);
     if (!p) {
       p = fetch(url).then((r) => { if (!r.ok) throw new Error(`${r.status} ${url}`); return r.arrayBuffer(); }).then((b) => this.decode(b));
-      p.catch(() => this.cache.delete(url));
+      p.then((b) => { if (b && b.duration > 1.2) { this.heard.push(b); if (this.heard.length > 14) this.heard.shift(); } }, () => this.cache.delete(url));
       this.cache.set(url, p);
       this.order.push(url);
       // decoded audio is ~96 KB a second at 24 kHz: keep the last 48 clips (a few minutes, ~28 MB), not hundreds
@@ -137,13 +159,18 @@ export class AudioEngine {
     return p;
   }
 
+  /** A recording of the page's own (kept by whoever asked: it isn't a voice, so it never takes a voice's place). */
+  effect(url: string): Promise<AudioBuffer> {
+    return fetch(url).then((r) => { if (!r.ok) throw new Error(`${r.status} ${url}`); return r.arrayBuffer(); }).then((b) => this.decode(b));
+  }
+
   /** A table's channel, starting at the level it should have (null until there is a context). */
   bus(level = 1, hz = 18000): Bus | null {
     if (!this.ctx) return null;
     const gain = this.ctx.createGain(), lp = this.ctx.createBiquadFilter();
     gain.gain.value = level;
     lp.type = 'lowpass'; lp.frequency.value = hz; lp.Q.value = 0.5;
-    gain.connect(lp).connect(this.voiceBus);
+    gain.connect(lp).connect(this.voiceBus); lp.connect(this.reverbSend);
     return { gain, lp, level, hz };
   }
   /** Bring a table forward (1, open) or let it fall back (quieter, muffled), eased over about a second. */
@@ -166,6 +193,9 @@ export class AudioEngine {
     pan.refDistance = o.ref ?? 1.6; pan.rolloffFactor = o.rolloff ?? 0.9;
     pan.positionX.value = pos.x; pan.positionY.value = pos.y; pan.positionZ.value = pos.z;
     src.connect(g).connect(pan).connect(o.bus?.gain ?? this.voiceBus);
+    // the walls hear everyone about equally, near or far; you don't: that's what makes a voice across the hall sound
+    // across the hall, and one beside you close (a table's own channel sends its own share)
+    if (!o.bus) g.connect(this.reverbSend);
     src.start(Math.max(ctx.currentTime, when));
     return src;
   }
@@ -249,7 +279,7 @@ export class AudioEngine {
     const pan = ctx.createPanner();
     pan.panningModel = 'HRTF'; pan.refDistance = 1.6; pan.rolloffFactor = 0.9;
     pan.positionX.value = pos.x; pan.positionY.value = pos.y; pan.positionZ.value = pos.z;
-    pan.connect(this.voiceBus);
+    pan.connect(this.voiceBus); pan.connect(this.reverbSend);
     if (kind === 'clink') {
       // two glasses touching across the room: two inharmonic partials, a quick ring
       for (const [f, a, d] of [[2730, 0.05, 0.5], [4120, 0.03, 0.35], [6390, 0.012, 0.2]]) {
@@ -299,14 +329,6 @@ export class AudioEngine {
   private loopNoise(kind: 'pink' | 'brown') {
     const src = this.ctx!.createBufferSource(); src.buffer = this.noise(kind, 6); src.loop = true; src.start();
     return src;
-  }
-  private impulse(secs: number, decay: number) {
-    const ctx = this.ctx!, n = Math.floor(ctx.sampleRate * secs), buf = ctx.createBuffer(2, n, ctx.sampleRate);
-    for (let c = 0; c < 2; c++) {
-      const d = buf.getChannelData(c);
-      for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, decay) * (i < 90 ? i / 90 : 1);
-    }
-    return buf;
   }
 }
 

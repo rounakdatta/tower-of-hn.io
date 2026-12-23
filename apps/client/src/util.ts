@@ -51,3 +51,25 @@ export function timeAgo(sec: number) {
   if (sec < 3600) return `${Math.round(sec / 60)} min ago`;
   return `${Math.round(sec / 3600)} h ago`;
 }
+
+/**
+ * A few of something (the room's warm lights, its murmurs) shared among the tables that want them most. Each stays where
+ * it is while its table is still wanted; one that isn't fades out, moves while nobody can tell, and comes up at the next:
+ * nothing ever jumps across the room.
+ */
+export class Shared {
+  /** the table each is at (-1: none), and how far up it is (0..1) */
+  readonly at: number[]; readonly up: number[];
+  constructor(n: number) { this.at = Array(n).fill(-1); this.up = Array(n).fill(0); }
+  /** `want`: tables, the one that wants it most first; `step`: how far to fade (past 1: at once); `move`: it's going there */
+  update(want: readonly number[], step: number, move: (i: number, table: number) => void) {
+    for (let i = 0; i < this.at.length; i++) {
+      const keep = this.at[i] >= 0 && want.includes(this.at[i]);
+      this.up[i] = Math.max(0, Math.min(1, this.up[i] + (keep ? step : -step)));
+      if (keep || this.up[i] > 0) continue;
+      this.at[i] = -1;
+      for (const w of want) if (!this.at.includes(w)) { this.at[i] = w; move(i, w); if (step > 1) this.up[i] = 1; break; }
+    }
+  }
+  clear() { this.at.fill(-1); this.up.fill(0); }
+}
