@@ -14,7 +14,8 @@ const $ = (id: string) => document.getElementById(id)!;
 
 export class UI {
   private camera!: THREE.PerspectiveCamera;
-  private pinned: { el: HTMLElement; at: THREE.Vector3; dy: number }[] = [];
+  /** what floats over somebody's head: over which (its middle), and half its own height and a little (px) */
+  private pinned: { el: HTMLElement; at: THREE.Vector3; half: number }[] = [];
   private v = new THREE.Vector3();
 
   bind(camera: THREE.PerspectiveCamera) { this.camera = camera; }
@@ -378,7 +379,7 @@ export class UI {
     el.innerHTML = `<span class="ico">↗</span>${esc(p.domain || 'link')}`;
     (el as HTMLAnchorElement).href = p.url;
     el.classList.add('show');
-    this.pinned.push({ el, at: p.at.clone(), dy: -70 });
+    this.pinned.push({ el, at: p.at.clone(), half: 22 });
   }
 
   code(text: string | null) {
@@ -393,20 +394,24 @@ export class UI {
     const el = $('waiting');
     if (!at) { el.classList.remove('show'); return; }
     el.classList.add('show');
-    this.pinned.push({ el, at: at.clone(), dy: -54 });
+    this.pinned.push({ el, at: at.clone(), half: 18 });
   }
 
-  /** Re-project everything pinned to the world. */
+  /** Every frame: what's over a head goes with it, just clear of their hair however close the lens is (so many px above the
+   *  middle of it, a link lay across the forehead in a close-up), and never up under the title: with no room between the
+   *  two, not shown. */
   update() {
-    if (!this.camera) return;
-    const place = (el: HTMLElement, at: THREE.Vector3, dy: number) => {
-      this.v.copy(at).project(this.camera);
-      const vis = this.v.z < 1 && Math.abs(this.v.x) < 1.2 && Math.abs(this.v.y) < 1.2;
+    if (!this.camera || !this.pinned.length) return;
+    // (straight to a table, no sign has needed to know where the title bar ends)
+    const b = $('floorbar'); this.under ||= Math.max(64, b.offsetTop + b.offsetHeight + 8);
+    for (const { el, at, half } of this.pinned) {
+      const head = innerHeight * (0.5 - this.v.copy(at).project(this.camera).y * 0.5);
+      this.v.copy(at); this.v.y += 0.28; this.v.project(this.camera);
+      const hair = innerHeight * (0.5 - this.v.y * 0.5), y = Math.max(this.under + half, hair - half);
+      const vis = this.v.z < 1 && Math.abs(this.v.x) < 1.2 && head < innerHeight * 1.1 && y + half < head - (head - hair) * 0.38;
       el.style.opacity = vis ? '' : '0';
-      el.style.transform = `translate(-50%, -50%) translate(${(this.v.x * 0.5 + 0.5) * innerWidth}px, ${(-this.v.y * 0.5 + 0.5) * innerHeight + dy}px)`;
-    };
-    for (const p of this.pinned) place(p.el, p.at, p.dy);
-
+      el.style.transform = `translate(-50%, -50%) translate(${(this.v.x * 0.5 + 0.5) * innerWidth}px, ${y}px)`;
+    }
   }
 }
 

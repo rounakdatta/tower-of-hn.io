@@ -614,6 +614,32 @@ test('a quote: the name by a face is the name of whoever has that face; on foot 
   expect(check(await lines(90), 'at a table').some((r) => r.mouth === r.who), 'the one quoted says it again').toBe(true);
 });
 
+test('a link someone brings up floats over their hair, not across their face, however close the lens is', async ({ page }) => {
+  // (everyone brings one up as they start)
+  await page.route((u) => /^\/fx\/onepassword\/live\/c\//.test(u.pathname), async (r) => {
+    await r.fulfill({ json: { ...(await (await r.fetch()).json()), links: [{ url: 'https://example.com/a-thing', domain: 'example.com', text: 'point 1 of' }] } });
+  });
+  await enter(page, 'onepassword', '&narrate&t=1h');
+  await call(page, 'sit');
+  const got = await page.evaluate(async () => {
+    const t = (window as unknown as { __tohn: T }).__tohn, link = document.getElementById('placard')!, bar = document.getElementById('floorbar')!, rows: { near: number; close: boolean; under: boolean }[] = [];
+    for (let n = 0; n < 60 * 30; n++) {
+      t.frame(1 / 30, false);
+      if (n % 10 === 0) await new Promise((r) => setTimeout(r, 4));
+      const say = t.saying(), h = link.classList.contains('show') && link.style.opacity !== '0' && say && t.heads().find((p: { name: string }) => p.name === say.mouth);
+      const q = h && t.project(h.x, h.y - (t.scene().cam[1] - t.towerDebug().cam[1]) - t.towerDebug().roomY, h.z);
+      if (!q) continue;
+      const b = link.getBoundingClientRect();
+      rows.push({ near: Math.hypot(Math.max(b.left - q.x, 0, q.x - b.right), Math.max(b.top - q.y, 0, q.y - b.bottom)) / q.r, close: q.r > innerHeight * 0.09, under: b.top < bar.getBoundingClientRect().bottom });
+    }
+    return rows;
+  });
+  expect(got.filter((r) => r.close).length, 'seen close').toBeGreaterThan(60);
+  expect(got.filter((r) => r.near < 0.8).length, 'frames of it across a face').toBe(0);
+  expect(got.filter((r) => r.near > 3.5).length, 'or away from whoever brought it up').toBe(0);
+  expect(got.filter((r) => r.under).length, 'or up under the title').toBe(0);
+});
+
 test('a note has its place to itself: no table\'s sign shows through it', async ({ page }) => {
   await enter(page, 'onepassword', '&narrate&t=6h');
   for (const who of ['akmarinov', 'Angostura', 'pishpash']) {     // (one short comment each, said to the end: a note says that was all)
