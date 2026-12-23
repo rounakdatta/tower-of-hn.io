@@ -2219,6 +2219,8 @@ if (recording) {
   let shown = 0;
   // the tower first, off the frame: it comes up whole, and the door answers meanwhile. Then its first frame has both kinds of
   // finish built (one is seen), and what's indoors follows while you're still at the door
+  let frames = 0, seen!: () => void;
+  const there = new Promise<void>((r) => { seen = r; setTimeout(r, 8000); });      // (nobody waits at the door for ever)
   scenePass.compileAsync(renderer).catch(() => { /* then it's built as it's drawn */ }).then(() => {
     let first = !lite;
     renderer.setAnimationLoop((t) => {
@@ -2226,14 +2228,14 @@ if (recording) {
       if (!dt) return;
       if (first) { first = false; frame(0, false); renderer.setRenderTarget(null); film.render(); }
       frame(dt);
+      if (++frames === 3) seen();                          // (by the third, the first is on the screen)
       if (fpsTag) fpsTick(t - shown);
       shown = t;
     });
     pacer.building = true;
     warmShaders().finally(() => { pacer.building = false; });
   });
-  ui.splash(() => {
-    audio.ensure();
+  ui.splash(() => audio.ensure(), there, () => {
     arrive();
     if (linked && sync.head?.tower.includes(linked)) { deepLinked = true; after(1.2, () => enterFloor(linked)); }
     else if (autopilot) after(4, () => sync.head && enterFloor(sync.head.tower[0]));

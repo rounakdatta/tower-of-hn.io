@@ -18,15 +18,18 @@ export class UI {
 
   bind(camera: THREE.PerspectiveCamera) { this.camera = camera; }
 
-  /** The splash is in the page from the first paint (no black screen while loading); this makes it a door. */
-  splash(onEnter: () => void) {
+  /** The splash is in the page from the first paint (no black screen while loading); this makes it a door. `tap`: they've
+   *  knocked (a browser lets sound start only then). It opens when the tower is `there` to be seen: on a cold machine
+   *  whoever knocked at once was let out into the dark for three seconds. */
+  splash(tap: () => void, there: Promise<unknown>, onEnter: () => void) {
     const s = $('splash'), b = $('enter') as HTMLButtonElement;
+    let up = false; there.then(() => { up = true; });
     s.classList.add('show');
     b.disabled = false; b.textContent = 'Enter the tower';
     // the door alone while it's shut (no second wordmark or live line behind it); the sign ignites as it opens
     // once faded, it leaves the page (its live dot would otherwise pulse, unseen, all session)
     const go = () => { s.classList.remove('show'); s.classList.add('gone'); document.body.classList.remove('door'); setTimeout(() => { s.style.display = 'none'; }, 1300); onEnter(); };
-    b.addEventListener('click', go, { once: true });
+    b.addEventListener('click', () => { tap(); if (up) go(); else { b.disabled = true; b.textContent = 'Waking the tower…'; there.then(go); } }, { once: true });
   }
 
   mode(m: 'tower' | 'floor' | 'table') {

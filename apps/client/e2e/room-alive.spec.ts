@@ -52,6 +52,30 @@ test('in the page\'s own time: the tower, the hall and a table are there on the 
   expect(wrong, 'nothing went wrong').toEqual([]);
 });
 
+test('the door opens onto the tower, not into the dark: knocked on before there\'s a picture, it says so, and opens once there is', async ({ page }) => {
+  await page.setViewportSize({ width: 480, height: 270 });
+  // (a machine that's a long time over its first picture)
+  await page.addInitScript(() => {
+    const w = window as unknown as { __held: FrameRequestCallback[] | null }, raf = requestAnimationFrame.bind(window);
+    w.__held = [];
+    window.requestAnimationFrame = (f) => (w.__held ? w.__held.push(f) : raf(f));
+  });
+  const wrong: string[] = []; page.on('pageerror', (e) => wrong.push(e.message));
+  await page.goto(`/?debug&webgl&data=/fx/onepassword/live/&play=${PLAY}`);
+  const door = page.locator('#enter'), splash = page.locator('#splash');
+  await expect(door).toBeEnabled({ timeout: 60_000 });
+  await door.click();
+  await expect(door).toHaveText('Waking the tower…');
+  await page.waitForTimeout(1500);
+  await expect(splash, 'nothing to see yet').toHaveClass(/show/);
+  await page.evaluate(() => { const w = window as unknown as { __held: FrameRequestCallback[] | null }, held = w.__held!; w.__held = null; for (const f of held) requestAnimationFrame(f); });
+  await expect(splash).toHaveClass(/gone/, { timeout: 60_000 });
+  await page.waitForTimeout(1500);
+  const l = await look(page);
+  expect(l.colours, 'the tower').toBeGreaterThan(120); expect(l.most, 'not one flat colour').toBeLessThan(0.6);
+  expect(wrong, 'nothing went wrong').toEqual([]);
+});
+
 test('quicker than the shaders: straight in through the door and onto a floor, they\'re built one at a time between frames, and it\'s all there', async ({ page }) => {
   await page.setViewportSize({ width: 480, height: 270 });
   // which frame each shader is built in (built as they came into view, eight of them held one frame up)
@@ -66,7 +90,7 @@ test('quicker than the shaders: straight in through the door and onto a floor, t
   type Dbg = { __dbg: T; __links: number[]; __frame: number };
   // (the tower is up, and indoors has only been begun)
   await page.waitForFunction(() => (window as unknown as Dbg).__dbg.backstage() > 0, undefined, { timeout: 200_000 });
-  await page.click('#enter');
+  await page.click('#enter'); await expect(page.locator('#splash')).toHaveClass(/gone/);
   const [left, from] = await page.evaluate(() => { const w = window as unknown as Dbg; w.__dbg.enter(0); return [w.__dbg.backstage() as number, w.__frame]; });
   expect(left, 'indoors isn\'t ready yet').toBeGreaterThan(3);
   await page.waitForFunction(() => (window as unknown as Dbg).__dbg.backstage() === 0, undefined, { timeout: 120_000 });
