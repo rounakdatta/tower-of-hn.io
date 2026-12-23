@@ -6,9 +6,10 @@ import type { Said } from './say.ts';
 
 // (as much of a page as a caption needs: how big its words are)
 const VW = 1280, VH = 720, SAFE: Box = { x: 24, y: 70, w: VW - 48, h: VH - 180 };
-Object.assign(globalThis, { innerWidth: VW, innerHeight: VH });
+Object.assign(globalThis, { innerWidth: VW, innerHeight: VH, window: globalThis });
 const page = (w = 340, h = 60) => {
-  const el = { offsetWidth: w, offsetHeight: h, style: {} as Record<string, string>, dataset: {}, innerHTML: '', classList: { add() {}, remove() {}, toggle() {} }, querySelectorAll: () => [], querySelector: () => null };
+  const has = new Set<string>(), classList = { add: (...c: string[]) => c.forEach((x) => has.add(x)), remove: (...c: string[]) => c.forEach((x) => has.delete(x)), contains: (c: string) => has.has(c), toggle: (c: string, on: boolean) => (on ? has.add(c) : has.delete(c)) };
+  const el = { offsetWidth: w, offsetHeight: h, style: {} as Record<string, string>, dataset: {}, innerHTML: '', classList, querySelectorAll: () => [], querySelector: () => null };
   return { el, subs: new Subtitles(el as unknown as HTMLElement) };
 };
 const clip = (t: string): Said => ({ d: 4, t, env: Array.from({ length: 200 }, (_, k) => 128 + Math.round(100 * Math.sin(k / 3))) });
@@ -87,4 +88,26 @@ test('words that have been under everything long enough to be read stay there; t
   subs.said(c, 3.9); el.offsetWidth = 300;
   subs.place(at(300), [], SAFE, 1 / 60, false);
   assert.equal(subs.state().spot, 1);
+});
+
+test('they stop: their words stay by them and fade there, and go with the picture when that\'s cut; they never drop to the bottom of it first', async () => {
+  const { el, subs } = page(), wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  says(subs, 'ann', 'the last thing they said');
+  subs.place(at(300), [], SAFE, 1 / 60, false);
+  const { transform } = el.style, there = () => el.classList.contains('beside') && el.style.transform === transform;
+  assert.ok(there());
+  subs.show(null);
+  subs.place(null, [], SAFE, 1 / 60, false);
+  assert.ok(el.classList.contains('show') && there(), 'for a moment');
+  await wait(400); subs.place(null, [], SAFE, 1 / 60, false);
+  assert.ok(!el.classList.contains('show') && there(), 'and as they fade');
+  // the next to speak is on the other side of the room: nothing is left of where the last words were
+  says(subs, 'ben', 'said on the right');
+  subs.place(at(1000), [], SAFE, 1 / 60, false);
+  assert.equal(subs.state().spot, 2);
+  subs.show(null);
+  subs.place(null, [], SAFE, 1 / 60, true);
+  assert.ok(!el.classList.contains('show') && el.style.transition === 'none', 'the picture is cut: at once');
+  says(subs, 'cat', 'and somebody else');
+  assert.ok(el.classList.contains('show') && !el.style.transition);
 });

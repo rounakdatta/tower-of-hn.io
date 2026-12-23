@@ -66,7 +66,7 @@ export class UI {
   private note: Box | null = null;
   private panel: Box | null = null;
   /** the window has changed size: what's measured is measured again */
-  resized() { this.under = 0; this.standing(); this.subs.resized(); }
+  resized() { this.under = 0; this.sized = ''; this.standing(); this.subs.resized(); }
   private toastTimer = 0;
   /** A short note at the top; with `act`, a note you can tap to go there (it stays a little longer). */
   toast(html: string, act?: () => void) {
@@ -403,10 +403,11 @@ export class UI {
     this.standing();
   }
 
+  /** (asked every frame while a table waits: measured once, as they come up) */
   waiting(at: THREE.Vector3 | null) {
-    this.pinned = this.pinned.filter((x) => x.el.id !== 'waiting');
-    const el = $('waiting');
-    if (!at) { el.classList.remove('show'); return; }
+    const el = $('waiting'), k = this.pinned.findIndex((x) => x.el === el);
+    if (!at) { el.classList.remove('show'); if (k >= 0) this.pinned.splice(k, 1); return; }
+    if (k >= 0) { this.pinned[k].at.copy(at); return; }
     el.classList.add('show');
     this.pinned.push({ el, at: at.clone(), w: el.offsetWidth, h: el.offsetHeight });
   }
@@ -425,7 +426,7 @@ export class UI {
       this.v.copy(at); this.v.y += 0.28; this.v.project(this.camera);
       const hair = innerHeight * (0.5 - this.v.y * 0.5), half = h / 2 + 4, x = innerWidth * (0.5 + this.v.x * 0.5), y = Math.max(this.under + half, hair - half);
       const vis = this.v.z < 1 && Math.abs(this.v.x) < 1.2 && head < innerHeight * 1.1 && y + half < head - (head - hair) * 0.38;
-      el.style.opacity = vis ? '' : '0';
+      el.style.opacity = vis ? '' : '0'; el.style.visibility = vis ? '' : 'hidden';   // (a link that can't be seen can't be pressed)
       el.style.transform = `translate(-50%, -50%) translate(${x}px, ${y}px)`;
       if (vis) this.over.push({ x: x - w / 2 - 6, y: y - h / 2 - 4, w: w + 12, h: h + 8 });
     }

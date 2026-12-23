@@ -2052,7 +2052,7 @@ if (recording) {
     /** debug: call someone (or a stranger, who comes by lift) over to the k-th table */
     callOver: (name: string, k: number) => room.callOver(name, spots.filter((sp) => !sp.bar)[k], audio.now()),
     tables: () => spots.filter((sp) => !sp.bar).map((sp, k) => ({ k, x: +sp.pos.x.toFixed(2), z: +sp.pos.z.toFixed(2), people: sp.seats.map((st) => st.name) })),
-    lookAt: (x: number, z: number) => { walk.yaw = Math.atan2(x - walk.pos.x, z - walk.pos.z); },
+    lookAt: (x: number, z: number, pitch = walk.pitch) => { walk.yaw = Math.atan2(x - walk.pos.x, z - walk.pos.z); walk.pitch = pitch; },
     ensureAudio: () => audio.ensure(),
     /** what a frame costs the GPU: draw calls, triangles, and what's held */
     info: () => { const i = (renderer as unknown as { info: { render: Record<string, number>; memory: Record<string, number> } }).info; return { render: { ...i.render }, memory: { ...i.memory }, dpr: renderer.getPixelRatio(), audioRate: audio.ctx?.sampleRate ?? 0, lite }; },

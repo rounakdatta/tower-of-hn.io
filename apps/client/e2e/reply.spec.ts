@@ -175,7 +175,7 @@ test('HN says "posting too fast": your words stay, and the sheet says it hasn\'t
   let hn = await opened; await hn.waitForLoadState();
   await hn.locator('textarea[name=text]').click(); await hn.locator('textarea[name=text]').fill('An earlier one.');
   await hn.locator('input[type=submit][value=reply]').click();
-  await hn.waitForURL(/item/);
+  await hn.waitForURL(/\/item\?id=/);                                         // (posted. The reply page's own address has 'item' in it too)
   await hn.close();
   await page.locator('[data-reply=bob]').click();
   await page.getByRole('dialog').getByRole('textbox').fill('Too soon after the last one.');

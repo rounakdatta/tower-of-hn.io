@@ -415,6 +415,27 @@ test('no table\'s sign lies across the map, whichever way you look', async ({ pa
   if (!test.info().project.use.hasTouch) expect(waited, 'and tables right behind the map (a phone held upright has none that high)').toBeGreaterThan(0);
 });
 
+test('the screen turned and turned back while you sit: when you stand up, no table\'s sign is up under the title', async ({ page }) => {
+  await enter(page, 'onepassword', '&t=2h'); await named(page); await step(page, 30);
+  const { width, height } = page.viewportSize()!;
+  await call(page, 'sit'); await step(page, 30);
+  for (const size of [{ width: height, height: width }, { width, height }]) { await page.setViewportSize(size); await page.waitForTimeout(200); await step(page, 10); }
+  await call(page, 'standUp'); await step(page, 120);
+  // (looking down at the tables all round, their signs are as high on the screen as they're let, whatever its lens takes in)
+  const got = await page.evaluate(() => {
+    const t = (window as unknown as { __tohn: T }).__tohn, w = t.where(), bar = document.getElementById('floorbar')!.getBoundingClientRect(), gaps: number[] = [];
+    const down = Math.atan(0.9 * Math.tan((t.fov() * Math.PI) / 360)) - Math.atan(0.48 / 4);
+    for (let a = 0; a < 24; a++) {
+      t.lookAt(w.x + Math.sin((a * Math.PI) / 12), w.z + Math.cos((a * Math.PI) / 12), -down); for (let n = 0; n < 4; n++) t.frame(1 / 30, false);
+      for (const e of document.querySelectorAll('.tlabel.on')) gaps.push(e.getBoundingClientRect().top - bar.bottom);
+    }
+    return gaps;
+  });
+  expect(got.length, 'signs there were (on a phone the map has most of that strip)').toBeGreaterThan(3);
+  expect(got.filter((d) => d < 40).length, 'some of them right under the title').toBeGreaterThan(0);
+  expect(Math.min(...got), 'px between the title and the nearest').toBeGreaterThan(0);
+});
+
 test('the line\'s card and the button to sit down are never in each other\'s way', async ({ page }) => {
   const touch = !!test.info().project.use.hasTouch;
   test.skip(touch, 'a finger on the line stops the follow, and the button goes with it');
@@ -557,15 +578,19 @@ test('whoever is speaking is seen to: their face to the lens, their mouth moving
   check(await watch(80), 'at a table');
 });
 
-test('words by a face go round it as the picture moves, never through it: every frame, on foot and at a table', async ({ page }) => {
+test('words by a face go round it as the picture moves, never through it, and end there: every frame, on foot and at a table', async ({ page }) => {
   test.skip(!!test.info().project.use.hasTouch, 'a picture with room for words by a face');
   await enter(page, 'n200', '&narrate');
   /** the frames with words by a speaker's face, and those where they're inside their head */
   const watch = (secs: number) => page.evaluate(async (secs) => {
-    const t = (window as unknown as { __tohn: T }).__tohn, got = { by: 0, inside: [] as string[] };
+    const t = (window as unknown as { __tohn: T }).__tohn, got = { by: 0, inside: [] as string[], stops: 0, dropped: 0 }, subs = document.getElementById('subs')!;
+    let words = '', beside = false;
     for (let n = 0; n < secs * 30; n++) {
       t.frame(1 / 30, false);
       if (n % 10 === 0) await new Promise((r) => setTimeout(r, 4));      // (what comes from the server gets a turn)
+      // (they've stopped, and nobody else has started)
+      if (beside && !t.saying()?.mouth && subs.textContent === words) { got.stops++; if (subs.classList.contains('show') && !subs.classList.contains('beside')) got.dropped++; }
+      words = subs.textContent!; beside = subs.classList.contains('beside');
       const c = t.caption(), who = c?.spot && c.w ? t.saying()?.mouth : null, h = who && t.heads().find((p: { name: string }) => p.name === who);
       const q = h && t.project(h.x, h.y - (t.scene().cam[1] - t.towerDebug().cam[1]) - t.towerDebug().roomY, h.z);
       if (!q) continue;
@@ -575,7 +600,10 @@ test('words by a face go round it as the picture moves, never through it: every 
     }
     return got;
   }, secs);
-  const check = (got: Awaited<ReturnType<typeof watch>>, where: string) => { expect(got.by, `${where}: words by a face`).toBeGreaterThan(500); expect(got.inside, where).toEqual([]); };
+  const check = (got: Awaited<ReturnType<typeof watch>>, where: string) => {
+    expect(got.by, `${where}: words by a face`).toBeGreaterThan(500); expect(got.inside, where).toEqual([]);
+    expect(got.dropped, `${where}: the last words dropped to the bottom of the picture`).toBe(0); expect(got.stops, `${where}: frames with nobody talking`).toBeGreaterThan(5);
+  };
   check(await watch(80), 'on foot');
   await call(page, 'sit'); await step(page, 60);
   check(await watch(80), 'at a table');
@@ -669,6 +697,22 @@ test('a link someone brings up floats over their hair, not across their face, ho
   expect(rows.filter((r) => r.under).length, 'or up under the title').toBe(0);
   expect(over.length).toBeGreaterThan(50); expect(Math.max(...over), 'px of words outside the caption').toBeLessThan(2);
   expect(longest, 'seconds of words under the link itself (it may go past them)').toBeLessThan(0.7);
+  // their head at the very top of the picture, no room for it over their hair; and then nobody showing it at all: a link
+  // that can't be seen isn't there to be pressed
+  const pressed = () => page.evaluate(async () => {
+    await new Promise((r) => setTimeout(r, 400));                        // (it fades, in the page's own time)
+    const link = document.getElementById('placard')!, b = link.getBoundingClientRect();
+    return { on: link.classList.contains('show'), seen: +getComputedStyle(link).opacity > 0.01, there: b.width > 20 && b.top >= 0 && b.bottom < innerHeight, hit: link.contains(document.elementFromPoint((b.left + b.right) / 2, (b.top + b.bottom) / 2)) };
+  });
+  await until(page, 'a link up', (t) => document.getElementById('placard')!.classList.contains('show') && !!t.saying()?.mouth);
+  await page.evaluate(() => {
+    const t = (window as unknown as { __tohn: T }).__tohn, h = t.heads().find((p: { name: string }) => p.name === t.saying().mouth), y = h.y - t.towerDebug().roomY - (t.scene().cam[1] - t.towerDebug().cam[1]);
+    // (twice: how much a lens takes in depends on the shape of the screen)
+    for (const down of [0.6, 0]) { t.lens(h.x + 1.6, y, h.z, h.x, y - (down || 1.6 * 0.88 * Math.tan((t.fov() * Math.PI) / 360)), h.z, 50); t.frame(0.0001, false); }
+  });
+  expect(await pressed(), 'no room for it').toEqual({ on: true, seen: false, there: true, hit: false });
+  await call(page, 'standUp');
+  expect(await pressed(), 'nobody showing it').toMatchObject({ on: false, seen: false, hit: false });
 });
 
 test('code somebody shows is there to read as they talk, without the step in it was written with, and what they say goes round it', async ({ page }) => {

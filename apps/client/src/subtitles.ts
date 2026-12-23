@@ -44,7 +44,10 @@ export class Subtitles {
   show(s: Caption | null) {
     const el = this.el;
     clearTimeout(this.timer);
-    if (!s) { this.clip = null; this.timer = window.setTimeout(() => { el.classList.remove('show'); this.under(); }, 350); return; }
+    // (nobody's talking: the last words stay a moment, then fade where they are)
+    if (!s) { this.clip = null; this.timer = window.setTimeout(() => el.classList.remove('show'), 350); return; }
+    el.style.transition = '';
+    if (!s.clip || !el.classList.contains('show')) this.under();
     const words = s.clip ? speech(s.clip).words : s.text.split(/\s+/).filter(Boolean);
     this.clip = s.clip ?? null; this.sp = s.clip ? speech(s.clip) : null; this.lines = captionLines(words, MOST); this.word = this.line = -1;
     // how it's being said, in the mood's colour (nothing for a plain line)
@@ -85,8 +88,10 @@ export class Subtitles {
   place(head: Face | null, others: readonly Face[], safe: Box, dt: number, cut: boolean, signs?: readonly Box[]) {
     const el = this.el;
     this.up += dt;
-    if (!this.spot && (!this.clip || (this.up > READING && !cut))) return;
-    if (!head || !this.clip || innerWidth < WIDE || innerWidth < innerHeight * 1.15) { if (this.spot) this.under(); return; }
+    // (nobody's talking: the last words are left where they were, and go with the picture when that's cut)
+    if (!this.clip) { if (cut && this.spot) { el.style.transition = 'none'; el.classList.remove('show'); this.under(); } return; }
+    if (!this.spot && this.up > READING && !cut) return;
+    if (!head || innerWidth < WIDE || innerWidth < innerHeight * 1.15) { if (this.spot) this.under(); return; }
     const fresh = !this.w;                                 // (a line that has just come up)
     if (fresh) {
       // (measured as it would be there: once a line)
