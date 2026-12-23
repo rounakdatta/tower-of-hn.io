@@ -59,17 +59,21 @@ async function busy(page: Page, is: (i: number, id: number) => 'voiced' | 'openi
   };
 }
 /** What's said from here on: whose comment, when (the scene's clock), which of its clips ("point 2 of 3", as they say of
- *  themselves), and whether the dots were over somebody before it. Until comment `to` starts, or the `many`th does, or nobody
+ *  themselves), whether the dots were over somebody before it, and where the words before it went in the silence: they stayed
+ *  'by' a face, or 'fell' from there to the bottom of the picture. Until comment `to` starts, or the `many`th does, or nobody
  *  has spoken for `calm` s. */
 const hear = (page: Page, { to = 0, many = Infinity, calm = 60 }: { to?: number; many?: number; calm?: number }) => page.evaluate(async ([to, many, calm]) => {
   const t = (window as unknown as W).__tohn as Hooks, dots = document.getElementById('waiting')!, subs = document.getElementById('subs')!;
-  const said: { id: number; from: number; to: number; clips: string[]; dots: boolean }[] = [];
-  let quiet = 0, seen = false;
+  const said: { id: number; from: number; to: number; clips: string[]; dots: boolean; last: '' | 'by' | 'fell' }[] = [];
+  let quiet = 0, seen = false, by = false, last: '' | 'by' | 'fell' = '';
   for (let n = 0; quiet < calm; n++) {
     const id = t.saying()?.id, now = t.clock(), at = said.at(-1);
-    if (id === undefined) { quiet += 1 / 30; seen ||= dots.classList.contains('show'); }
-    else {
-      if (at?.id === id) at.to = now; else { said.push({ id, from: now, to: now, clips: [], dots: seen }); seen = false; }
+    if (id === undefined) {
+      quiet += 1 / 30; seen ||= dots.classList.contains('show');
+      if (by && last !== 'fell') last = subs.classList.contains('beside') ? 'by' : 'fell';
+    } else {
+      if (at?.id === id) at.to = now; else { said.push({ id, from: now, to: now, clips: [], dots: seen, last }); seen = false; }
+      by = subs.classList.contains('beside'); last = '';
       const clip = /point (\d+)/.exec(subs.textContent!)?.[1], clips = said.at(-1)!.clips;
       if (quiet === 0 && clip && clips.at(-1) !== clip) clips.push(clip);
       quiet = 0;
@@ -103,6 +107,7 @@ test('the hall is never quiet for long: a pause for a voice that may still come,
   const quiet = (k: number) => said[k].from - said[k - 1].to;
   expect(quiet(1), 'the first time: as long as a voice takes').toBeGreaterThan(7.5); expect(quiet(1)).toBeLessThan(11);
   expect(quiet(2), 'none came: nobody waits like that twice').toBeLessThan(5);
+  const ends = said.slice(1).map((s) => s.last); expect(ends).toContain('by'); expect(ends, 'the last words are left where they were').not.toContain('fell');
   await land(c[21]);
   const then = await hear(page, { to: c[30] });
   expect(then.map((s) => s.id)).toEqual([c[20], c[21], c[30]]);
@@ -129,7 +134,7 @@ test('at a table too: past the ones with no voice to the next that has one, and 
   const said = await hear(page, { to: at[7] });
   expect(said.map((s) => s.id)).toEqual([at[0], at[7]]);
   expect(said[1].from - said[0].to).toBeGreaterThan(7.5); expect(said[1].from - said[0].to).toBeLessThan(12);
-  expect(said[1].dots).toBe(true);
+  expect(said[1].dots).toBe(true); expect(said[1].last, 'the last words are left where they were').not.toBe('fell');
 });
 
 test('a table with nobody left to hear isn\'t silent for ever: the next is waited for as long as a voice can take, the one after for a beat, then it\'s on to the next table', async ({ page }) => {

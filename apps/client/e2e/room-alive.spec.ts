@@ -578,19 +578,15 @@ test('whoever is speaking is seen to: their face to the lens, their mouth moving
   check(await watch(80), 'at a table');
 });
 
-test('words by a face go round it as the picture moves, never through it, and end there: every frame, on foot and at a table', async ({ page }) => {
+test('words by a face go round it as the picture moves, never through it: every frame, on foot and at a table', async ({ page }) => {
   test.skip(!!test.info().project.use.hasTouch, 'a picture with room for words by a face');
   await enter(page, 'n200', '&narrate');
   /** the frames with words by a speaker's face, and those where they're inside their head */
   const watch = (secs: number) => page.evaluate(async (secs) => {
-    const t = (window as unknown as { __tohn: T }).__tohn, got = { by: 0, inside: [] as string[], stops: 0, dropped: 0 }, subs = document.getElementById('subs')!;
-    let words = '', beside = false;
+    const t = (window as unknown as { __tohn: T }).__tohn, got = { by: 0, inside: [] as string[] };
     for (let n = 0; n < secs * 30; n++) {
       t.frame(1 / 30, false);
       if (n % 10 === 0) await new Promise((r) => setTimeout(r, 4));      // (what comes from the server gets a turn)
-      // (they've stopped, and nobody else has started)
-      if (beside && !t.saying()?.mouth && subs.textContent === words) { got.stops++; if (subs.classList.contains('show') && !subs.classList.contains('beside')) got.dropped++; }
-      words = subs.textContent!; beside = subs.classList.contains('beside');
       const c = t.caption(), who = c?.spot && c.w ? t.saying()?.mouth : null, h = who && t.heads().find((p: { name: string }) => p.name === who);
       const q = h && t.project(h.x, h.y - (t.scene().cam[1] - t.towerDebug().cam[1]) - t.towerDebug().roomY, h.z);
       if (!q) continue;
@@ -600,10 +596,7 @@ test('words by a face go round it as the picture moves, never through it, and en
     }
     return got;
   }, secs);
-  const check = (got: Awaited<ReturnType<typeof watch>>, where: string) => {
-    expect(got.by, `${where}: words by a face`).toBeGreaterThan(500); expect(got.inside, where).toEqual([]);
-    expect(got.dropped, `${where}: the last words dropped to the bottom of the picture`).toBe(0); expect(got.stops, `${where}: frames with nobody talking`).toBeGreaterThan(5);
-  };
+  const check = (got: Awaited<ReturnType<typeof watch>>, where: string) => { expect(got.by, `${where}: words by a face`).toBeGreaterThan(500); expect(got.inside, where).toEqual([]); };
   check(await watch(80), 'on foot');
   await call(page, 'sit'); await step(page, 60);
   check(await watch(80), 'at a table');
