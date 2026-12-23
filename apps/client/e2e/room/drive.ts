@@ -65,6 +65,19 @@ export async function drag(page: Page, from: number, to: number, steps = 12, fra
     },
   };
 }
+/** A press on the floor's map, at (x, z) in the room. */
+export async function onMap(page: Page, to: { x: number; z: number }) {
+  const map = page.locator('#map'), { R } = await floor(page), phone = !!test.info().project.use.hasTouch;
+  const press = async () => {
+    // (which way is up on it is which way you're looking)
+    const b = (await map.boundingBox())!, { cam, target } = await call<{ cam: number[]; target: number[] }>(page, 'scene'), yaw = Math.atan2(target[0] - cam[0], target[2] - cam[2]), c = Math.cos(yaw), n = Math.sin(yaw), k = (b.width / 2 - 5) / R;
+    const x = b.x + b.width / 2 + (to.z * n - to.x * c) * k, y = b.y + b.height / 2 - (to.x * n + to.z * c) * k;
+    if (phone) await page.touchscreen.tap(x, y); else await page.mouse.click(x, y);
+    await step(page, 1);
+  };
+  await press();
+  if (phone) { await page.waitForTimeout(500); await step(page, 4); await press(); }   // (a phone's opens big first)
+}
 /** the room settled on its moment: fades and lamps done easing */
 export const settle = (page: Page) => step(page, 75);
 /** the room as shown against the room the clock gives for the same moment, from scratch (settled: the lamps too, once

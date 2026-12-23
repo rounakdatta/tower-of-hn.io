@@ -301,6 +301,8 @@
   body.floorline[data-mode="floor"] .tl { --bar:8.5vh }
   @media (max-aspect-ratio: 4/5) { body.floorline[data-mode="floor"] .tl { --bar:6.5vh } }
   body.floorline[data-mode="floor"] #sitdown { bottom:calc(8.5vh + 22px + env(safe-area-inset-bottom) / 2) }
+  /* (the line's own card, a pointer held on it, comes up in the same place: the button makes way) */
+  body:has(.tl[data-state="open"]:not([data-card="off"])) #sitdown { opacity:0; pointer-events:none }
   body.floorline[data-mode="floor"] #hint { bottom:calc(8.5vh / 2 - 9px) }
   /* the caption stands on the button while that's up. A phone on its side has no height to spare: on the line, then. One
      held upright has plenty: over where the button goes, there or not, so the words never move as it comes and goes */

@@ -678,15 +678,16 @@ export class Crowd {
   }
 
   /** Once a frame, after the camera has moved: who is in view, and who is close enough to be drawn in full. Nobody nearer
-   *  the camera than `clear` is drawn. */
-  view(camera: THREE.PerspectiveCamera, clear = 0) {
+   *  the camera than `clear` is drawn, but for `but`: whose picture it is. (Leaning back, or pushed back by someone
+   *  squeezing past, they could be left out of it themselves.) */
+  view(camera: THREE.PerspectiveCamera, clear = 0, but = -1) {
     camera.updateMatrixWorld();
     this.frustum.setFromProjectionMatrix(this.m.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     const c = camera.position, y = this.group.position.y + 0.9, counts = [0, 0];
     this.people.forEach((p, i) => {
       if (p.hidden) return;
-      const at = this.ball.center.set(p.pose.pos.x, y + p.pose.pos.y, p.pose.pos.z);
-      if (!this.frustum.intersectsSphere(this.ball) || Math.hypot(at.x - c.x, at.z - c.z) < clear) return;
+      const at = this.ball.center.set(p.pose.pos.x + (p.shove?.x ?? 0), y + p.pose.pos.y, p.pose.pos.z + (p.shove?.z ?? 0));
+      if (!this.frustum.intersectsSphere(this.ball) || (i !== but && Math.hypot(at.x - c.x, at.z - c.z) < clear)) return;
       const l = at.distanceToSquared(c) < NEAR * NEAR ? 0 : 1;
       this.lods[l].pid.array[counts[l]++] = i;
     });

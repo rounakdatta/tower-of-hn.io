@@ -121,14 +121,17 @@ test('3,000 people are placed in well under a frame budget\'s worth of a second'
 
 test('set down on somebody, you stand just beside them, on your own side; on nobody, exactly where you were going', () => {
   const them = { x: 1, z: 1, r: 0.34 }, near = (p: { x: number; z: number }, q: { x: number; z: number }) => assert.ok(Math.hypot(p.x - q.x, p.z - q.z) < 1e-9, JSON.stringify([p, q]));
-  near(standing({ x: 1.2, z: 1 }, [them], 6, { x: 0, z: 0 }), { x: 1.39, z: 1 });
-  near(standing({ x: 1, z: 1 }, [them], 6, { x: 1, z: 5 }), { x: 1, z: 1.39 });
-  near(standing({ x: 3, z: 1 }, [them], 6, { x: 0, z: 0 }), { x: 3, z: 1 });
-  near(standing({ x: 9, z: 0 }, [], 6, { x: 0, z: 0 }), { x: 6, z: 0 });
+  near(standing({ x: 1.2, z: 1 }, () => [them], 6, { x: 0, z: 0 }), { x: 1.39, z: 1 });
+  near(standing({ x: 1, z: 1 }, () => [them], 6, { x: 1, z: 5 }), { x: 1, z: 1.39 });
+  near(standing({ x: 3, z: 1 }, () => [them], 6, { x: 0, z: 0 }), { x: 3, z: 1 });
+  near(standing({ x: 9, z: 0 }, () => [], 6, { x: 0, z: 0 }), { x: 6, z: 0 });
   // (with room to spare: further from them, and from someone you'd only just have squeezed past)
-  near(standing({ x: 1.2, z: 1 }, [them], 6, { x: 0, z: 0 }, 0.2), { x: 1.59, z: 1 });
-  near(standing({ x: 1.4, z: 1 }, [them], 6, { x: 0, z: 0 }), { x: 1.4, z: 1 });
-  near(standing({ x: 1.4, z: 1 }, [them], 6, { x: 0, z: 0 }, 0.2), { x: 1.59, z: 1 });
+  near(standing({ x: 1.2, z: 1 }, () => [them], 6, { x: 0, z: 0 }, 0.2), { x: 1.59, z: 1 });
+  near(standing({ x: 1.4, z: 1 }, () => [them], 6, { x: 0, z: 0 }), { x: 1.4, z: 1 });
+  near(standing({ x: 1.4, z: 1 }, () => [them], 6, { x: 0, z: 0 }, 0.2), { x: 1.59, z: 1 });
+  // (tapped far out past the glass, with somebody standing at it just there: they're in the way, though not of the tap)
+  const byGlass = { x: 6, z: 0, r: 0.34 }, q = standing({ x: 15, z: 0 }, (at) => [byGlass].filter((o) => Math.hypot(o.x - at.x, o.z - at.z) < 5), 6, { x: 0, z: 0 });
+  assert.ok(Math.hypot(q.x - 6, q.z) >= 0.34 && Math.hypot(q.x, q.z) < 6.02, JSON.stringify(q));
 });
 
 for (const room of [0, 0.2]) test(`set down in a crowd${room ? ', with room to spare' : ''}, you're in nobody, and no further off than the nearest gap; packed solid, it's the clearest place about`, () => {
@@ -139,7 +142,7 @@ for (const room of [0, 0.2]) test(`set down in a crowd${room ? ', with room to s
     const r = rng(seed * 7919), solid = seed % 3 === 0, mid = { x: (r() - 0.5) * 9, z: (r() - 0.5) * 6 }, obs: { x: number; z: number; r: number }[] = [];
     if (solid) for (let i = -8; i <= 8; i++) for (let j = -8; j <= 8; j++) obs.push({ x: i * 0.45 + (r() - 0.5) * 0.08, z: j * 0.45 + (r() - 0.5) * 0.08, r: 0.34 });
     else for (let n = 20 + r() * 60, spread = 1 + r() * 1.6; n > 0; n--) { const a = r() * 2 * Math.PI, d = Math.sqrt(r()) * spread; obs.push({ x: mid.x + Math.cos(a) * d, z: mid.z + Math.sin(a) * d, r: 0.34 }); }
-    const on = obs[solid ? obs.length >> 1 : 0], q = standing(on, obs, rim, { x: 0, z: 0 }, room);
+    const on = obs[solid ? obs.length >> 1 : 0], q = standing(on, () => obs, rim, { x: 0, z: 0 }, room);
     /** how far into somebody (or past the glass) a place is */
     const into = (x: number, z: number) => { let m = Math.hypot(x, z) - rim - 0.02; for (const o of obs) m = Math.max(m, o.r + room - Math.hypot(x - o.x, z - o.z)); return m; };
     // every place within reach, looked at one by one

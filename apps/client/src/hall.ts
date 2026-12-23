@@ -180,13 +180,14 @@ export function frontPlaces(R: number, t: HallTable, others: HallTable[], keep: 
   return out;
 }
 
-/** Where somebody can stand, as near `p` as can be: within `rim` of the middle, and clear of everything in `obs` (people,
+/** Where somebody can stand, as near `p` as can be: within `rim` of the middle, and clear of everything `near` there (people,
  *  tables), with `room` to spare (m). Packed too tight for that, the clearest place within 3 m, near before far: a metre
  *  further has to be 10 cm clearer. `from`: which side to come out on, dead in the middle of something. */
-export function standing(p: { x: number; z: number }, obs: readonly Keep[], rim: number, from: { x: number; z: number }, room = 0): { x: number; z: number } {
+export function standing(p: { x: number; z: number }, near: (at: { x: number; z: number }) => readonly Keep[], rim: number, from: { x: number; z: number }, room = 0): { x: number; z: number } {
   const inside = (x: number, z: number) => { const r = Math.hypot(x, z), k = r > rim ? rim / r : 1; return { x: x * k, z: z * k }; };
+  // (a tap on the glass is a point out over the city: what's in the way is what's in the way at the glass)
+  const at = inside(p.x, p.z), obs = near(at);
   const into = (q: { x: number; z: number }) => { let m = Math.max(0, Math.hypot(q.x, q.z) - rim - 0.01); for (const o of obs) m = Math.max(m, o.r + room - Math.hypot(q.x - o.x, q.z - o.z)); return m; };
-  const at = inside(p.x, p.z);
   // straight out of whoever it is (nearly always all it takes)
   let q = at;
   for (const o of obs) {

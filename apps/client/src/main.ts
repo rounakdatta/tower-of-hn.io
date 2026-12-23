@@ -896,13 +896,13 @@ map.onPick = (s) => walkToTable(s);
 map.onWalk = (x, z) => {
   const p = new THREE.Vector3(x, 0, z);
   if (walk.enabled) { chose = ui.chosen = true; walk.goTo(p); }
-  else if (walk.led()) { chose = ui.chosen = true; floorLand(p, Math.atan2(x - camera.position.x, z - camera.position.z)); }
+  else if (mode === 'floor' && !scrubber.scrubbing) { chose = ui.chosen = true; floorLand(p, Math.atan2(x - camera.position.x, z - camera.position.z)); }
 };
 /** Go up to a table (from its sign, the map, or a tap on it), beside it and facing it: on foot if it's close by, over the
  *  hall if it's far (a stroll across a big one took thirteen seconds) or if that's where the camera is. */
 function walkToTable(s: TableSpot) {
   if (s.bar) { sit(s, true); return; }
-  if (mode !== 'floor' || (!walk.enabled && !follow)) return;
+  if (mode !== 'floor' || scrubber.scrubbing) return;      // (getting up, or on the way to another: this one instead)
   chose = ui.chosen = true;
   const from = walk.enabled ? walk.pos : camera.position, p = standAt(s, from), look = facing(s, 1.3);
   if (walk.enabled && !(building && Math.hypot(p.x - from.x, p.z - from.z) > STROLL)) walk.goTo(p, Math.atan2(look.x - p.x, look.z - p.z));
@@ -1619,7 +1619,7 @@ function pictureOf(name: string) {
   else if (a >= 0 && audience.present(a)) { audience.headAt(a, at); at.y += roomY; yaw = audience.places[a].facing + audience.headTurn(a, clock).yaw; }
   else return null;
   // (who is drawn, and how finely, is worked out for the lens that's looking: this one, and then ours again)
-  return portrait.take(at, yaw, (lens, clear) => { crowd.view(lens, clear); if (a >= 0) { audience.resort(); audience.update(lens, clock, 0, clear); audience.resort(); } });
+  return portrait.take(at, yaw, (lens, clear) => { crowd.view(lens, clear, i); if (a >= 0) { audience.resort(); audience.update(lens, clock, 0, clear); audience.resort(); } });
 }
 const profiles = new Map<string, Promise<unknown>>();
 function showProfile(name: string, prefer?: number) {

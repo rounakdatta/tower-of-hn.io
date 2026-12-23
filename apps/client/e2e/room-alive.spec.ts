@@ -4,7 +4,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { PLAY, step, call, enter, floor, drag, look, until, type W } from './room/drive.ts';
+import { PLAY, step, call, enter, floor, drag, look, onMap, until, type W } from './room/drive.ts';
 
 type T = Record<string, (...a: any[]) => any>;
 interface Other { name: string; far: number; home: number; seated: boolean; company: number }
@@ -302,6 +302,15 @@ test('someone\'s card has a photo of them, taken where they are, and taking it c
   await expect(page.locator('#profile .ava canvas')).toHaveCount(0);
 });
 
+/** How much of the photo on the card that's open is the whites of somebody's eyes (pixels). There are none on the side of a
+ *  head, or on the back of the one in between. */
+const whites = (page: Page) => page.locator('#profile .ava canvas').evaluate((c: HTMLCanvasElement) => {
+  const d = c.getContext('2d')!.getImageData(c.width * 0.24, c.height * 0.34, c.width * 0.56, c.height * 0.18).data;
+  let n = 0;
+  for (let i = 0; i < d.length; i += 4) { const hi = Math.max(d[i], d[i + 1], d[i + 2]), lo = Math.min(d[i], d[i + 1], d[i + 2]); if (lo > 125 && hi - lo < 45) n++; }
+  return n;
+});
+
 test('a photo is of someone\'s own face, eyes open: while a gasp turns every head, and with people standing in front of them', async ({ page }) => {
   await enter(page, 'onepassword', '&narrate&t=3h&force=angry');
   const gasp = await until(page, 'a gasp', (t) => { const [x, z, at, kind] = t.audienceState().react; return kind === 3 && t.clock() - at > 0 && t.clock() - at < 1 ? { x, z, at } : null; });
@@ -314,16 +323,8 @@ test('a photo is of someone\'s own face, eyes open: while a gasp turns every hea
   const unseen: string[] = [];
   const take = async (name: string, when: string) => {
     await call(page, 'profile', name);
-    const photo = page.locator('#profile .ava canvas');
-    await expect(photo).toBeVisible();
-    // the whites of the eyes: there are none on the side of a head, or on the back of the one in between
-    const whites = await photo.evaluate((c: HTMLCanvasElement) => {
-      const d = c.getContext('2d')!.getImageData(c.width * 0.24, c.height * 0.34, c.width * 0.56, c.height * 0.18).data;
-      let n = 0;
-      for (let i = 0; i < d.length; i += 4) { const hi = Math.max(d[i], d[i + 1], d[i + 2]), lo = Math.min(d[i], d[i + 1], d[i + 2]); if (lo > 125 && hi - lo < 45) n++; }
-      return n;
-    });
-    if (whites < 40) unseen.push(`${name}, ${when}`);
+    await expect(page.locator('#profile .ava canvas')).toBeVisible();
+    if (await whites(page) < 40) unseen.push(`${name}, ${when}`);
     await page.locator('#profile .x').click();
   };
   // their heads leave their own talk for the floor's speaker as it reaches them
@@ -333,6 +334,18 @@ test('a photo is of someone\'s own face, eyes open: while a gasp turns every hea
   await step(page, 120);
   for (const { name } of standing.slice(0, 14)) await take(name, 'in a crowd');
   expect(unseen, 'photos without a pair of eyes in them').toEqual([]);
+});
+
+test('whoever leans right back from the lens is still in their own photo', async ({ page }) => {
+  await enter(page, 'onepassword', '&narrate&t=3h');
+  // (somebody on their feet: there's more of them to lean)
+  const who = await until(page, 'somebody standing, acting', (t) => { const on = new Set(t.acting().map((a: { name: string }) => a.name)); return t.scene().people.find((p: { name: string; seated: boolean; stand: number }) => on.has(p.name) && (!p.seated || p.stand > 0.95))?.name as string | undefined; });
+  for (const lean of [0, -1]) {
+    await page.evaluate(([who, lean]) => { const t = (window as unknown as { __tohn: T }).__tohn; t.look(who).expr.lean = lean; t.frame(1 / 60, false); t.profile(who); }, [who, lean] as const);
+    await expect(page.locator('#profile .ava canvas')).toBeVisible();
+    expect(await whites(page), `${who}, leaning ${lean ? 'back' : 'neither way'}: their eyes`).toBeGreaterThan(40);
+    await page.locator('#profile .x').click();
+  }
 });
 
 test('no table\'s sign lies across the map, whichever way you look', async ({ page }) => {
@@ -356,6 +369,24 @@ test('no table\'s sign lies across the map, whichever way you look', async ({ pa
   }
   expect(up, 'signs there were').toBeGreaterThan(20);
   if (!test.info().project.use.hasTouch) expect(waited, 'and tables right behind the map (a phone held upright has none that high)').toBeGreaterThan(0);
+});
+
+test('the line\'s card and the button to sit down are never in each other\'s way', async ({ page }) => {
+  const touch = !!test.info().project.use.hasTouch;
+  test.skip(touch, 'a finger on the line stops the follow, and the button goes with it');
+  await enter(page, 'onepassword', '&narrate&t=3h');
+  const seat = page.locator('#sitdown'), card = page.locator('.tl-card'), alpha = (l: typeof seat) => l.evaluate((e) => +getComputedStyle(e).opacity);
+  await until(page, 'a seat offered', () => !!document.querySelector('#sitdown.show'));
+  await page.mouse.move(640, 300);
+  await expect.poll(() => alpha(seat), { message: 'there to be pressed' }).toBe(1);
+  const line = (await page.locator('#timeline .tl-track').boundingBox())!;
+  await page.mouse.move(line.x + line.width / 2, line.y - 4); await step(page, 4);
+  await expect.poll(() => alpha(card), { message: 'the line, held, says what was going on then' }).toBe(1);
+  await expect.poll(() => alpha(seat), { message: 'and nothing lies over it' }).toBe(0);
+  const a = (await card.boundingBox())!, b = (await seat.boundingBox())!;
+  expect(a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height, 'they want the same place').toBe(true);
+  await page.mouse.move(640, 300); await step(page, 4);
+  await expect.poll(() => alpha(seat), { message: 'back once the line is let go' }).toBe(1);
 });
 
 test('Escape closes an open card, and only that: you\'re still on the floor', async ({ page }) => {
@@ -415,6 +446,25 @@ test('on your feet you\'re never inside anybody, whichever table you get up from
     await expect(page.locator('#sitdown'), 'with the way back down').toHaveClass(/show/);
   }
   expect(behind, 'there was somebody to get up behind').toBeGreaterThan(6);
+});
+
+test('a table pressed on the map is where you go, though you\'re still getting up from another, or on your way over to one', async ({ page }) => {
+  await enter(page, 'onepassword', '&narrate&t=2h');
+  const tables = await call<{ x: number; z: number }[]>(page, 'tables');
+  const busy = async () => (await call<{ busy: boolean }>(page, 'floorView')).busy;
+  /** pressed in the middle of `what`: that's where you end up */
+  const press = async (k: number, what: string) => {
+    expect(await busy(), what).toBe(true);
+    await onMap(page, tables[k]); await step(page, 130);
+    const w = await call<{ x: number; z: number }>(page, 'where');
+    expect(await busy()).toBe(false);
+    expect(Math.hypot(w.x - tables[k].x, w.z - tables[k].z), `${what}, table ${k} pressed: beside it`).toBeLessThan(3);
+  };
+  await call(page, 'sit', 1); await step(page, 60);
+  await call(page, 'standUp'); await step(page, 8);
+  await press(9, 'getting up');
+  await onMap(page, tables[1]); await step(page, 12);
+  await press(14, 'on the way over to another');
 });
 
 test('whoever is speaking is seen to: their face to the lens, their mouth moving, the caption clear of every face; on foot and at a table', async ({ page }) => {

@@ -4,7 +4,7 @@
 // one frame, laughter over somebody else), and none of it shows in a test that does one thing at a time. Stepped by hand
 // on the 1Password floor (356 people).
 import { test, expect, type Page } from '@playwright/test';
-import { PLAY, step, until, call, enter, floor, drag, type W } from './room/drive.ts';
+import { PLAY, step, until, call, enter, floor, drag, onMap, type W } from './room/drive.ts';
 
 type T = Record<string, (...a: any[]) => any>;
 interface View { cam: [number, number]; busy: boolean; following: boolean }
@@ -146,21 +146,12 @@ test('taking the camera where somebody stands sets you down beside them, and not
 test('the map takes you there while the camera is following, too', async ({ page }) => {
   await enter(page, 'onepassword', '&narrate&t=1h');
   await until(page, 'the camera at a table', (t) => { const v = t.floorView(); return v.following && !v.busy && Math.hypot(v.cam[0], v.cam[1]) > 6; });
-  const { tables } = await call<{ tables: number[][] }>(page, 'plan'), { R } = await floor(page), phone = !!test.info().project.use.hasTouch;
+  const { tables } = await call<{ tables: number[][] }>(page, 'plan'), { R } = await floor(page);
   // the emptiest place in the hall: a tap near a table goes to the table
   const to = { x: 0, z: 0, clear: 0 };
   for (let x = -R; x < R; x += 0.5) for (let z = -R; z < R; z += 0.5) { const clear = Math.min(R - 3 - Math.hypot(x, z), ...tables.map(([a, b, r]) => Math.hypot(a - x, b - z) - r)); if (clear > to.clear) Object.assign(to, { x, z, clear }); }
   expect(to.clear).toBeGreaterThan(1.5);
-  const map = page.locator('#map'), press = async () => {
-    // (which way is up on it is which way you're looking)
-    const b = (await map.boundingBox())!, { cam, target } = await call<{ cam: number[]; target: number[] }>(page, 'scene'), yaw = Math.atan2(target[0] - cam[0], target[2] - cam[2]), c = Math.cos(yaw), n = Math.sin(yaw), k = (b.width / 2 - 5) / R;
-    const x = b.x + b.width / 2 + (to.z * n - to.x * c) * k, y = b.y + b.height / 2 - (to.x * n + to.z * c) * k;
-    if (phone) await page.touchscreen.tap(x, y); else await page.mouse.click(x, y);
-    await step(page, 1);
-  };
-  await press();
-  if (phone) { await page.waitForTimeout(500); await step(page, 4); await press(); }   // (a phone's opens big first)
-  await step(page, 110, 1 / 20);
+  await onMap(page, to); await step(page, 110, 1 / 20);
   const v = await view(page);
   expect(v.following, 'on your own feet').toBe(false);
   expect(Math.hypot(v.cam[0] - to.x, v.cam[1] - to.z), 'there').toBeLessThan(1.5);

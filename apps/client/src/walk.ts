@@ -145,7 +145,7 @@ export class WalkCam {
 
   /** where you can stand, nearest p: inside the room, beside whatever is in the way, with `room` to spare (m) if there is any */
   near(p: THREE.Vector3, room = 0) {
-    const { x, z } = standing(p, this.obstacles(p), ROOM.R - 0.6, this.pos, room);
+    const { x, z } = standing(p, this.obstacles, ROOM.R - 0.6, this.pos, room);
     return new THREE.Vector3(x, 0, z);
   }
   /** Walk to p (inside the room, never into a table or a person), round whatever is in between, then face `face`. */
