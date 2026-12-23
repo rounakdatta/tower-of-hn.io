@@ -4,8 +4,8 @@
 towerd (beside the data) plans what to voice; runners on any node voice it. A runner claims one comment at a time over
 towerd's internal port (a long poll), voices it with Kokoro in a voice that belongs to that person forever (a
 deterministic blend of two built-in voices), one clip per sentence-chunk (<= ~12 s) so playback can start after the
-first sentence (a quote of the parent is voiced by the parent), and sends each clip (Ogg Opus, with per-clip loudness
-and mouth-shape tracks at 30 fps) the moment it's made: towerd writes it, and the floor hears of it at once.
+first sentence (a quote of the parent is voiced by the parent), and sends each clip (Ogg Opus, with its loudness at 30
+fps and every sound it says as the model timed it) the moment it's made: towerd writes it, and the floor hears of it at once.
 While voicing it beats once a second; if someone is waiting on something more urgent that nobody else can take,
 towerd says yield and it gives way mid-clip (the comment resumes later from its last clip, in the same voice).
 
@@ -30,6 +30,11 @@ CUES = ["question", "uncertain", "joke", "sarcasm", "frustrated", "insult", "pra
 SPEECH_PACE = float(os.environ.get("PACE", "1.12"))   # everyone talks a little brisker than Kokoro's default
 SPEED = {"excited": 1.07, "joyful": 1.04, "angry": 1.05, "nervous": 1.08, "surprised": 1.04,
          "contemplative": 0.95, "sad": 0.93, "tender": 0.95, "stern": 0.99, "mundane": 1.0}
+# How a feeling moves the voice, at full intensity: how far its pitch ranges round the speaker's own mean (1: as the model
+# would), how much higher or lower it sits (semitones), and the silence after a sentence and after a clause (seconds)
+ACT = {"angry": (1.32, 1.0, 0.13, 0.05), "excited": (1.32, 1.5, 0.13, 0.05), "joyful": (1.28, 1.1, 0.16, 0.07),
+       "surprised": (1.4, 1.5, 0.18, 0.07), "nervous": (0.92, 0.9, 0.14, 0.06), "contemplative": (0.9, -0.5, 0.34, 0.16),
+       "sad": (0.7, -1.1, 0.36, 0.16), "tender": (0.85, -0.5, 0.28, 0.12), "stern": (0.94, -0.5, 0.22, 0.09), "mundane": (1.0, 0.0, 0.18, 0.08)}
 FEMALE = ["af_alloy", "af_aoede", "af_bella", "af_heart", "af_jessica", "af_kore", "af_nicole", "af_nova", "af_river",
           "af_sarah", "af_sky", "bf_alice", "bf_emma", "bf_isabella", "bf_lily"]
 MALE = ["am_adam", "am_echo", "am_eric", "am_fenrir", "am_liam", "am_michael", "am_onyx", "am_puck",
@@ -256,24 +261,93 @@ def plan_clips(job):
     return [c for c in clips if c[0].strip()]
 
 
+MARKS = re.compile(r"[.,;:!?…](?:\s*[.,;:!?…])+")
+
+
+def breaths(text):
+    """A run of marks is one breath: `...` trails off, `?!` asks. (The silence after a mark is topped up once per mark: a
+    `...` left as it is would stop for three sentences' worth.)"""
+    def one(m):
+        run = m.group()
+        return next((c for c in "?!" if c in run), "…" if "…" in run or run.count(".") > 1 else run[-1])
+    return MARKS.sub(one, text)
+
+
+def acting(emotion, intensity, cues, own=True):
+    """How a clip is said: (reach, lift as a ratio, pause after a sentence, after a clause). A mild feeling moves the voice
+    about half as far as a strong one; dry sarcasm sits low and flat; someone quoted is read plainly."""
+    reach, lift, sentence, clause = ACT.get(emotion, ACT["mundane"])
+    if "sarcasm" in cues and emotion not in ("angry", "joyful"):
+        reach, lift = 0.74, -0.9
+    k = min(1.0, 0.45 + 0.8 * intensity) if own else 0.0
+    return 1 + (reach - 1) * k, 2 ** (lift * k / 12), sentence, clause
+
+
+# Kokoro, opened up: how long it made each sound comes out, and its pitch curve can be shaped on the way through. The ONNX
+# file is edited as bytes, in memory (no onnx package, no second copy of the model on disk or in the image): protobuf merges
+# a repeated embedded message, so what's new in the graph is simply appended to it.
+PITCH = b"/encoder/Reshape_output_0_QuantizeInput_quantized"      # the pitch the decoder reads: 8 bits, 2.03 Hz a step, 5 is 0 Hz
+
+
+def pb(n, v):
+    """One protobuf field: a number, or bytes (a string, an embedded message)."""
+    def varint(x):
+        out = b""
+        while x > 127:
+            out, x = out + bytes([x & 127 | 128]), x >> 7
+        return out + bytes([x])
+    return varint(n << 3) + varint(v) if isinstance(v, int) else varint(n << 3 | 2) + varint(len(v)) + v
+
+
+def opened(model):
+    """The model with one more output, `duration` (kokoro-onnx turns it into timings), and two more inputs: `reach` widens or
+    narrows the pitch round its mean over the voiced frames, `lift` multiplies it. At 1 and 1 it says exactly what it always
+    said. None for a model these names aren't in: it's used as it is."""
+    out = lambda name: b"\x12" + bytes([len(name)]) + name
+    own = PITCH[:-1] + b"_"                      # the model's own curve, renamed: the shaped one goes on under its name
+    if model.count(out(PITCH)) != 1 or model.count(out(b"/encoder/Clip_output_0")) != 1:
+        return None
+    node = lambda op, ins, to, *cast: pb(1, b"".join(pb(1, i) for i in ins) + pb(2, to) + pb(3, b"act/" + to) + pb(4, op)
+                                         + b"".join(pb(5, pb(1, b"to") + pb(3, t) + pb(20, 2)) for t in cast))
+    const = lambda name, v: pb(5, pb(1, 1) + pb(2, 1) + pb(8, name) + pb(9, struct.pack("<f", v)))
+    FLOAT, UINT8 = 1, 2
+    graph = [const(b"a0", 5.0), const(b"a50", 30.0), const(b"a1", 1.0), const(b"a255", 255.0),
+             node(b"Cast", [own], b"q", FLOAT), node(b"Greater", [b"q", b"a50"], b"voiced"), node(b"Cast", [b"voiced"], b"v", FLOAT),
+             node(b"Mul", [b"q", b"v"], b"qv"), node(b"ReduceSum", [b"qv"], b"sum"), node(b"ReduceSum", [b"v"], b"n"),
+             node(b"Max", [b"n", b"a1"], b"n1"), node(b"Div", [b"sum", b"n1"], b"mean"),
+             node(b"Sub", [b"q", b"mean"], b"off"), node(b"Mul", [b"off", b"reach"], b"wide"), node(b"Add", [b"wide", b"mean"], b"w"),
+             node(b"Sub", [b"w", b"a0"], b"hz"), node(b"Mul", [b"hz", b"lift"], b"up"), node(b"Add", [b"up", b"a0"], b"said"),
+             node(b"Where", [b"voiced", b"said", b"q"], b"p"), node(b"Round", [b"p"], b"pr"), node(b"Clip", [b"pr", b"a0", b"a255"], b"pc"),
+             node(b"Cast", [b"pc"], PITCH, UINT8), node(b"Identity", [b"/encoder/Clip_output_0"], b"duration"),
+             *(pb(11, pb(1, name) + pb(2, pb(1, pb(1, FLOAT) + pb(2, pb(1, pb(1, 1)))))) for name in (b"reach", b"lift")),
+             pb(12, pb(1, b"duration"))]
+    return model.replace(out(PITCH), out(own)) + pb(7, b"".join(graph))
+
+
+TICKS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_"
+
+
+def sounds(timings):
+    """What a clip says, sound by sound: each phoneme and how long it lasts, in hundredths of a second (one character of
+    TICKS; a longer one is said twice), `_` for silence. Faces, blinks, nods and captions are worked out from it."""
+    out, at = [], 0
+    def add(sound, n):
+        while n > 0:
+            out.append(sound + TICKS[min(n, 63)])
+            n -= 63
+    for t in timings:
+        start, end = max(at, round(t.start * 100)), round(t.end * 100)
+        add("_", start - at)
+        add(t.phoneme, end - start)
+        at = max(start, end)
+    return "".join(out)
+
+
 def envelope(a, sr):
     hop = sr // FPS
     n = max(1, len(a) // hop)
     rms = np.sqrt(np.mean(a[: n * hop].reshape(n, hop) ** 2, axis=1) + 1e-9)
     return np.clip((20 * np.log10(rms) + 50) / 38, 0, 1)
-
-
-def shape_track(text, env):
-    """Mouth roundness (+) vs width (-) per frame: vowels spread over the voiced frames."""
-    vowels = [c for c in text.lower() if c in "aeiouwy"]
-    voiced = np.where(env > 0.25)[0]
-    out = np.zeros(len(env))
-    if len(vowels) and len(voiced):
-        val = {"o": 1.0, "u": 1.0, "w": 0.8, "e": -0.7, "i": -1.0, "y": -0.8, "a": 0.0}
-        idx = np.linspace(0, len(vowels) - 1, len(voiced)).round().astype(int)
-        out[voiced] = [val[vowels[i]] for i in idx]
-        out = np.convolve(out, np.ones(3) / 3, mode="same")
-    return out
 
 
 class Interruptible:
@@ -283,9 +357,13 @@ class Interruptible:
 
     def __init__(self, sess, ort):
         self.sess, self.ort, self.opts, self.cancelled = sess, ort, None, False
+        self.reach = self.lift = 1.0             # how the next clip is said (acting)
+        self.acts = "reach" in {i.name for i in sess.get_inputs()}
 
     def run(self, names, feed, run_options=None):
         self.opts, self.cancelled = self.ort.RunOptions(), False
+        if self.acts:
+            feed = {**feed, "reach": np.array([self.reach], np.float32), "lift": np.array([self.lift], np.float32)}
         try:
             return self.sess.run(names, feed, run_options=self.opts)
         finally:
@@ -516,14 +594,15 @@ def voice_job(c, kokoro, voices, oai, conns, runner):
             if state["lost"] or state["yield"] or up.failed:
                 outcome = "lost" if state["lost"] else "yielded"
                 break
-            c0 = time.time()
+            c0, timings = time.time(), []
             try:
                 if oai:
                     audio, sr = oai.create(spoken, who, emotion)
                 else:
                     style, lang, pace, _ = voices.of(who)
                     speed = pace * SPEED.get(emotion, 1.0) * (0.97 if who != j["by"] else 1.0)
-                    audio, sr = kokoro.create(spoken, voice=style, speed=speed, lang=lang, sentence_pause=0.16, clause_pause=0.07)
+                    sess.reach, sess.lift, sentence, clause = acting(emotion, intensity, cues, who == j["by"])
+                    audio, sr, timings = kokoro.create_timed(breaths(spoken), voice=style, speed=speed, lang=lang, sentence_pause=sentence, clause_pause=clause)
             except Exception as e:  # noqa: BLE001
                 if sess is not None and sess.cancelled:  # towerd said give way (or it's no longer ours)
                     outcome = "lost" if state["lost"] else "yielded"
@@ -534,11 +613,10 @@ def voice_job(c, kokoro, voices, oai, conns, runner):
             audio = np.asarray(audio, dtype=np.float32)
             audio = audio / float(np.abs(audio).max() or 1) * 0.9
             ogg = encode(audio, sr)
-            env = envelope(audio, sr)
-            shp = shape_track(spoken, env)
             d = len(audio) / sr
+            # (shape: empty, for a page opened before `say`; it reads a missing frame as a neutral mouth)
             clips_out.append({"u": f"c/{j['id']}.{j['rev']}.{k}.ogg", "d": round(d, 3), "t": shown, "who": who,
-                              "env": [int(v * 255) for v in env], "shape": [int((v + 1) * 127.5) for v in shp]})
+                              "env": [int(v * 255) for v in envelope(audio, sr)], "shape": [], **({"say": sounds(timings)} if timings else {})})
             total += d
             part = k < len(plan) - 1
             meta = {"lease": lease, "runner": runner, "k": k, "audio_s": round(d, 3), "work_s": round(work, 3), "up_s": round(up.last, 3)}
@@ -604,11 +682,19 @@ def lane(n, cfg):
         so.intra_op_num_threads = cfg["threads"]
         so.inter_op_num_threads = 1
         so.add_session_config_entry("session.intra_op.allow_spinning", "0")   # idle threads sleep, not spin
-        kokoro = Kokoro.from_session(ort.InferenceSession(f"{models}/{model}", so, providers=providers), f"{models}/voices-v1.0.bin")
+        path = f"{models}/{model}"
+        with open(path, "rb") as f:
+            whole = opened(f.read())
+        session = ort.InferenceSession(whole or path, so, providers=providers)
+        session._model_path, session._model_bytes = path, None    # (it would keep the file's bytes for life: 180 MB a lane)
+        session.disable_fallback()                                # (a GPU that fails must not quietly reload the file as it was)
+        del whole
+        kokoro = Kokoro.from_session(session, f"{models}/voices-v1.0.bin")
         kokoro.sess = Interruptible(kokoro.sess, ort)
         voices = Voices(kokoro)
     runner = f"{cfg['node']}/{socket.gethostname()}/{n}"
-    print(json.dumps({"lane": runner, "ready": True, "threads": cfg["threads"], "engine": cfg["engine"]}), flush=True)
+    print(json.dumps({"lane": runner, "ready": True, "threads": cfg["threads"], "engine": cfg["engine"],
+                      "acts": bool(kokoro and kokoro.sess.acts), "timed": bool(kokoro and kokoro.has_timings)}), flush=True)
 
     def work():
         try:

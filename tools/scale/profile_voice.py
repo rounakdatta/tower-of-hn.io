@@ -45,13 +45,13 @@ def stage_times(text, who='pg'):
     # the model, alone, on that one batch (kokoro_onnx's own _infer: tokens + the style row for its length)
     toks = k.tokenizer.tokenize(ph)
     t0 = time.perf_counter(); k._infer(toks, k._style_for(style, len(toks)), pace); out['model_ms'] = (time.perf_counter() - t0) * 1000
-    # the whole of kokoro.create, as the worker calls it
+    # the whole of kokoro.create_timed, as the worker calls it
     t0 = time.perf_counter()
-    audio, sr = k.create(text, voice=style, speed=pace, lang=lang, sentence_pause=0.16, clause_pause=0.07)
+    audio, sr, timings = k.create_timed(text, voice=style, speed=pace, lang=lang, sentence_pause=0.18, clause_pause=0.08)
     out['create_ms'] = (time.perf_counter() - t0) * 1000
     t0 = time.perf_counter(); audio = np.asarray(audio, dtype=np.float32); audio = audio / float(np.abs(audio).max() or 1) * 0.9; out['normalise_ms'] = (time.perf_counter() - t0) * 1000
     t0 = time.perf_counter(); ogg = W.encode(audio, sr); out['opus_ms'] = (time.perf_counter() - t0) * 1000
-    t0 = time.perf_counter(); env = W.envelope(audio, sr); W.shape_track(text, env); out['tracks_ms'] = (time.perf_counter() - t0) * 1000
+    t0 = time.perf_counter(); W.envelope(audio, sr); W.sounds(timings); out['tracks_ms'] = (time.perf_counter() - t0) * 1000
     out['audio_s'] = len(audio) / sr
     out['ogg_bytes'] = len(ogg)
     out['phonemes'] = len(ph)

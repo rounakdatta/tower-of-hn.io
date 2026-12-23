@@ -31,6 +31,7 @@ jobs:
         run: |
           python3 -c "import ast; ast.parse(open('apps/voice-worker/worker.py').read())"
           python3 apps/voice-worker/test_config.py
+          python3 apps/voice-worker/test_say.py
 
   # Replying, end to end: the reply sheet against a local mock of Hacker News (nothing reaches the real HN), in
   # Chromium, Firefox and WebKit, on desktops, an iPhone and a Pixel (apps/client/e2e)
