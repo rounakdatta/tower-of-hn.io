@@ -1955,11 +1955,11 @@ const onScreen = (p: THREE.Vector3, out: Face) => {
   return true;
 };
 const picture = { x: 24, y: 0, w: 0, h: 0 };
-let captionCam = new THREE.Vector3();
+let cutsSeen = 0;
 function captionFrame(dt: number) {
   const l = mode === 'table' ? director.line : mode !== 'floor' ? null : building ? floorVoice.current() : mixer.focus ? mixer.speaking(mixer.focus) : null;
   if (l) ui.subs.said(l.clip, audio.now() - l.start);
-  const cut = captionCam.distanceToSquared(camera.position) > 0.09; captionCam.copy(camera.position);
+  const cut = rig.cuts !== cutsSeen; cutsSeen = rig.cuts;
   if (!l || l.who < 0 || !onScreen(crowd.headPos(l.who, faceAt), talker)) { ui.subs.place(null, faces, picture, dt, cut); return; }
   let n = 0;
   const face = (p: THREE.Vector3) => { const q = (faces[n] ??= { x: 0, y: 0, r: 0 }); if (onScreen(p, q) && q.r > innerHeight * 0.034) n++; };
@@ -2177,7 +2177,7 @@ if (recording) {
     floorSpeaking: () => { const l = floorVoice.current(); return l ? { by: l.turn.by, id: l.turn.id, table: l.spot.index, seated: l.who >= 0 ? !!crowd.people[l.who]?.pose.seated : null, at: l.who >= 0 ? { x: crowd.people[l.who].pose.pos.x, z: crowd.people[l.who].pose.pos.z } : null } : null; },
     floorHeld: () => floorVoice.held,
     /** (FLOOR_TIMELINE) the camera on foot: where it is (x, z), whether it's on its way somewhere, whether it's following */
-    floorView: () => ({ cam: [camera.position.x, camera.position.z], busy: rig.busy(clock), following: follow, misses: followMisses }),
+    floorView: () => ({ cam: [camera.position.x, camera.position.z], busy: rig.busy(clock), following: follow, misses: followMisses, cuts: rig.cuts }),
     /** where the camera would stand for `name` speaking at table k before they're in the room (x, z) */
     floorAim: (k: number, name: string) => { const sp = spots[k], u = sp?.table.turns.find((x) => x.by === name), c = u ? followAim(sp, -1, u, new THREE.Vector3()) : null; return c ? [c.x, c.z] : null; },
     /** the name cards that are out: whose, at which table, where, how far up */

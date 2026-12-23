@@ -609,6 +609,30 @@ test('words by a face go round it as the picture moves, never through it, and en
   check(await watch(80), 'at a table');
 });
 
+test('words being read at the bottom of the picture aren\'t snatched up by a face, however fast the camera is flying: only a cut, or the next line, moves them', async ({ page }) => {
+  test.skip(!!test.info().project.use.hasTouch, 'a picture with room for words by a face');
+  await page.goto(`/?record&manual&webgl&data=/fx/n800/live/&play=${PLAY}&narrate`);
+  await page.waitForFunction(() => (window as unknown as W).__ready === true);
+  await call(page, 'enter', 0);
+  // (from where you land: whoever is first starts while you're still coming down)
+  await until(page, 'landed', () => document.getElementById('card')!.classList.contains('go'), null, 30, 1 / 30); await named(page);
+  const got = await page.evaluate(async () => {
+    const t = (window as unknown as { __tohn: T }).__tohn, subs = document.getElementById('subs')!, got = { low: 0, snatched: [] as string[] };
+    let line = '', up = 0, spot = 0, cuts = 0;
+    for (let n = 0; n < 15 * 30; n++) {
+      t.frame(1 / 30, false);
+      if (n % 6 === 0) await new Promise((r) => setTimeout(r, 4));
+      const c = t.caption(), v = t.floorView(), key = t.saying() && subs.classList.contains('show') ? `${subs.textContent} ${c.line}` : '';
+      if (!key || key !== line) up = 0;
+      else if ((up += 1 / 30) > 0.8 && !spot) { got.low++; if (c.spot && v.cuts === cuts) got.snatched.push(`${(n / 30).toFixed(1)} s, ${up.toFixed(1)} s into a line`); }
+      line = key; spot = c.spot; cuts = v.cuts;
+    }
+    return got;
+  });
+  expect(got.low, 'frames of words being read down there').toBeGreaterThan(30);
+  expect(got.snatched).toEqual([]);
+});
+
 test('a quote: the name by a face is the name of whoever has that face; on foot they read it out, at the table the one quoted says it again', async ({ page }) => {
   // everyone is brief, and every answer starts with a line of what it answers, in that person's voice (as the server voices one)
   const answers = new Map(FLOOR.tables.flatMap((t) => t.turns.map((u) => [u.id, t.turns.find((x) => x.id === u.replyTo)?.by] as const)));

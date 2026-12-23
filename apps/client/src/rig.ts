@@ -17,12 +17,14 @@ export class Rig {
   private jolt = { amp: 0, t: 0, dur: 0 };
   /** a small physical jolt (someone slams the table): decays over `dur` seconds */
   shake(amp: number, dur: number) { this.jolt = { amp, t: 0, dur }; }
+  /** how many cuts there have been: what's drawn over the picture has to know a cut from a fast flight */
+  cuts = 0;
   constructor(public camera: THREE.PerspectiveCamera) {}
 
   // (a cut or a glide takes the camera from whatever flight it was on. It used not to: sit down while the camera was still
   // crossing the hall, and it finished that flight while your table's first shots went by unseen)
   cut(p: THREE.Vector3, t: THREE.Vector3, drift = 0.18) {
-    this.route = null;
+    this.route = null; this.cuts++;
     this.pos.copy(p); this.target.copy(t); this.dur = 0;
     this.fov = this.fovTarget;                           // (the lens with it: a close-up used to begin as a wide, and zoom in)
     this.drift.copy(t).sub(p).normalize().multiplyScalar(drift);   // dolly in slowly
