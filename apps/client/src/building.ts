@@ -275,13 +275,20 @@ function seatTable(plan: Plan, t: PlanTable, people: number[]) {
   }
 }
 
-/** the places at a table's front where whoever has the floor stands: a ring at its edge + FRONT (at a high one, right up to it) */
+/**
+ * The places at a table's front where whoever has the floor stands: at its edge + FRONT and between its chairs, never
+ * behind one (the head of whoever sits there was across the speaker's face, from everywhere the camera goes). The middle
+ * of each gap, and more to either side of it where the gap is wide. At a high table, all round it.
+ */
 export function frontOf(t: PlanTable): Spot[] {
-  const r = t.r + (t.tall ? PLAN.STAND : PLAN.FRONT), n = Math.max(6, Math.floor((TAU * r) / 0.7)), out: Spot[] = [];
-  for (let k = 0; k < n; k++) {
-    const a = (k / n) * TAU + 0.2, x = t.x + Math.cos(a) * r, z = t.z + Math.sin(a) * r;
-    out.push({ x, z, facing: Math.atan2(t.x - x, t.z - z) });
-  }
+  const r = t.r + PLAN.FRONT, apart = 0.7 / r, clear = 0.5 / r, out: Spot[] = [];
+  const at = (a: number) => { const x = t.x + Math.cos(a) * r, z = t.z + Math.sin(a) * r; out.push({ x, z, facing: Math.atan2(t.x - x, t.z - z) }); };
+  const chairs = t.tall ? [] : t.seats.map((s) => Math.atan2(s.z - t.z, s.x - t.x)).sort((a, b) => a - b);
+  if (!chairs.length) { const n = Math.max(6, Math.floor(TAU / apart)); for (let k = 0; k < n; k++) at((k / n) * TAU + 0.2); }
+  chairs.forEach((a, j) => {
+    const gap = (j + 1 < chairs.length ? chairs[j + 1] : chairs[0] + TAU) - a, side = Math.floor((gap / 2 - clear) / apart);
+    for (let k = -side; k <= side; k++) at(a + gap / 2 + k * apart);
+  });
   return out;
 }
 

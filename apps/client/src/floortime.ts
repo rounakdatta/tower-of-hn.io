@@ -296,15 +296,35 @@ export function floorText(c: FloorClock, t: number) {
   return `${sayIn(t)}, ${plural(f.people, 'person', 'people')}, ${plural(f.tables, 'table', 'tables')}, comment by ${f.by}`;
 }
 
+/** Some of the floor's comments, in the order written: a table's (its TableClock is one), or one person's. */
+export interface Strand {
+  /** indices into `comments` */
+  said: ArrayLike<number>;
+  /** their moments */
+  times: ArrayLike<number>;
+}
+/** Everything one person said on the floor, at whichever tables. Null: nobody by that name. */
+export function saidBy(c: FloorClock, name: string): Strand | null {
+  const p = c.byName.get(name);
+  if (p === undefined) return null;
+  const mine = c.comments.filter((x) => x.person === p);
+  return { said: Int32Array.from(mine, (x) => x.i), times: Float64Array.from(mine, (x) => x.at) };
+}
+/** The comment after comment i: on the whole floor, or of a strand. The floor's length: there's none. */
+export function saidAfter(c: FloorClock, i: number, only?: Strand | null): number {
+  if (!only) return Math.min(c.comments.length, i + 1);
+  for (let j = 0; j < only.said.length; j++) if (only.said[j] > i) return only.said[j];
+  return c.comments.length;
+}
+
 /** The comment `step` comments from the one at t (arrow keys: one; Shift: ten), clamped to the floor: its moment.
- *  `only`: just this table's comments (seated). */
-export function stepFloor(c: FloorClock, t: number, step: number, only?: number) {
-  if (only !== undefined) {
-    const tb = c.tables[only];
-    if (!tb.said.length) return t;
-    const k = countUpTo(tb.times, t) - 1;
-    const to = Math.max(0, Math.min(tb.said.length - 1, (k < 0 ? (step > 0 ? -1 : 0) : k) + step));
-    return tb.times[to];
+ *  `only`: just these comments (a table's, seated; one person's, hearing only them). */
+export function stepFloor(c: FloorClock, t: number, step: number, only?: Strand | null) {
+  if (only) {
+    if (!only.said.length) return t;
+    const k = countUpTo(only.times, t) - 1;
+    const to = Math.max(0, Math.min(only.said.length - 1, (k < 0 ? (step > 0 ? -1 : 0) : k) + step));
+    return only.times[to];
   }
   if (!c.comments.length) return t;
   const k = latest(c, t);
@@ -325,13 +345,12 @@ export function flowIn(c: FloorClock, n: number): { enters: Uint16Array; leaves:
   return { enters, leaves, max };
 }
 
-/** The moment a seat at table `only` would play from, for a moment t on the floor: its comment at t, or (before it
- *  opened) its first; the comment's index in `comments`. -1: the table has nothing to say. */
-export function seatFrom(c: FloorClock, only: number, t: number): number {
-  const tb = c.tables[only];
-  if (!tb.said.length) return -1;
-  const k = countUpTo(tb.times, t) - 1;
-  return tb.said[Math.max(0, k)];
+/** The comment a seat at a table would play from (or following one person would), for a moment t on the floor: its
+ *  comment at t, or (before it opened) its first; the comment's index in `comments`. -1: nothing was said there. */
+export function seatFrom(only: Strand, t: number): number {
+  if (!only.said.length) return -1;
+  const k = countUpTo(only.times, t) - 1;
+  return only.said[Math.max(0, k)];
 }
 
 /**

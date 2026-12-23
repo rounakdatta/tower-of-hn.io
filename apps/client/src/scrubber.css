@@ -50,6 +50,10 @@ body:is(.reply-open, .card-open) .tl * { pointer-events:none }
 .tl-band { position:absolute; top:-1px; height:calc(var(--hair) + 2px); background:#ffd2a8; opacity:.45; border-radius:2px; pointer-events:none; transition:opacity .2s }
 .tl-band[hidden] { display:none }
 .tl:is([data-state="open"], [data-state="drag"]) .tl-band { opacity:.7 }
+/* the one person being heard: a mark across the line at everything they said, at rest too */
+.tl-marks { position:absolute; left:0; right:0; top:calc(var(--hair) / 2 - 3px); height:6px; pointer-events:none }
+.tl-mark { position:absolute; left:0; top:0; width:100%; height:100%; display:block; overflow:visible }
+.tl-mark path { fill:var(--hn) }
 /* the rule the floor's line keeps where Hacker News says nothing (when people leave), under the card's words, once */
 .tl-note { margin-top:5px; font-size:11.5px; line-height:1.35; color:var(--mute); white-space:normal }
 .tl-note:empty { display:none }

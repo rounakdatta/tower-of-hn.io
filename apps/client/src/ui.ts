@@ -140,7 +140,7 @@ export class UI {
    * one-line summary of what they talk about with a few interests (written by AI from their public comments, and
    * labelled so), their own bio, and what they've said on this floor. `refresh`: the summary arrived for an open card.
    */
-  profile(p: { name: string; said: number; tables: number; go?: () => void; reply?: () => void; data: null | { karma?: number; created?: number; about?: string; brief?: string; interests?: string[]; role?: string } } | null, refresh = false) {
+  profile(p: { name: string; said: number; tables: number; go?: () => void; hear?: () => void; reply?: () => void; data: null | { karma?: number; created?: number; about?: string; brief?: string; interests?: string[]; role?: string } } | null, refresh = false) {
     const el = $('profile');
     if (!p) { el.classList.remove('show'); el.dataset.name = ''; document.body.classList.remove('card-open'); return; }
     if (refresh && el.dataset.name !== p.name) return;          // they closed it, or opened someone else's
@@ -157,17 +157,27 @@ export class UI {
     el.innerHTML = `<button class="x" type="button" aria-label="Close">×</button>
       <div class="who">${avatar(p.name)}<div><h2>${esc(p.name)}</h2>${d?.role ? `<div class="role">${esc(d.role)}</div>` : ''}<div class="meta">${esc(meta)}</div></div></div>
       ${brief}${about}
-      <div class="foot">${p.go ? `<button class="hear" type="button">Hear them at their table →</button>` : `<span class="here">${esc(here)}</span>`}<span class="acts">${p.reply ? `<button class="answer" type="button">Reply</button>` : ''}<a href="https://news.ycombinator.com/user?id=${encodeURIComponent(p.name)}" target="_blank" rel="noopener">On Hacker News ↗</a></span></div>`;
+      <div class="foot">${p.hear ? `<button class="hear" type="button">${p.said === 1 ? 'Hear their comment' : `Hear all ${p.said} comments`} →</button>` : p.go ? `<button class="hear" type="button">Hear them at their table →</button>` : `<span class="here">${esc(here)}</span>`}<span class="acts">${p.reply ? `<button class="answer" type="button">Reply</button>` : ''}<a href="https://news.ycombinator.com/user?id=${encodeURIComponent(p.name)}" target="_blank" rel="noopener">On Hacker News ↗</a></span></div>`;
     const answer = el.querySelector('.answer') as HTMLElement | null;
     if (answer && p.reply) { const r = p.reply; answer.onclick = (e) => { e.stopPropagation(); this.profile(null); r(); }; }
     const hear = el.querySelector('.hear') as HTMLElement | null;
-    if (hear && p.go) { const go = p.go; hear.onclick = (e) => { e.stopPropagation(); this.profile(null); go(); }; }
+    if (hear && (p.hear || p.go)) { const go = (p.hear ?? p.go)!; hear.onclick = (e) => { e.stopPropagation(); this.profile(null); go(); }; }
     (el.querySelector('.x') as HTMLElement).onclick = () => this.profile(null);
     el.classList.add('show');
   }
 
+  private header: { rank: number; title: string; id: number; url?: string } | null = null;
+  /** Hearing one person: the bar says whom, and how far through, and its button is the way back to everyone (null) */
+  hearing(p: { name: string; at: number; of: number } | null) {
+    const back = $('back');
+    back.textContent = p ? 'Everyone' : 'Back';
+    if (p) back.setAttribute('aria-label', 'Hear everyone again'); else back.removeAttribute('aria-label');
+    if (p) $('ftitle').innerHTML = `<span class="only">Only</span> ${esc(p.name)} <span class="nth">${p.at} of ${p.of}</span>`;
+    else if (this.header) this.floorHeader(this.header);
+  }
   floorHeader(f: { rank: number; title: string; id: number; url?: string } | null) {
     const el = $('floorbar');
+    this.header = f;
     if (!f) { el.classList.remove('show'); return; }
     $('ftitle').innerHTML = `<span class="rank">${f.rank}</span> <a href="https://news.ycombinator.com/item?id=${f.id}" target="_blank" rel="noopener">${esc(f.title)}</a>`;
     el.classList.add('show');

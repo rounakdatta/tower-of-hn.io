@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  floorClock, uOf, tOf, latest, presentAt, openAt, tableAt, talkingAt, floorAt, floorText, stepFloor, flowIn, seatFrom, sayIn, isHere,
+  floorClock, uOf, tOf, latest, presentAt, openAt, tableAt, talkingAt, floorAt, floorText, stepFloor, flowIn, seatFrom, saidBy, saidAfter, sayIn, isHere,
   RoomAt, DWELL, GLOW, TALKING, type TFloor, type TTurn, type FloorClock,
 } from './floortime.ts';
 
@@ -173,10 +173,10 @@ test('the keys step one comment (or ten), on the floor or at one table, and neve
   assert.equal(stepFloor(c, c.comments[5].at, 10), c.comments[15].at);
   assert.equal(stepFloor(c, lastAt, 1), lastAt, 'no further than the last');
   const tb = c.tables[2];
-  assert.equal(stepFloor(c, 0, 1, 2), tb.times[0]);
-  assert.equal(stepFloor(c, tb.times[0], 1, 2), tb.times[1] ?? tb.times[0]);
-  assert.equal(seatFrom(c, 2, 0), tb.said[0], 'a seat before its table opened plays from its first comment');
-  assert.equal(seatFrom(c, 2, tb.times[tb.times.length - 1] + 99), tb.said[tb.said.length - 1]);
+  assert.equal(stepFloor(c, 0, 1, tb), tb.times[0]);
+  assert.equal(stepFloor(c, tb.times[0], 1, tb), tb.times[1] ?? tb.times[0]);
+  assert.equal(seatFrom(tb, 0), tb.said[0], 'a seat before its table opened plays from its first comment');
+  assert.equal(seatFrom(tb, tb.times[tb.times.length - 1] + 99), tb.said[tb.said.length - 1]);
 });
 
 test('what the slider says aloud, and the line\'s histogram counts every arrival once', () => {
@@ -244,4 +244,26 @@ test('a thread that runs for weeks still glows: no overflow, however long a tabl
     assert.ok(Number.isFinite(g) && g >= 0 && g <= 2, `glow ${g} at day ${(t / 86_400).toFixed(1)}`);
   }
   assert.ok(tableAt(c, 0, 39 * 86_400).glow >= 1, 'a comment this moment lights its table fully');
+});
+
+test('one person round the whole floor: everything they said and nothing else, in the order they said it, whichever table', () => {
+  const f = hnFloor({ people: 356, tables: 58, seed: 7 }), c = floorClock(f)!;
+  const chatty = [...new Set(c.comments.map((x) => x.by))].sort((a, b) => c.comments.filter((x) => x.by === b).length - c.comments.filter((x) => x.by === a).length)[0];
+  const st = saidBy(c, chatty)!, theirs = c.comments.filter((x) => x.by === chatty);
+  assert.ok(theirs.length > 2 && new Set(theirs.map((x) => x.table)).size > 1, `${chatty}: ${theirs.length} comments, more than one table`);
+  assert.deepEqual([...Array.from(st.said)], theirs.map((x) => x.i));
+  assert.deepEqual([...Array.from(st.times)], theirs.map((x) => x.at));
+  assert.equal(saidBy(c, 'nobody by this name'), null);
+  // heard from the first to the last, each once, and then it's over
+  const heard: number[] = [];
+  for (let i = saidAfter(c, -1, st); i < c.comments.length; i = saidAfter(c, i, st)) heard.push(i);
+  assert.deepEqual(heard, theirs.map((x) => x.i));
+  // everyone again: the very next thing anybody said
+  assert.equal(saidAfter(c, st.said[0]), st.said[0] + 1);
+  assert.equal(saidAfter(c, c.comments.length - 1), c.comments.length, 'after the last comment, the end');
+  // the arrow keys step through theirs alone, and stop at either end
+  assert.equal(stepFloor(c, st.times[0], 1, st), st.times[1]);
+  assert.equal(stepFloor(c, st.times[1] - 0.5, 1, st), st.times[1], 'from in between two of them, the next');
+  assert.equal(stepFloor(c, st.times[0], -1, st), st.times[0]);
+  assert.equal(stepFloor(c, st.times[st.times.length - 1], 10, st), st.times[st.times.length - 1]);
 });

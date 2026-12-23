@@ -12,7 +12,7 @@ import type { Room } from './room.ts';
 import type { Floor } from './sync.ts';
 import { Hall, HALL, frontPlaces, type Keep, type HallTable, type Place } from './hall.ts';
 import { R } from './world.ts';
-import { PLAN, type Plan } from './building.ts';
+import { PLAN, frontOf, type Plan } from './building.ts';
 
 /** people standing at a table's front when the room is laid (the rest of its crowd is in the audience) */
 const FRONT_START = 4;
@@ -65,11 +65,11 @@ export class Stage {
     this.people = names.length;
     this.audience.set(names, places);
     this.audience.group.position.y = roomY;
-    // each table's front: a ring at its edge, and a second inside the lane for a busy moment (inside its own lane: a
-    // building's tables are an aisle apart, so no front ever reaches another table)
+    // each table's front: between its chairs, and a second ring inside the lane for a busy moment (inside its own lane:
+    // a building's tables are an aisle apart, so no front ever reaches another table)
     spots.forEach((sp, k) => {
       const t = this.tables[k], none: Keep[] = [];
-      const ring = frontPlaces(this.R, t, this.tables, none), wide = frontPlaces(this.R, { ...t, r: t.r + 0.58 }, this.tables, none);
+      const ring = frontOf(plan.tables[k]), wide = frontPlaces(this.R, { ...t, r: t.r + 0.58 }, this.tables, none);
       this.fronts.set(sp, [...ring.map((q) => ({ ...q, who: -1, ring: 0 })), ...wide.map((q) => ({ ...q, who: -1, ring: 1 }))]);
     });
   }

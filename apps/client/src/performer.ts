@@ -11,6 +11,7 @@ import type { TableSpot } from './interior.ts';
 import { speech, mouth, pulse, shut, phraseAt, type Speech } from './say.ts';
 import { heated } from './pace.ts';
 import { BODY } from './pose.ts';
+import { reach, turnsTo, COMPANY } from './view.ts';
 
 export const FACE: Record<string, Partial<Expr>> = {
   angry: { brow: -0.3, browIn: -1, smile: -0.5, lid: 0.95, lidTilt: 0.85, flush: 0.55, teeth: 0.4, lean: 0.6 },
@@ -99,6 +100,9 @@ export function act(g: Gesture, t: Expr, k: number, aim: number, side: number, b
 
 /** What a line does to the room round it: what people do, how long into the line (s), and how much of it. */
 export interface Stir { kind: 'nod' | 'laugh' | 'gasp' | 'lean'; after: number; amp: number }
+/** Who a turn answers, by name (as its table's conversation has it); '' if that isn't there to answer */
+export const answered = (spot: TableSpot, turn: Turn) => (turn.replyTo ? spot.table.turns.find((u) => u.id === turn.replyTo)?.by ?? '' : '');
+
 /** A gasp at a heated line, a laugh at the end of a joke, leaning in at a question, nods when someone agrees; null: they
  *  just listen. `at`: now, on the audio clock (a joke's laugh waits for its last second). */
 export function stir(p: Plan, at: number): Stir | null {
@@ -150,7 +154,7 @@ export class Performer {
     let p = this.plans.get(s.turn.id);
     if (p) { p.start = Math.min(p.start, start); p.end = Math.max(p.end, end); return p; }
     const S = this.ix(s.turn.by);
-    const asked = s.turn.replyTo ? this.spot.table.turns.find((u) => u.id === s.turn.replyTo)?.by ?? '' : '';
+    const asked = answered(this.spot, s.turn);
     let A = asked ? this.ix(asked) : -1, to = asked === s.turn.by ? '' : asked;
     if (A === S) A = -1;
     if (A < 0 && !to) {                                  // nobody to answer here: address whoever spoke last
@@ -174,8 +178,12 @@ export class Performer {
     return p;
   }
 
-  /** the head of whoever this turn answers: at the table, or out in the audience */
-  private headOf(p: Plan, out: THREE.Vector3) { return p.A >= 0 && !this.crowd.isHidden(p.A) ? this.crowd.headPos(p.A, out) : p.to ? this.where(p.to, out) : null; }
+  /** the head of whoever this turn answers, if they turn to them for it: at the table, or out in the audience */
+  private headOf(p: Plan, out: THREE.Vector3) {
+    if (p.A >= 0 && !this.crowd.isHidden(p.A)) return this.crowd.headPos(p.A, out);
+    const h = p.to ? this.where(p.to, out) : null, c = this.spot.pos;
+    return h && (p.S < 0 || turnsTo(this.crowd.yawTo(p.S, h), Math.hypot(h.x - c.x, h.z - c.z) > this.spot.radius + COMPANY)) ? h : null;
+  }
   /** which hand someone leads with */
   private lead(i: number) { return this.crowd.seed(i, 21) > 0.15 ? 1 : -1; }
 
@@ -259,23 +267,23 @@ export class Performer {
       // sarcasm: an eye-roll, once, early on
       if (plan!.C.includes('sarcasm') && k > 1.1 && k < 1.8) { const u = (k - 1.1) / 0.7; t.gazeY = Math.sin(Math.PI * u); t.gaze = Math.cos(Math.PI * u) * 0.8 * flip; t.nod -= 0.15 * Math.sin(Math.PI * u); }
     }
+    // someone still walking over as their first words are heard: their face says them on the way
+    const w = cur && speaking < 0 && cur.clip.who === cur.turn.by ? this.crowd.index(cur.turn.by) : -1;
+    if (w >= 0 && this.crowd.isWalking(w)) { const t = this.crowd.target(w)!; relax(t); this.voice(w, t, cur!, null, sp!, at, ct, false); this.crowd.active.add(w); }
   }
 
   /** the lens, while the one being moved is in shot */
   private lens: THREE.Vector3 | null = null;
-  /** How far round someone's face really gets for a point `total` to their side (radians): shoulders, then neck, then the
-   *  eyes do the rest */
-  private static reach(total: number) { const turn = clamp(total * 0.55, -0.85, 0.85); return turn + clamp(total - turn, -1.1, 1.1); }
   /** Whether turning to `at` keeps their face where the lens can see it. People in shot stay open to it, as actors do: a
    *  glance at someone behind their shoulder would leave us looking at the back of a head */
   private open(i: number, at: THREE.Vector3) {
     if (!this.lens) return true;
-    const d = this.crowd.yawTo(i, this.lens) - Performer.reach(this.crowd.yawTo(i, at));
+    const d = this.crowd.yawTo(i, this.lens) - reach(this.crowd.yawTo(i, at));
     return Math.abs(Math.atan2(Math.sin(d), Math.cos(d))) < 1;
   }
   /** Where the one who says this has their face for most of it, from how they're sat (radians): on whoever they answer.
    *  Null: nobody in particular. */
-  toward(p: Plan) { const h = p.S >= 0 ? this.headOf(p, this.hTmp) : null; return h ? Performer.reach(this.crowd.yawTo(p.S, h)) : null; }
+  toward(p: Plan) { const h = p.S >= 0 ? this.headOf(p, this.hTmp) : null; return h ? reach(this.crowd.yawTo(p.S, h)) : null; }
 
   /** Turned to a point: the shoulders `body` of the way, the head the rest */
   private look(i: number, t: Expr, at: THREE.Vector3, body: number) {
@@ -289,8 +297,9 @@ export class Performer {
   private speak(i: number, t: Expr, plan: Plan, live: Line, sp: Speech, at: number, ct: number, to: THREE.Vector3 | null): number {
     const em = FACE[plan.E] ?? FACE.mundane, clipNo = live.side.clips.indexOf(live.clip), side = this.lead(i), ph = Math.max(0, phraseAt(sp, ct + 0.16)), phrase = sp.phrases[ph];
     const id = (live.turn.id % 9973) + clipNo * 31, roll = (salt: number, n = ph) => dice(id + n * 7.7 + salt), first = clipNo === 0 && ph === 0, last = clipNo === live.side.clips.length - 1 && ph >= sp.phrases.length - 1;
-    // a long answer is for the whole table: now and then a phrase goes to someone else here
-    let h = to;
+    // a long answer is for the whole table: now and then a phrase goes to someone else here (all of it does, when turning to
+    // the one they answer would leave us with the back of their head)
+    let h = to && this.open(i, to) ? to : null;
     if (!first && !last && roll(1) < 0.24) for (let n = 0, m = this.spot.seats.length, o = Math.floor(roll(2) * m); n < m; n++) { const j = this.ix(this.spot.seats[(o + n) % m].name); if (j >= 0 && j !== i && j !== plan.A && this.open(i, this.crowd.headPos(j, this.hTmp))) { h = this.hTmp; break; } }
     t.nod = 0;
     if (h) this.look(i, t, h, 0.55); else { const total = Math.sin(at * 0.35 + i) * 0.45; t.turn = total * 0.55; t.yaw = total - t.turn; }

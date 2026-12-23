@@ -8,6 +8,10 @@ import { speech, loud, type Said } from './say.ts';
 export interface Feel { E: string; I: number; ST: string; C: readonly string[] }
 export const heated = (f: Feel) => (f.E === 'angry' && f.I >= 0.45) || (f.I >= 0.82 && (f.ST === 'disagree' || f.ST === 'correct'));
 
+/** The longest silence (s) in the middle of a comment that is still being voiced. Its pieces land every few seconds: this
+ *  long without one and whoever was voicing it is gone. It used to be thirty. */
+export const MORE = 12;
+
 /** the same number for the same comment, 0..1 */
 const dice = (n: number) => { const x = Math.sin((n % 99991) * 12.9898) * 43758.5453; return x - Math.floor(x); };
 

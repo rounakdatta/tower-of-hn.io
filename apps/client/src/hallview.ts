@@ -24,7 +24,7 @@ export const HALL_TABLES = 64;
 const HALL_CHAIRS = HALL_TABLES * 8;
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
 /** a pendant lamp hangs this high over its table */
-const LAMP_Y = FLOOR_H * 0.8;
+export const LAMP_Y = FLOOR_H * 0.8;
 /** a high table's top (m) */
 const TALL_TOP = 1.06;
 

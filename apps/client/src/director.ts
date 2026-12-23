@@ -5,7 +5,7 @@ import type { LiveSync, Floor, Sidecar, Clip, Turn } from './sync.ts';
 import { emoGain, type AudioEngine } from './audio.ts';
 import type { Crowd } from './people.ts';
 import { FACE, stir, tone, RISE_LEAD, Performer, type Plan, type Stir } from './performer.ts';
-import { pause, talking } from './pace.ts';
+import { MORE, pause, talking } from './pace.ts';
 export { FACE };
 import type { TableSpot } from './interior.ts';
 import type { Rig } from './rig.ts';
@@ -308,7 +308,7 @@ export class Director {
           else if (!this.clipsDone && now - this.waitSince > ((this.sync.head?.load ?? 0) > 12 ? 2 : 4) && turns.slice(this.turnIdx + 1, this.turnIdx + 4).some((u) => this.ready.has(u.id))) {
             this.turnIdx++; this.waitSince = 0; this.ui.waiting(null);
             continue;
-          } else if (this.clipsDone && now - this.waitSince > 30) {   // the rest of a comment never came: move on
+          } else if (this.clipsDone && now - this.waitSince > MORE) {   // the rest of a comment never came: move on
             this.clipsDone = 0; this.turnIdx++; this.waitSince = 0; this.ui.waiting(null);
             continue;
           }
@@ -354,7 +354,8 @@ export class Director {
         t += clip.d + (k < r.side.clips.length - 1 ? 0.06 : 0);
       });
       this.cursor = Math.max(this.cursor, t);
-      if (this.room) { const sp = this.ix(turn.by); if (sp >= 0) this.room.speaking(sp, t); }   // nobody calls them away mid-sentence
+      // nobody calls them away mid-sentence (nor sends them home as they get here, if they began on the way over)
+      if (this.room) { const sp = this.room.who(turn.by); if (sp >= 0 && (this.ix(turn.by) >= 0 || this.room.callOver(turn.by, this.spot, at) === 'coming')) this.room.speaking(sp, t); }
       // cue: whoever speaks next comes over now, while this is said, not when their turn has come
       if (fresh && this.room && !this.spot.bar && this.sync.play('cue')) {
         let until = t;
@@ -407,6 +408,7 @@ export class Director {
     if (!this.paused && !this.ambient) this.murmur(this.audio.now());
     const at = this.audio.now();
     this.sched = this.sched.filter((s) => s.end > at - 0.5);
+    this.join(at);
     this.stage(at, now);
     const cur = talking(this.sched, at);
     if (cur !== this.current) {
@@ -447,6 +449,16 @@ export class Director {
       const p = this.plans.get(cur.turn.id);
       this.speakerShot(cur.who, !!p?.gesture && at - p.start < p.gestureLen);
     }
+  }
+
+  /** Someone still on their way when their words were lined up says them from the moment they're here */
+  private join(at: number) {
+    const s = this.sched.find((x) => x.who < 0 && x.end > at);
+    if (!s || !this.room || this.spot!.bar || this.room.callOver(s.turn.by, this.spot!, at) !== 'here') return;
+    let end = at;
+    for (const x of this.sched) if (x.turn.id === s.turn.id) { if (x.who < 0) x.who = this.personFor(x.clip.who, x.turn.by); end = Math.max(end, x.end); }
+    this.room.speaking(this.room.who(s.turn.by), end);
+    this.plans.delete(s.turn.id);                        // (made with nobody in it)
   }
 
   /** The quiet before a turn, or how far they come in over the last word (pace.ts) */

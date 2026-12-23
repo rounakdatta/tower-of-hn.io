@@ -135,24 +135,24 @@ export class FloorMode {
   private free = (i: number) => this.here(i) && !this.audience.isAway(i);
   /** the tables the light is on: the one being heard first, then the liveliest others */
   get liveliest(): readonly number[] { return this.lit; }
-  /** `seat`: the table you're sitting at (-1: on your feet); `cut`: the camera is cutting, so the lights do too */
-  frame(now: number, dt: number, seat = -1, cut = false) {
+  /** `heard`: the table being heard, where that isn't the one the floor's clock is at: yours, or the one the person you
+   *  asked to hear is speaking at (-1: it is); `cut`: the camera is cutting, so the lights do too */
+  frame(now: number, dt: number, heard = -1, cut = false) {
     const c = this.clock, plan = this.plan;
     if (!c || !plan) return;
     this.hall.update(now);
     const fast = 1 - Math.exp(-dt * 5), slow = 1 - Math.exp(-dt * 3);
-    const focusTable = this.said >= 0 ? c.comments[this.said].table : -1;
+    const first = heard >= 0 ? heard : this.said >= 0 ? c.comments[this.said].table : -1;
     for (let k = 0; k < this.looks.length; k++) {
       const l = this.looks[k], n = this.now[k];
       l.lit += ((n.open ? 1 : 0) - l.lit) * fast;
       l.glow += (n.glow - l.glow) * slow;
-      l.focus += ((k === focusTable ? 1 : 0) - l.focus) * fast;
+      l.focus += ((k === first ? 1 : 0) - l.focus) * fast;
       if (Math.abs(l.lit - (n.open ? 1 : 0)) < 0.002) l.lit = n.open ? 1 : 0;
     }
     this.hall.setTables(this.looks);
-    // the room's three warm lights: over the table being heard (yours, or the one the floor is at), whoever speaks is
-    // never in the dark; then the two liveliest others (ties: the floor's order)
-    const first = seat >= 0 ? seat : focusTable;
+    // the room's three warm lights: over the table being heard, whoever speaks is never in the dark; then the two
+    // liveliest others (ties: the floor's order)
     let a = -1, b = -1;
     for (let k = 0; k < this.now.length; k++) {
       const g = this.now[k].glow;

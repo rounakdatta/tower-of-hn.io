@@ -42,6 +42,24 @@ test('nobody stands within half a metre of anybody, nobody in another table\'s l
   }
 });
 
+test('whoever has the floor stands between the chairs, never behind one, with room for everybody a table calls forward', () => {
+  for (const [people, tables] of [[1, 1], [5, 2], [50, 9], [356, 58], [3000, 58]] as const) {
+    for (const t of planOf(people, tables).plan.tables) {
+      const front = frontOf(t);
+      assert.ok(front.length >= (t.tall ? 6 : 5), `${t.seats.length} chairs, ${front.length} places`);
+      front.forEach((f, i) => {
+        const d = Math.hypot(f.x - t.x, f.z - t.z), ux = (f.x - t.x) / d, uz = (f.z - t.z) / d;
+        // from across the table, how far to one side of them each sitter on their side of it is
+        if (!t.tall) for (const s of t.seats) if ((s.x - t.x) * ux + (s.z - t.z) * uz > 0) {
+          const aside = Math.abs((s.x - t.x) * uz - (s.z - t.z) * ux);
+          assert.ok(aside > 0.31, `a sitter ${aside.toFixed(2)} m off their line`);
+        }
+        for (const g of front.slice(i + 1)) assert.ok(Math.hypot(f.x - g.x, f.z - g.z) > 0.6, 'two of them shoulder to shoulder');
+      });
+    }
+  }
+});
+
 test('the same floor always makes the same building, whatever order its tables are listed in', () => {
   const f = hnFloor({ people: 356, tables: 58, seed: 4 });
   const a = planFloor(floorClock(f)!), b = planFloor(floorClock(f)!);

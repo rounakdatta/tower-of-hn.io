@@ -16,9 +16,9 @@ import type { TableSpot } from './interior.ts';
 import type { Room } from './room.ts';
 import type { Stage } from './stage.ts';
 import { Performer, stir, tone, type Line, type Stir } from './performer.ts';
-import { pause, startAt, talking } from './pace.ts';
+import { MORE, pause, startAt, talking } from './pace.ts';
 import { relax, restingSmile, type Crowd } from './people.ts';
-import type { FloorClock } from './floortime.ts';
+import { saidAfter, type FloorClock, type Strand } from './floortime.ts';
 
 /** seconds of audio scheduled ahead */
 const LEAD = 1.0;
@@ -26,6 +26,9 @@ const LEAD = 1.0;
 const WAIT = 4;
 /** comments fetched and decoded ahead of the one playing */
 const AHEAD = 3;
+/** hearing one person, hours can pass between two things they said: the room drifts on by this much of the clock (s) while
+ *  they speak, and is simply there for the next one (else a whole evening would race by behind them) */
+const DRIFT = 600;
 /** after their comment, a speaker stays at the table's front this long (s), unless they speak again */
 const LINGER = 7;
 
@@ -57,6 +60,10 @@ export class FloorVoice {
   lens: THREE.Vector3 | null = null;
   /** where the narration was started (a comment index): the clock before its first word */
   private from = 0;
+  /** only these comments (one person's, heard round the floor); null: everything said */
+  only: Strand | null = null;
+  /** the comment that's said after comment i */
+  private after(i: number) { return saidAfter(this.c!, i, this.only); }
 
   constructor(private sync: LiveSync, private audio: AudioEngine, private crowd: Crowd, private room: Room, private stageOf: () => Stage) {}
   /** where a comment is on the server's floor now (its table and its place there: [-1, -1] gone): the building keeps
@@ -73,7 +80,7 @@ export class FloorVoice {
     for (const t of floor.tables) for (const u of t.turns) if (!this.turnOf.has(u.id)) this.turnOf.set(u.id, u);
     // (a pause anywhere, at a table or here, suspended the sound: what starts now is heard)
     if (this.audio.ctx?.state === 'suspended' && !document.hidden) this.audio.ctx.resume().catch(() => {});
-    this.k = this.from = Math.max(0, Math.min(c.comments.length, from));
+    this.k = this.from = this.after(Math.max(0, Math.min(c.comments.length, from)) - 1);
     this.done = 0; this.cursor = this.audio.now() + 0.05; this.stage = ''; this.spans = []; this.announced = this.stirred = -1;
     this.playing = c.comments.length > 0; this.paused = false;
     this.prefetch();
@@ -110,7 +117,7 @@ export class FloorVoice {
     for (const x of this.spans) if (x.s0 <= now && (!span || x.s0 >= span.s0)) span = x;
     const lead = this.announced >= 0 ? at(this.announced) : -Infinity;
     if (!span) return Math.max(at(this.from), lead);
-    const next = span.i + 1 < c.comments.length ? at(span.i + 1) : c.end;
+    const to = this.after(span.i), soon = to < c.comments.length ? at(to) : c.end, next = this.only ? Math.min(soon, at(span.i) + DRIFT) : soon;
     const f = Math.min(span.partial ? 0.5 : 1, Math.max(0, (now - span.s0) / Math.max(0.5, span.s1 - span.s0)));
     // (the next comment, once it's on its way, has happened: the room is at its moment until it's said)
     return Math.max(lead, Math.min(next - 0.001, at(span.i) + f * (next - at(span.i))));
@@ -130,7 +137,7 @@ export class FloorVoice {
   travel: (spot: TableSpot) => number = () => 0;
   /** The comment that's next (its table, and its writer as an actor, -1 if not one yet), once what's being said now has
    *  less than `lead` s to go: the camera sets off for it, so it's there as it starts. Null: nothing's next yet. */
-  ahead(lead: number): { spot: TableSpot; who: number; by: string } | null {
+  ahead(lead: number): { spot: TableSpot; who: number; turn: Turn } | null {
     const c = this.c, a = this.announced;
     if (!c || a < 0 || !this.playing) return null;
     const now = this.audio.now();
@@ -140,8 +147,8 @@ export class FloorVoice {
       if (s.i !== a) end = Math.max(end, s.end);
     }
     if (end - now > lead) return null;
-    const said = c.comments[a], spot = this.spots[said.table], by = this.turnOf.get(said.id)?.by ?? '';
-    return spot ? { spot, who: by ? this.room.who(by) : -1, by } : null;
+    const said = c.comments[a], spot = this.spots[said.table], turn = this.turnOf.get(said.id);
+    return spot && turn ? { spot, who: this.room.who(turn.by), turn } : null;
   }
 
   /** what's being said right now (for the caption), or null */
@@ -150,6 +157,16 @@ export class FloorVoice {
   }
   /** the comment index being said (or about to be) */
   get at() { return this.current()?.i ?? this.k; }
+
+  /** Everyone again: what's being said is finished, and the floor goes on from there. */
+  everyone() {
+    if (!this.only) return;
+    this.only = null;
+    const a = this.announced;
+    // (a comment half fetched goes on; one announced and not started yet is said, its moment being the room's already)
+    if (a >= 0 && !this.done) this.k = this.sched.some((s) => s.i === a) || this.spans.some((x) => x.i === a) ? a + 1 : a;
+    this.prefetch();
+  }
 
   togglePause() {
     this.paused = !this.paused;
@@ -162,6 +179,7 @@ export class FloorVoice {
     if (!c || !this.floor) return;
     this.sched = this.sched.filter((s) => s.end > now - 0.25);
     if (this.playing && !this.paused) this.feed(now);
+    this.join(now);
     // each table someone is speaking at acts it (mouths, hands, someone on their feet)
     for (const [spot, perf] of this.perfs) {
       const lines = this.sched.filter((s) => s.spot === spot), cur = talking(lines, now);
@@ -181,6 +199,19 @@ export class FloorVoice {
       this.fronts.delete(i);
       this.stageOf().sendHome(i, now);
     }
+  }
+
+  /** Someone who was still coming in when their words were lined up (their first comment: they walk in with it) says them
+   *  from the moment they're here. They used to stand there with their mouth shut while the table spoke for them. */
+  private join(now: number) {
+    const s = this.sched.find((x) => x.who < 0);
+    if (!s || this.room.callOver(s.turn.by, s.spot, now) !== 'here') return;
+    const i = this.room.who(s.turn.by);
+    if (i < 0) return;
+    let end = now;
+    for (const x of this.sched) if (x.i === s.i) { x.who = i; end = Math.max(end, x.end); }
+    this.perfs.get(s.spot)?.plans.delete(s.turn.id);     // (made with nobody in it)
+    this.room.speaking(i, end); this.fronts.set(i, end);
   }
 
   private heed(i: number) {
@@ -215,7 +246,7 @@ export class FloorVoice {
     if (r.side.clips.length <= this.done) {
       if (!r.side.partial) { this.next(); return; }
       this.want(said.table, turn);
-      if (this.waited(`more:${turn.id}`, now) > 30) this.next();
+      if (this.waited(`more:${turn.id}`, now) > MORE) this.next();
       return;
     }
     this.stage = '';
@@ -253,7 +284,7 @@ export class FloorVoice {
   private next() {
     const c = this.c!, said = c.comments[this.k];
     if (said) this.ready.delete(said.id);
-    this.k++; this.done = 0; this.stage = '';
+    this.k = this.after(this.k); this.done = 0; this.stage = '';
     this.prefetch();
   }
 
@@ -261,7 +292,7 @@ export class FloorVoice {
   private prefetch() {
     const c = this.c;
     if (!c) return;
-    for (let k = this.k; k < Math.min(c.comments.length, this.k + AHEAD); k++) {
+    for (let k = this.k, n = 0; k < c.comments.length && n < AHEAD; k = this.after(k), n++) {
       const turn = this.turnOf.get(c.comments[k].id);
       if (turn?.v) this.load(turn);
     }
@@ -270,7 +301,7 @@ export class FloorVoice {
   prefetchAt(k: number) {
     const c = this.c;
     if (!c) return;
-    for (let j = Math.max(0, k); j < Math.min(c.comments.length, k + 2); j++) {
+    for (let j = Math.max(0, k), n = 0; j < c.comments.length && n < 2; j = this.after(j), n++) {
       const turn = this.turnOf.get(c.comments[j].id);
       if (turn?.v) this.load(turn);
     }
