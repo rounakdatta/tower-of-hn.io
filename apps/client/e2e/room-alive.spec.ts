@@ -86,29 +86,34 @@ test('there\'s a way in however small the window: half a phone\'s screen, a phon
   }
 });
 
-test('the floor\'s name comes up as you land, and nothing is written through it: the first words said wait under everything, the signs till it has gone', async ({ page }) => {
+test('the floor\'s name comes up as you land, and nothing is written through it: the first words said are under everything, and stay there till they\'re read, the signs till it has gone', async ({ page }) => {
   await page.goto(`/?record&manual&webgl&data=/fx/onepassword/live/&play=${PLAY}&narrate`);
   await page.waitForFunction(() => (window as unknown as W).__ready === true);
   const got = await page.evaluate(async () => {
-    const t = (window as unknown as W).__tohn as T, card = document.getElementById('card')!, subs = document.getElementById('subs')!, seen: { at: number; sign: boolean; words: boolean; said: boolean }[] = [];
+    const t = (window as unknown as W).__tohn as T, card = document.getElementById('card')!, subs = document.getElementById('subs')!;
+    const seen: { at: number; sign: boolean; words: boolean; said: boolean }[] = [], moved: string[] = [];
+    let line = '', began = 0, spot = 0;
     t.enter(0);
     for (let n = 0; n < 900 && !card.classList.contains('go'); n++) { t.frame(1 / 30, false); if (n % 5 === 4) await new Promise((r) => setTimeout(r)); }
     for (const a of card.getAnimations()) { a.pause(); a.currentTime = 1000; }                // (where it rests)
     const c = card.getBoundingClientRect(), on = (e: Element) => { const r = e.getBoundingClientRect(); return r.left < c.right && r.right > c.left && r.top < c.bottom && r.bottom > c.top; };
     for (let n = 1; n <= 240; n++) {
       t.frame(1 / 30, false);
+      const at = n / 30, said = subs.classList.contains('show'), now = `${t.saying()?.id} ${subs.textContent} ${t.caption().line}`;
+      if (now !== line) { line = now; began = at; } else if (!spot && t.caption().spot && at - began > 1) moved.push(`${at.toFixed(1)} s, ${(at - began).toFixed(1)} s into it`);
+      spot = t.caption().spot;
       if (n % 3) continue;
       await new Promise((r) => setTimeout(r));
-      const said = subs.classList.contains('show');
-      seen.push({ at: n / 30, sign: [...document.querySelectorAll('#labels .tlabel.on')].some(on), words: said && on(subs), said });
+      seen.push({ at, sign: [...document.querySelectorAll('#labels .tlabel.on')].some(on), words: said && on(subs), said });
     }
-    return { name: card.textContent, tall: c.height, seen };
+    return { name: card.textContent, tall: c.height, seen, moved };
   });
   expect(got.name).toContain('1Password'); expect(got.tall).toBeGreaterThan(40);
   const up = got.seen.filter((s) => s.at < 2.5), gone = got.seen.filter((s) => s.at > 3);
   expect(up.some((s) => s.said), 'somebody is talking already').toBe(true);
   expect(up.filter((s) => s.sign || s.words)).toEqual([]);
   expect(gone.some((s) => s.sign || s.words), 'that\'s where they go').toBe(true);
+  expect(got.moved, 'a line that changed places while it was being read').toEqual([]);
 });
 
 test('quicker than the shaders: straight in through the door and onto a floor, they\'re built one at a time between frames, and it\'s all there', async ({ page }) => {
@@ -546,6 +551,36 @@ test('whoever is speaking is seen to: their face to the lens, their mouth moving
   check(await watch(80), 'on foot');
   await call(page, 'sit'); await step(page, 60);
   check(await watch(80), 'at a table');
+});
+
+test('on a phone on its side, the first time you come: the words are never across the face of whoever says them, or under the map', async ({ page }) => {
+  test.skip(!test.info().project.use.hasTouch, 'a phone');
+  await page.setViewportSize({ width: 844, height: 390 });
+  await page.goto(`/?record&manual&webgl&data=/fx/onepassword/live/&play=${PLAY}&narrate`);
+  await page.waitForFunction(() => (window as unknown as W).__ready === true);
+  const got = await page.evaluate(async () => {
+    const t = (window as unknown as W).__tohn as T, $ = (id: string) => document.getElementById(id)!, subs = $('subs'), wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const rows: { at: number; who: string; card: boolean; seat: boolean; over: string }[] = [];
+    t.enter(0);
+    for (let n = 0; n < 900 && !$('card').classList.contains('go'); n++) { t.frame(1 / 30, false); if (n % 5 === 4) await wait(0); }
+    for (let n = 1; n <= 30 * 16; n++) {
+      t.frame(1 / 30, false);
+      if (n % 15) continue;
+      await wait(300);                                     // (it slides to its place in the page's own time)
+      const say = t.saying(), h = subs.classList.contains('show') && say && t.heads().find((x: { name: string }) => x.name === say.who);
+      if (!h || t.floorView().busy) continue;
+      // the words themselves (the box they're in is as wide as the picture), the middle of the face, the round map
+      const r = document.createRange(); r.selectNodeContents(subs);
+      const words = [...r.getClientRects()].filter((q) => q.width > 1), q = t.project(h.x, h.y - (t.scene().cam[1] - t.towerDebug().cam[1]) - t.towerDebug().roomY, h.z), m = $('map').getBoundingClientRect();
+      const across = (x: number, y: number, by: number) => words.some((w) => Math.hypot(Math.max(w.left - x, 0, x - w.right), Math.max(w.top - y, 0, y - w.bottom)) < by);
+      rows.push({ at: n / 30, who: say.who, card: $('timeline').dataset.state === 'open', seat: $('sitdown').classList.contains('show'),
+        over: [q && across(q.x, q.y, q.r * 0.7) && 'their face', across(m.left + m.width / 2, m.top + m.height / 2, m.width / 2 - 2) && 'the map'].filter(Boolean).join(', ') });
+    }
+    return rows;
+  });
+  expect(got.length, 'somebody to look at').toBeGreaterThan(8);
+  expect(got.some((r) => r.card && r.seat), 'the line showing itself, with a seat on offer').toBe(true);
+  expect(got.filter((r) => r.over)).toEqual([]);
 });
 
 test('someone whose hour is up while they\'re speaking finishes, in the room', async ({ page }) => {

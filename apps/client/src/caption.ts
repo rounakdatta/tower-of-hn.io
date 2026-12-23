@@ -56,16 +56,20 @@ export const leftOf = (s: Spot) => s === 2 || s === 4;
 export function besideHead(w: number, h: number, head: Face, others: readonly Face[], safe: Box, was: Spot, signs: readonly Box[] = []): { spot: Spot; x: number; y: number } | null {
   if (head.x < safe.x || head.x > safe.x + safe.w || head.y < safe.y - head.r || head.y > safe.y + safe.h + head.r) return null;
   const gap = Math.max(14, head.r * 0.32), right = head.x < safe.x + safe.w / 2, order: Spot[] = right ? [1, 2, 3, 4, 5] : [2, 1, 4, 3, 5];
-  const at = (s: Spot) => {
+  const at = (s: Spot, low = 0) => {
     const x = s === 5 ? head.x - w / 2 : leftOf(s) ? head.x - head.r - gap - w : head.x + head.r + gap;
-    const y = s === 5 ? head.y - head.r - gap - h : s > 2 ? head.y - head.r * 0.35 - h : head.y - h / 2;
+    const y = s === 5 ? head.y - head.r - gap - h : s > 2 ? head.y - head.r * 0.35 - h : head.y - h / 2 + low;
     // (above them it may slide along to stay in the picture; beside them, up and down)
     const bx = s === 5 ? Math.max(safe.x, Math.min(safe.x + safe.w - w, x)) : x, by = s < 3 ? Math.max(safe.y, Math.min(safe.y + safe.h - h, y)) : y;
     if (bx < safe.x || bx + w > safe.x + safe.w || by < safe.y || by + h > safe.y + safe.h) return null;
     const box = { x: bx, y: by, w, h };
     return others.some((q) => hits(box, q)) || signs.some((q) => over(box, q)) ? null : { spot: s, x: bx, y: by };
   };
-  if (was) { const p = at(was); if (p) return p; }
-  for (const s of order) { const p = at(s); if (p) return p; }
+  // (words taller than the head they're beside can start level with the top of it instead: their table's lamp, or a sign over
+  // them, is in the way of the first line only)
+  const down = h / 2 - head.r, lower = (s: Spot) => (s < 3 && down > 0 ? at(s, down) : null);
+  if (was) { const p = at(was) ?? lower(was); if (p) return p; }
+  for (const s of order.slice(0, 2)) { const p = at(s); if (p) return p; }
+  for (const s of order) { const p = lower(s) ?? at(s); if (p) return p; }
   return null;
 }

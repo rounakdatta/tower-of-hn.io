@@ -155,6 +155,8 @@ export class Scrubber {
   }
 
   get scrubbing() { return this.drag; }
+  /** how far up from the line its card reaches while it's there (px; scrubber.css) */
+  get raised() { return this.open && !this.el.dataset.card ? RISE + 72 : 0; }
   /** the line has the room: a drag, or the keys still settling (the host's own clock waits meanwhile) */
   get holding() { return this.drag || this.tKey !== 0; }
 

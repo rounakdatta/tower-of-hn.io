@@ -1972,9 +1972,10 @@ function captionFrame(dt: number) {
   // (the floor's plan is a face too, as far as this goes)
   if (mode === 'floor') { const q = (faces[n++] ??= { x: 0, y: 0, r: 0 }); q.x = innerWidth - 87; q.y = 149; q.r = 84; }
   faces.length = n;
-  const bar = innerHeight * (mode === 'table' ? 0.085 : 0.06);
-  // (clear of the line along the bottom, and of the button over it)
-  picture.y = Math.max(bar, 62) + 8; picture.w = innerWidth - 48; picture.h = innerHeight - (mode === 'floor' && seatOffered ? innerHeight * 0.085 + 74 : bar + 64) - picture.y;
+  const bar = innerHeight * (mode === 'table' ? 0.085 : 0.06), card = scrubber.raised;
+  // (clear of the line along the bottom, of its card while that's up, and of the button that's there when it isn't)
+  picture.y = Math.max(bar, 62) + 8; picture.w = innerWidth - 48;
+  picture.h = innerHeight - picture.y - (card ? (mode === 'table' && touch ? innerHeight * 0.0425 + 40 : innerHeight * 0.085) + card + 8 : mode === 'floor' && seatOffered ? innerHeight * 0.085 + 74 : bar + 64);
   ui.subs.place(talker, faces, picture, dt, cut, mode === 'floor' ? ui.rects : undefined);
 }
 

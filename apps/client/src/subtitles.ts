@@ -17,6 +17,8 @@ export interface Caption {
 const MOST = 78;
 /** a picture at least this wide has room beside a face (px); narrower ones are phones held upright */
 const WIDE = 760;
+/** a line that has been under everything for this long (s) is finished there: words don't jump while they're being read */
+const READING = 0.7;
 
 export class Subtitles {
   private timer = 0;
@@ -32,6 +34,8 @@ export class Subtitles {
   private x = 0; private y = 0;
   private w = 0; private h = 0;
   private bad = 0;
+  /** how long this line has been up (s) */
+  private up = 0;
   private tf = '';
 
   constructor(private el: HTMLElement) {}
@@ -70,7 +74,7 @@ export class Subtitles {
   private turn(i: number) {
     if (i === this.line) return;
     this.rows[this.line]?.classList.remove('on'); this.rows[i]?.classList.add('on');
-    this.line = i; this.w = 0;
+    this.line = i; this.w = this.up = 0;
   }
 
   /**
@@ -79,7 +83,8 @@ export class Subtitles {
    */
   place(head: Face | null, others: readonly Face[], safe: Box, dt: number, cut: boolean, signs?: readonly Box[]) {
     const el = this.el;
-    if (!this.clip && !this.spot) return;
+    this.up += dt;
+    if (!this.spot && (!this.clip || (this.up > READING && !cut))) return;
     if (!head || !this.clip || innerWidth < WIDE || innerWidth < innerHeight * 1.15) { if (this.spot) this.under(); return; }
     if (!this.w) {
       // (measured as it would be there: once a line)

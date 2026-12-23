@@ -71,6 +71,16 @@ test('a caption keeps off a table\'s sign, as off a face', () => {
   assert.ok(p && (p.x + 340 <= sign.x || p.x >= sign.x + sign.w || p.y + 90 <= sign.y || p.y >= sign.y + sign.h), JSON.stringify(p));
 });
 
+test('words taller than a head, with the table\'s lamp in the way of the first of them, start level with the head instead of leaving it', () => {
+  // (a phone on its side, as measured on it: the speaker, their lamp, the map, the sign over the table)
+  const me = head(422, 195, 18), lamp = head(422, 116, 47), map = head(757, 149, 84), sign: Box = { x: 243, y: 84, w: 358, h: 53 }, at: Box = { x: 24, y: 70, w: 796, h: 213 };
+  const p = besideHead(228, 92, me, [lamp, map], at, 0, [sign])!;
+  assert.deepEqual([p.spot, p.y], [2, 195 - 18]);
+  assert.equal(besideHead(228, 92, me, [lamp, map], at, 2, [sign])!.y, p.y, 'and stays there');
+  // (nothing in the way: the middle of the words is level with the middle of the head, as ever)
+  assert.equal(besideHead(228, 92, me, [], at, 0)!.y, 195 - 46);
+});
+
 test('someone out of the picture has no caption beside them', () => {
   for (const q of [head(-50), head(1500), head(700, -90), head(700, 980)]) assert.equal(besideHead(300, 90, q, [], safe, 0), null);
 });
