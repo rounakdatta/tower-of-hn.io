@@ -43,17 +43,21 @@ open http://127.0.0.1:5288
   - Stop on a floor and someone inside is heard through the glass, muffled, before you go in.
   - The first few landings are named in a note ("cogman10 just commented on floor 7"), and so is each floor that turns heated, once. Tap a note to go there.
   - The beacon pulses for every new comment on the front page.
-- **Floor.** A floor is one building: every table and everyone who commented on the story, in a hall as big as the floor needs. The 1Password thread's 58 tables and 356 people fill a hall 52 m across; a floor of five people is the tower's own room. You arrive on foot.
+- **Floor.** A floor is one building: every table and everyone who commented on the story, in a hall as big as the floor needs. The 1Password thread's 58 tables and 356 people fill a hall 52 m across; a floor of five people is the tower's own room. You come in over the hall, and the camera goes with the conversation.
+  - **Everything said is heard, in the order it was written, wherever in the hall it was written.** The camera is at each table as its comment begins, across from whoever speaks, and their words appear beside them as they say them.
+  - **The camera is yours whenever you want it.** The first press counts: a drag looks round, a key or the stick walks, and you come down to your feet where you are; a tap acts on whatever it's on. At the table being heard there's always a seat (E, or the button).
   - **The line along the bottom is the floor's own clock.**
     - Drag it, and the whole room goes to that moment. People walk in with their first comment and leave an hour after their last (HN never says when anyone stops reading). Tables open dark and light up as their comments land, and each table's sign counts what it had by then.
-    - Let go, and the floor plays from there: every comment in the order it was written, wherever it was written. The camera travels to each table as its comment is said; a move of your own takes it back.
+    - Let go, and the floor plays from there.
     - The lift chimes as people walk in.
     - Any path through the line lands on the same room as going there directly. `?t=` links a moment.
-  - **Desktop:** click the floor and the mouse looks around (Esc gives it back); WASD or the arrows walk, Shift hurries. A dot in the middle aims: click someone to see their card, a table to walk over. E sits down.
+  - **Desktop:** click the floor and the mouse looks around (Esc gives it back); WASD or the arrows walk, Shift hurries. A dot in the middle aims: click someone to see their card, a table to go to it. E sits down.
   - **Phone:** the left thumb walks (a stick appears where it lands), the right thumb looks round; tap a table to go to it, someone to see their card.
-  - **Signs** over the nearest tables say what each is about (its opener's first words) and how far it had got at the floor's moment.
-  - **The map** (top right) shows the whole building: the tables lit as lively as they are, everyone in the room, the lift, and the table that's speaking. Tap a table to walk there.
+  - **One person, round the whole floor.** A card has their photo, taken where they stand, and a button to hear everything they said here, in order, at whichever tables. Esc (or Everyone) gives you the floor back.
+  - **Names** stand on the tables near you, in front of whoever sits there. **Signs** over the nearest tables say what each is about (its opener's first words) and how far it had got at the floor's moment.
+  - **The map** (top right) shows the whole building: the tables lit as lively as they are, everyone in the room, the lift, and the table that's speaking. Tap a table to go there: on foot if it's near, over the hall if it isn't.
   - Whoever speaks says it at their table: from their chair if they have one, otherwise stepping out of the crowd to its front. The crowd turns to look.
+  - **The other tables go on talking**, among themselves, and you hear that they are: a murmur made of this floor's own voices that nobody could follow, more of it the closer you lean in. Under it all is a crowd as full as the room is; a laugh goes round when a joke lands, someone puts a mug down, and steps go by. (The recordings are CC0; `tools/roomsounds.py` has whose.)
 - **Table.** Space pauses, N moves to the next table, Esc stands you up, M mutes. The floor's line stays along the bottom, with your table's stretch lit; drag it to hear from any comment, or step with the arrows.
   - Words are said the way a person reads them aloud: "$1.2T" is "1.2 trillion dollars", "LLMs" is "L L Ms", and a link is where it goes ("a GitHub link", "a link to N Y Post dot com"). See `docs/SPEECH.md`.
   - Links are held up as placards you can click.
@@ -64,16 +68,17 @@ open http://127.0.0.1:5288
 
 ## The acting
 
-The tags drive the performance, and nothing is canned:
+The voice and the tags drive the performance, and nothing is canned:
+- **Faces that follow the sound.** Every clip carries the sounds it's made of, each with how long it lasts. Lips close on a *p*, round on an *oo* and spread on an *ee*; brows and a nod land on the stressed syllable, and blinks come in the breaths. (Clips voiced before the sounds were kept move with the loudness.)
 - **Turning to people.** Whoever replies turns to the person they're answering: shoulders part of the way, head the rest, eyes ahead of the head. Listeners watch the speaker, and everyone's eye-line tilts up to someone standing.
 - **Standing up.** A heated reply (angry, or a strong disagreement) starts before the other person has finished. The speaker leans over the table, pushes off it (a thump on the wood, and the lens feels it), the chair scrapes back, and they stand and glare down at whoever they're answering. The room turns to look.
-- **Gestures by tone.**
+- **Hands.** One gesture a phrase or so, as often as the feeling moves them, its stroke on the stressed syllable. And by tone:
   - A pointed finger for pushback.
   - Open palms for questions.
   - A shrug, and looking up to find the words, when unsure.
   - Arms up when excited, a facepalm when frustrated, hand to chin when thinking.
   - An eye-roll on sarcasm.
-  - A laugh at the end of a joke, which spreads round the table.
+  - A laugh at the end of a joke, which spreads round the table, and is heard.
 - **Listeners.**
   - The person being told off is taken aback.
   - The table gasps at an insult.
@@ -81,7 +86,7 @@ The tags drive the performance, and nothing is canned:
   - Someone about to disagree narrows their eyes and shakes their head.
 - **Comebacks.** Someone hitting back at whoever challenged them (the tagger reads each reply against what it answers, and knows a reply back in a back-and-forth) leans in with narrowed eyes and a half smile, points, and comes in fast; if it really stings they stand. The one it's aimed at looks stung, the rest of the table goes "oooh".
 - **Voices.** Heated and excited lines carry, sad and tender ones sit back (within ±2.5 dB).
-- **Timing.** Heated replies cut in, a joke gets room for its laugh, and an answer to a question comes quickly.
+- **Timing.** Heated replies cut in over the last word, a joke gets room for its laugh, an answer to a question comes quickly, and a change of subject takes a breath.
 - **The camera.** A small virtual cinematographer models everyone as capsules and won't shoot through a head. It keeps faces visible and changes angle and size on long comments. Its shots:
   - a rise shot, then a hero angle looking up at the one standing, over the shoulder of the one being told off
   - a reverse looking down at them
@@ -106,8 +111,9 @@ The client renders headlessly on a software GPU (`?record` makes time determinis
 - `tools/sheet.cjs` grabs a frame every few seconds, with the camera's choice and the subtitle. `tools/tile.py` tiles them into one contact sheet.
 - `tools/plan.py` draws top-down plans of a table: who sits where, who stands, where the lens is.
 - `tools/record.cjs` and `tools/mux.py` make videos with the real voices and the synthesized chair scrapes and thumps.
-- `?force=angry|joke|question|uncertain|excited|sad|list|sarcasm` makes every turn play that way.
-- `?lite` starts without bloom and depth of field. It also switches itself on when frames stay slow at 1× resolution.
+- `?force=angry|joke|question|uncertain|excited|sad|list|sarcasm|retort` makes every turn play that way.
+- `?lite` starts without bloom and depth of field. The page gives those up by itself (and sharpness before them) when frames keep coming late, and tries them once more after a smooth minute.
+- `?fps` shows frames a second and what's being drawn; `?webgl` draws with WebGL where WebGPU is the default.
 - For takes that live HN can't rewrite mid-shot:
   - `?freeze` ignores table updates while seated.
   - `?skip=<id>,<id>` leaves comments out.
@@ -120,7 +126,7 @@ It runs on the homelab (`homelab.setup/kubernetes/apps/towerofhn`), at https://t
 
 Both images are private, in GHCR. `docs/DEPLOY.md` covers the costs and the reasoning.
 
-- **Switches.** How the room plays is switched in towerd's `CLIENT_FLAGS` and carried to every page in `head.json`. The live site runs `stream,cue,quick,crowd,timeline,floor,fast`; `reply` (replying to HN) is off. `docs/LAUNCH.md` has each one and how to roll it back; `?play=` tries a set on one page.
+- **Switches.** How the room plays is switched in towerd's `CLIENT_FLAGS` and carried to every page in `head.json`. The live site runs `stream,cue,quick,crowd,timeline,floor,fast`; `reply` (replying to HN) is off. `docs/LAUNCH.md` has each one and how to roll it back; `?play=` tries a set on one page. The hall as it looks and sounds since 0.5.21 has no switch: roll the web image back to 0.5.19 for the one before.
 - **Support.** `SPONSOR_URL` (GitHub Sponsors) and `SPONSOR_COFFEE` (Buy Me a Coffee) put two small icons by the name, a line at the foot of the start page and a `/support` page. Unset, nothing of it is in the page.
 - **Release.** Push an annotated tag `vX.Y.Z` on its own; CI builds and pushes both images at that version. Then bump the three image tags in homelab.setup's `values.yaml` (tag AND digest; the voice image is used twice), deploy that branch with `deploy-stuff.yml --ref`, check it, and merge.
 - **Housekeeping is automatic.**

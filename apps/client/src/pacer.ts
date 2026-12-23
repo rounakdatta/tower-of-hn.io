@@ -4,12 +4,14 @@
 //   Everywhere, about 60 a second: more is work nobody sees. A phone that can't do that at a table, or standing still on a
 // floor (where mouths and hands move, not the picture), keeps its sharp picture there at an even 30; anything else that
 // comes late costs sharpness, a quarter at a time, then the glow and the soft focus. With room to spare it comes back, but
-// never to what was too slow before. Pure numbers, no three.js: main.ts draws when it says so.
+// never to what was too slow before; but for one more try at all of it (a visit lasts hours, and it may have been a bad
+// minute). Pure numbers, no three.js: main.ts draws when it says so.
 
 /** a frame is up for at most this long: smooth (58 a second or more), or steady (29 or more), in ms */
 const SMOOTH = 1000 / 58, STEADY = 1000 / 29;
-/** too slow: more than this share of the frames late, lately (LATELY s); room to spare: hardly any for ROOM s */
-const LATE = 0.16, LATELY = 1.2, ROOM = 12;
+/** too slow: more than this share of the frames late, lately (LATELY s of them); room to spare: hardly any for ROOM s;
+ *  what was too slow is tried once more after AGAIN s of that */
+const LATE = 0.16, LATELY = 1.2, ROOM = 12, AGAIN = 60;
 
 export interface Picture {
   /** pixels per CSS pixel, and no glow or soft focus */
@@ -31,8 +33,13 @@ export class Pacer implements Picture {
   private fine = 0;
   /** nothing is judged for a while (s): at the start, and after a change (shaders compile, buffers are made) */
   private settle = 3;
-  /** a sharpness that was too slow once */
+  /** shaders are being built off the frame: frames come late for that, on any machine, the first time it's here */
+  building = false;
+  /** what was too slow has had its second try (or the glow was asked to stay off) */
+  tried = false;
+  /** a sharpness that was too slow once; and how it was drawn before a better one that's still to prove itself */
   private never = Infinity;
+  private before: Picture | null = null;
   /** calm pictures at the steady rate until then (ms); how long the next time (s), twice as long each time */
   private restTill = -Infinity;
   private rest = 60;
@@ -52,21 +59,28 @@ export class Pacer implements Picture {
     if (gap < (n - 0.4) * this.beat) return 0;
     this.drawn = t;
     const dt = Math.min(0.05, gap / 1000);
-    this.settle -= dt;
-    // (start-up, shaders compiling, a tab that was in the background: no measure of what this machine can do)
-    if (this.settle > 0 || gap > 250) return dt;
-    // (a display may slow its own beat for a still finger, 90 a second to 60: 50 frames a second are never late)
-    this.late += ((gap > Math.max((n + 0.5) * this.beat, 20) ? 1 : 0) - this.late) * Math.min(1, dt / LATELY);
+    this.settle = this.building ? 1.5 : this.settle - gap / 1000;
+    // (start-up, shaders compiling: no measure of what this machine can do)
+    if (this.settle > 0) return dt;
+    // (a display may slow its own beat for a still finger, 90 a second to 60: 50 frames a second are never late. A share of
+    // the frames, however long each was up: counted by their length, four hiccups in a row were a machine that can't keep up)
+    this.late += ((gap > Math.max((n + 0.5) * this.beat, 20) ? 1 : 0) - this.late) * Math.min(1, (n * this.beat) / 1000 / LATELY);
     this.fine = this.late < 0.02 ? this.fine + dt : 0;
     if (this.late > LATE) this.ease(t, calm && !resting);
-    else if (this.fine > ROOM && this.dpr < this.most && this.dpr + 0.25 < this.never) this.to(Math.min(this.most, this.dpr + 0.25), this.lite);
+    else if (this.fine > ROOM) {
+      this.before = null;                                  // (it's proved itself)
+      if (this.dpr < this.most && this.dpr + 0.25 < this.never) this.better(this.dpr + 0.25, this.lite);
+      else if (this.fine > AGAIN && !this.tried && (this.lite || this.dpr < this.cap)) { this.tried = true; this.never = Infinity; this.better(this.dpr + (this.lite ? 0 : 0.25), false); }
+    }
     return dt;
   }
   private get most() { return this.lite ? 1 : this.cap; }
 
-  /** too slow: the next thing to give up */
+  private better(dpr: number, lite: boolean) { const was = { dpr: this.dpr, lite: this.lite }; this.to(Math.min(this.cap, dpr), lite); this.before = was; }
+  /** too slow: back to how it was, if it has only just got better; otherwise the next thing to give up */
   private ease(t: number, calm: boolean) {
-    if (calm && this.phone && this.fit(STEADY) > this.beats) { this.restTill = t + this.rest * 1000; this.rest = Math.min(960, this.rest * 2); this.again(); }
+    if (this.before) this.to(this.before.dpr, this.before.lite);
+    else if (calm && this.phone && this.fit(STEADY) > this.beats) { this.restTill = t + this.rest * 1000; this.rest = Math.min(960, this.rest * 2); this.again(); }
     else if (this.dpr > 1) this.to(Math.max(1, this.dpr - 0.25), this.lite);
     else if (!this.lite) this.to(this.dpr, true);
     else if (this.dpr > 0.75) this.to(0.75, true);
@@ -74,7 +88,7 @@ export class Pacer implements Picture {
   }
   private to(dpr: number, lite: boolean) {
     if (dpr < this.dpr) this.never = Math.min(this.never, this.dpr);
-    this.dpr = dpr; this.lite = lite;
+    this.dpr = dpr; this.lite = lite; this.before = null;
     this.again();
     this.change(this);
   }

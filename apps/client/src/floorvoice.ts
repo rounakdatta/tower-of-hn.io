@@ -15,14 +15,14 @@ import { emoGain, type AudioEngine } from './audio.ts';
 import type { TableSpot } from './interior.ts';
 import type { Room } from './room.ts';
 import type { Stage } from './stage.ts';
-import { Performer, stir, tone, type Line, type Stir } from './performer.ts';
+import { Performer, Stirs, tone, type Line, type Stir } from './performer.ts';
 import { BREATH, MORE, lineEnd, pause, startAt, talking } from './pace.ts';
 import { relax, restingSmile, type Crowd } from './people.ts';
 import { saidAfter, type FloorClock, type Strand } from './floortime.ts';
 
 /** seconds of audio scheduled ahead */
 const LEAD = 1.0;
-/** a comment with no voice yet is waited for this long (s), then passed */
+/** a comment with no voice yet is waited for this long (s), then passed; one of somebody you asked to hear, longer (MORE) */
 const WAIT = 4;
 /** comments fetched and decoded ahead of the one playing */
 const AHEAD = 3;
@@ -46,6 +46,8 @@ export class FloorVoice {
   private cursor = 0;
   private sched: Said[] = [];
   private ready = new Map<number, Ready>();
+  /** the comments whose words are kept decoded (by id): the next few, no more (a minute of voice is 6 MB) */
+  private wanted = new Set<number>();
   private loading = new Set<string>();
   private perfs = new Map<TableSpot, Performer>();
   private asked = new Map<string, number>();
@@ -81,7 +83,7 @@ export class FloorVoice {
     // (a pause anywhere, at a table or here, suspended the sound: what starts now is heard)
     if (this.audio.ctx?.state === 'suspended' && !document.hidden) this.audio.ctx.resume().catch(() => {});
     this.k = this.from = this.after(Math.max(0, Math.min(c.comments.length, from)) - 1);
-    this.done = 0; this.cursor = this.audio.now() + 0.05; this.stage = ''; this.spans = []; this.announced = this.stirred = -1;
+    this.done = 0; this.cursor = this.audio.now() + 0.05; this.stage = ''; this.spans = []; this.announced = -1; this.unsaid = 0; this.stirs.again();
     this.playing = c.comments.length > 0; this.paused = false;
     this.prefetch();
   }
@@ -127,9 +129,9 @@ export class FloorVoice {
   onComment: (i: number) => void = () => {};
   /** the floor's last comment has been said */
   onEnd: () => void = () => {};
-  /** a comment begins that stirs the room (performer.ts: stir), and the last one that did */
+  /** what's being said stirs the room (performer.ts: Stirs) */
   onStir: (what: Stir, spot: TableSpot) => void = () => {};
-  private stirred = -1;
+  private stirs = new Stirs();
   /** each comment said lately: when its words start and end (audio time) */
   private spans: { i: number; s0: number; s1: number; partial: boolean }[] = [];
 
@@ -158,7 +160,17 @@ export class FloorVoice {
   /** Has crowd person i something left to say: a line in hand, or the rest of their comment on its way? */
   owes(i: number) { return this.sched.some((s) => s.who === i) || (this.playing && this.done > 0 && this.c?.comments[this.k]?.by === this.crowd.people[i]?.name); }
   /** the comment index being said (or about to be) */
-  get at() { return this.current()?.i ?? this.k; }
+  get at() { return this.current()?.i ?? (this.announced >= 0 ? this.announced : this.k); }
+  /** (tests) comments whose words are in memory, decoded */
+  get held() { return this.ready.size; }
+  /** comments passed over since the start: they had no voice to say them with */
+  unsaid = 0;
+  /** Whose words are being waited for, long enough to wonder (null: nobody's): somebody you asked to hear whose comment
+   *  has no voice yet, or whoever is in the middle of one the rest of which is on its way. */
+  get awaited(): string | null {
+    if (!this.playing || this.paused || !(this.done || (this.only && /^(voice|load)/.test(this.stage))) || this.audio.now() - Math.max(this.waitFrom, this.cursor) < 0.7) return null;
+    return this.c!.comments[this.k]?.by ?? null;
+  }
 
   /** Everyone again: what's being said is finished, and the floor goes on from there. */
   everyone() {
@@ -186,11 +198,8 @@ export class FloorVoice {
     for (const [spot, perf] of this.perfs) {
       const lines = this.sched.filter((s) => s.spot === spot), cur = talking(lines, now);
       perf.animate(lines, cur, now, dt, { onCamera: cur?.who, cam: this.lens ?? undefined });
-      if (cur && cur.i !== this.stirred) {
-        this.stirred = cur.i;
-        const what = stir(perf.plan(cur, lines), now);
-        if (what) this.onStir(what, spot);
-      }
+      const what = cur && this.stirs.due(cur.turn.id, perf.plan(cur, lines), now);
+      if (what) this.onStir(what, spot);
       if (!lines.length && !this.speakingAt(spot)) { perf.reset(); this.perfs.delete(spot); }
     }
     // speakers who have had their say go back to their places (not while they're due again)
@@ -232,17 +241,18 @@ export class FloorVoice {
     if (!turn || !spot) { this.next(); return; }
     if (!turn.v) {
       this.want(said.table, turn);
-      if (this.waited(`voice:${turn.id}`, now) > ((this.sync.head?.load ?? 0) > 12 ? 1.5 : WAIT)) this.next();
+      if (this.only) this.announce(said.i);               // (the room and the camera go to them, and wait there)
+      if (this.waited(`voice:${turn.id}`, now) > (this.only ? MORE : (this.sync.head?.load ?? 0) > 12 ? 1.5 : WAIT)) this.pass();
       return;
     }
     const r = this.load(turn);
-    if (!r) { if (this.waited(`load:${turn.id}`, now) > 12) this.next(); return; }
+    if (!r) { if (this.waited(`load:${turn.id}`, now) > 12) this.pass(); return; }
     // (its moment comes first: the room moves to it, so whoever writes it is in the room to say it)
-    if (this.announced !== said.i) { this.announced = said.i; this.onComment(said.i); }
+    this.announce(said.i);
     const here = this.room.callOver(turn.by, spot, now);
     if ((here === 'coming' || here === 'busy') && !this.done) {
       const w = this.waited(`call:${turn.id}`, now);
-      if (w > 20) { this.next(); return; }
+      if (w > 20) { this.pass(); return; }
       if (w < (here === 'coming' ? 0.8 : 2)) return;    // (cue: they speak as they come, from the table)
     }
     if (r.side.clips.length <= this.done) {
@@ -283,46 +293,38 @@ export class FloorVoice {
     this.next();
   }
 
+  private announce(i: number) { if (this.announced !== i) { this.announced = i; this.onComment(i); } }
   private next() {
-    const c = this.c!, said = c.comments[this.k];
-    if (said) this.ready.delete(said.id);
     this.k = this.after(this.k); this.done = 0; this.stage = '';
     this.prefetch();
   }
+  private pass() { this.unsaid++; this.next(); }
 
   /** the next few comments' words, fetched and decoded while this one plays */
-  private prefetch() {
-    const c = this.c;
-    if (!c) return;
-    for (let k = this.k, n = 0; k < c.comments.length && n < AHEAD; k = this.after(k), n++) {
-      const turn = this.turnOf.get(c.comments[k].id);
-      if (turn?.v) this.load(turn);
-    }
-  }
+  private prefetch() { this.keepFrom(this.k, AHEAD); }
   /** (scrubbing) comment k is where the finger rests: its words and the next one's, ready for a release there */
-  prefetchAt(k: number) {
-    const c = this.c;
+  prefetchAt(k: number) { this.keepFrom(Math.max(0, k), 2); }
+  /** `many` comments' words from k on, and nobody else's: every place a finger has rested was still in memory */
+  private keepFrom(from: number, many: number) {
+    const c = this.c, turns: Turn[] = [];
     if (!c) return;
-    for (let j = Math.max(0, k), n = 0; j < c.comments.length && n < 2; j = this.after(j), n++) {
-      const turn = this.turnOf.get(c.comments[j].id);
-      if (turn?.v) this.load(turn);
-    }
+    for (let k = from, n = 0; k < c.comments.length && n < many; k = this.after(k), n++) { const u = this.turnOf.get(c.comments[k].id); if (u) turns.push(u); }
+    this.wanted = new Set(turns.map((u) => u.id));
+    for (const id of this.ready.keys()) if (!this.wanted.has(id)) { this.ready.delete(id); this.loading.delete(this.turnOf.get(id)?.v?.[0] ?? ''); }
+    for (const u of turns) if (u.v) this.load(u);
   }
   /** what we know of comment k's words right now (fetched): for the line's card */
   snippet(k: number): string | null {
     const id = this.c?.comments[k]?.id;
-    const r = id === undefined ? undefined : this.ready.get(id) ?? this.kept.get(id);
-    return r ? r.side.clips.map((x) => x.t).join(' ') : null;
+    return (id !== undefined && this.kept.get(id)?.clips.map((x) => x.t).join(' ')) || null;
   }
   /** comment k's first words and who says them, if they're here already (the caption on a release, at once) */
   first(k: number): { who: string; text: string; side: Sidecar } | null {
-    const id = this.c?.comments[k]?.id;
-    const r = id === undefined ? undefined : this.ready.get(id) ?? this.kept.get(id);
-    const clip = r?.side.clips[0];
-    return clip ? { who: clip.who, text: clip.t, side: r!.side } : null;
+    const id = this.c?.comments[k]?.id, side = id === undefined ? undefined : this.kept.get(id), clip = side?.clips[0];
+    return clip ? { who: clip.who, text: clip.t, side: side! } : null;
   }
   /** (the card's words outlive the playing: a few dozen sidecars, kept by id) */
-  private kept = new Map<number, Ready>();
+  private kept = new Map<number, Sidecar>();
 
   private waited(stage: string, now: number) {
     if (this.stage !== stage) { this.stage = stage; this.waitFrom = now; }
@@ -331,13 +333,14 @@ export class FloorVoice {
 
   private load(turn: Turn): Ready | null {
     const r = this.ready.get(turn.id), path = turn.v![0];
+    this.wanted.add(turn.id);
     if (r && (r.side.clips.length > this.done || !r.side.partial || this.loading.has(path))) return r;
     if (!this.loading.has(path)) {
       this.loading.add(path);
       const keep = (x: Ready) => {
         const have = this.ready.get(turn.id);
-        if (!have || x.side.clips.length >= have.side.clips.length) this.ready.set(turn.id, x);
-        this.kept.set(turn.id, x);
+        if (this.wanted.has(turn.id) && (!have || x.side.clips.length >= have.side.clips.length)) this.ready.set(turn.id, x);
+        this.kept.set(turn.id, x.side);
         if (this.kept.size > 48) this.kept.delete(this.kept.keys().next().value!);
       };
       this.sync.sidecar(path)
@@ -354,7 +357,8 @@ export class FloorVoice {
           }
         })
         .catch(() => { /* asked again when wanted again */ })
-        .finally(() => setTimeout(() => this.loading.delete(path), 3000));
+        // (one nobody was waiting for any more was let go as it came: wanted after all, it's fetched again at once)
+        .finally(() => setTimeout(() => this.loading.delete(path), this.wanted.has(turn.id) ? 3000 : 0));
     }
     return r ?? null;
   }

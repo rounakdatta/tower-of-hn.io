@@ -247,18 +247,20 @@ test('someone\'s card has a photo of them, taken where they are, and taking it c
 });
 
 test('sitting down before you\'ve landed takes you to the table, and keeps you there', async ({ page }) => {
-  await page.goto(`/?record&manual&webgl&data=/fx/onepassword/live/&play=${PLAY}&narrate&t=1h`);
-  await page.waitForFunction(() => (window as unknown as W).__ready === true);
-  await page.evaluate(() => (window as unknown as W).__tohn.enter(0));
-  await page.waitForFunction(() => (window as unknown as W).__tohn.mode() === 'floor');
-  await step(page, 45);
-  expect((await call<{ busy: boolean }>(page, 'floorView')).busy, 'still on the way in').toBe(true);
-  await call(page, 'sit'); await step(page, 75);
-  for (let k = 0; k < 8; k++) {
-    await step(page, 30);
-    const s = await call<{ cam: number[]; table: { pos: number[]; r: number } | null }>(page, 'scene');
-    expect((await floor(page)).mode).toBe('table');
-    expect(Math.hypot(s.cam[0] - s.table!.pos[0], s.cam[2] - s.table!.pos[2]) - s.table!.r, 'the camera is at the table').toBeLessThan(4.5);
+  for (const early of [15, 45]) {      // (frames into the flight: the flight used to win, and the table's first shot played to a camera 15 m off)
+    await page.goto(`/?record&manual&webgl&data=/fx/onepassword/live/&play=${PLAY}&narrate&t=1h`);
+    await page.waitForFunction(() => (window as unknown as W).__ready === true);
+    await page.evaluate(() => (window as unknown as W).__tohn.enter(0));
+    await page.waitForFunction(() => (window as unknown as W).__tohn.mode() === 'floor');
+    await step(page, early);
+    expect((await call<{ busy: boolean }>(page, 'floorView')).busy, 'still on the way in').toBe(true);
+    await call(page, 'sit'); await step(page, 60);
+    for (let k = 0; k < 12; k++) {
+      const s = await call<{ cam: number[]; table: { pos: number[]; r: number } | null }>(page, 'scene');
+      expect((await floor(page)).mode).toBe('table');
+      expect(Math.hypot(s.cam[0] - s.table!.pos[0], s.cam[2] - s.table!.pos[2]) - s.table!.r, `sat down ${early} frames in, ${2 + k / 2} s later the camera is at the table`).toBeLessThan(4.5);
+      await step(page, 15);
+    }
   }
 });
 
@@ -266,9 +268,20 @@ test('on your feet you\'re never inside anybody, whichever table you get up from
   await enter(page, 'onepassword', '&narrate&t=3h');
   const near = () => page.evaluate(() => { const t = (window as unknown as { __tohn: T }).__tohn, c = t.scene().cam; return Math.min(...t.heads().map((h: { x: number; y: number; z: number }) => Math.hypot(h.x - c[0], h.y - c[1], h.z - c[2]))); });
   const tables = await call<{ x: number; z: number }[]>(page, 'tables');
+  let behind = 0;
   for (const k of [0, 1, 2, 5, 9, 14, 20, 27]) {
     await call(page, 'sit', k); await step(page, 45);
     expect((await floor(page)).mode, `at table ${k}`).toBe('table');
+    // seen from behind whoever has the floor: you got up toward the camera, and that was where they stood
+    behind += await page.evaluate((c) => {
+      const t = (window as unknown as { __tohn: T }).__tohn;
+      const them = t.people().map((p: { x: number; z: number }) => ({ x: p.x - c.x, z: p.z - c.z, d: Math.hypot(p.x - c.x, p.z - c.z) })).filter((p: { d: number }) => p.d < 3).sort((a: { d: number }, b: { d: number }) => b.d - a.d)[0];
+      if (!them) return 0;
+      const far = (them.d + 1.5) / them.d;
+      t.lens(c.x + them.x * far, 1.7, c.z + them.z * far, c.x, 1.1, c.z);
+      return 1;
+    }, tables[k]);
+    await step(page, 1);
     await call(page, 'standUp');
     for (let n = 0; n < 12; n++) { await step(page, 4); expect(await near(), `getting up from table ${k}`).toBeGreaterThan(0.35); }
     expect(await near(), `standing at table ${k}`).toBeGreaterThan(0.5);
@@ -276,6 +289,7 @@ test('on your feet you\'re never inside anybody, whichever table you get up from
     expect(Math.hypot(w.x - tables[k].x, w.z - tables[k].z), 'and still beside it').toBeLessThan(3);
     await expect(page.locator('#sitdown'), 'with the way back down').toHaveClass(/show/);
   }
+  expect(behind, 'there was somebody to get up behind').toBeGreaterThan(4);
 });
 
 test('whoever is speaking is seen to: their face to the lens, their mouth moving, the caption clear of every face; on foot and at a table', async ({ page }) => {

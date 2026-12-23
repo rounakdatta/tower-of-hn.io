@@ -24,9 +24,14 @@ export class Rig {
   cut(p: THREE.Vector3, t: THREE.Vector3, drift = 0.18) {
     this.route = null;
     this.pos.copy(p); this.target.copy(t); this.dur = 0;
+    this.fov = this.fovTarget;                           // (the lens with it: a close-up used to begin as a wide, and zoom in)
     this.drift.copy(t).sub(p).normalize().multiplyScalar(drift);   // dolly in slowly
     this.driftT = 0;
   }
+
+  /** Give up wherever it was going (the camera is someone else's from here): a flight left behind ended the next time the
+   *  rig had the camera, minutes later, in one frame, and told whoever had asked for it that you'd landed. */
+  drop() { this.route = null; this.dur = 0; }
 
   glide(p: THREE.Vector3, t: THREE.Vector3, dur: number, now: number, drift = 0, arc = 1) {
     this.route = null;

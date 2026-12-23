@@ -11,6 +11,17 @@ export const PLAY = 'crowd,floor,stream,cue,quick';
 export type W = { __ready: boolean; __tohn: Record<string, (...a: unknown[]) => unknown> };
 export const step = (page: Page, n: number, dt = 1 / 30) => page.evaluate(([n, dt]) => { for (let k = 0; k < n; k++) (window as unknown as W).__tohn.frame(dt, false); }, [n, dt] as const);
 export const call = <T>(page: Page, fn: string, ...a: unknown[]) => page.evaluate(([fn, a]) => (window as unknown as W).__tohn[fn as string](...(a as unknown[])), [fn, a] as const) as Promise<T>;
+/** Until it's so: `is` is asked in the page, before every frame (its hooks, and `arg`; nothing else is in reach), and what
+ *  comes from the server gets its turns. What it said, once it's anything. */
+export async function until<A, R>(page: Page, what: string, is: (t: Record<string, (...a: any[]) => any>, arg: A) => R, arg?: A, secs = 240, dt = 1 / 20): Promise<NonNullable<R>> {
+  const said = await page.evaluate(async ([src, arg, frames, dt]) => {
+    const ask = (0, eval)(`(${src})`) as (t: unknown, arg: unknown) => unknown, t = (window as unknown as W).__tohn;
+    for (let n = 0; n < frames; n++) { const v = ask(t, arg); if (v) return v; t.frame(dt, false); if (n % 12 === 11) await new Promise((r) => setTimeout(r)); }
+    return null;
+  }, [is.toString(), arg, Math.round(secs / dt), dt] as const);
+  if (!said) throw new Error(`${secs} s, and never: ${what}`);
+  return said as NonNullable<R>;
+}
 export interface Floor { on: boolean; R: number; height: number; clip: number; revealed: boolean; t: number; end: number; u: number; tables: number; people: number; here: number; said: number; by: string | null; playing: boolean; mode: string; line: boolean; band: [number, number] | null; valuetext: string }
 
 export async function enter(page: Page, fx: string, extra = '') {
@@ -36,16 +47,23 @@ export async function drag(page: Page, from: number, to: number, steps = 12, fra
     await page.mouse.move(a.x, a.y - 30); await page.mouse.move(a.x, a.y);
     await page.mouse.down();
     for (const p of pts) { await page.mouse.move(p.x, p.y); if (frames) await step(page, frames); }
-    return { up: () => page.mouse.up(), to: async (f: number) => { const c = await at(page, f); await page.mouse.move(c.x, c.y); } };
+    return { up: () => page.mouse.up(), to: async (f: number) => { const c = await at(page, f); await page.mouse.move(c.x, c.y); }, pinch: async () => { throw new Error('a mouse has no second finger'); } };
   }
   const cdp = await page.context().newCDPSession(page);
   const touchAt = (type: 'touchStart' | 'touchMove' | 'touchEnd', x: number, y: number) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y, id: 1 }] });
-  // (a first touch on the bare line only raises it: lift, then take hold)
-  await touchAt('touchStart', a.x, a.y); await touchAt('touchEnd', a.x, a.y); await page.waitForTimeout(60);
+  // (a first touch on the bare line only raises it: lift, then take hold. On a line that's already up, a touch seeks)
+  if (await page.locator('#timeline').getAttribute('data-state') === 'rest') { await touchAt('touchStart', a.x, a.y); await touchAt('touchEnd', a.x, a.y); await page.waitForTimeout(60); }
   await touchAt('touchStart', a.x, a.y);
   for (const p of pts) { await touchAt('touchMove', p.x, p.y); if (frames) await step(page, frames); }
   let last = pts[pts.length - 1];
-  return { up: () => touchAt('touchEnd', last.x, last.y), to: async (f: number) => { const c = await at(page, f); last = c; await touchAt('touchMove', c.x, c.y); } };
+  return {
+    up: () => touchAt('touchEnd', last.x, last.y), to: async (f: number) => { const c = await at(page, f); last = c; await touchAt('touchMove', c.x, c.y); },
+    /** a second finger lands on the picture, and both go: the drag is off, as for a pinch */
+    pinch: async () => {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ ...last, id: 1 }, { x: 200, y: 300, id: 2 }] }); await page.waitForTimeout(60);
+      await touchAt('touchEnd', 0, 0); await page.waitForTimeout(60);
+    },
+  };
 }
 /** the room settled on its moment: fades and lamps done easing */
 export const settle = (page: Page) => step(page, 75);

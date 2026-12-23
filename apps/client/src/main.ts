@@ -102,10 +102,10 @@ const plain = new THREE.RenderPipeline(renderer, plainOut), film = new THREE.Ren
 let dofOn = false, lite = params.has('lite');
 /** shallow focus only at the table: film-like close-ups, no cost elsewhere */
 function setDof(on: boolean) { dofOn = on; }
-function goLite() {
-  if (lite) return;
-  lite = true;
-  console.info('render: lite (no bloom, no depth of field)');
+function goLite(on: boolean) {
+  if (lite === on) return;
+  lite = on;
+  console.info(on ? 'render: lite (no bloom, no depth of field)' : 'render: bloom and depth of field again');
 }
 
 buildSky(scene);
@@ -169,18 +169,19 @@ floorVoice.onComment = (i) => {
 };
 // how a line goes down: a ripple through everyone round it (seen), and in a hall, heard: they laugh, or the talk stops
 director.onStir = floorVoice.onStir = (what, spot) => {
-  audience.react(what.kind, spot.pos.x, spot.pos.z, clock + what.after, what.amp);
+  audience.react(what.kind, spot.pos.x, spot.pos.z, clock, what.amp);
   if (!building || floorMode.people < 3) return;
-  if (what.kind === 'laugh') after(what.after + 0.15, () => hallSound.laugh({ x: spot.pos.x, y: roomY + 1.4, z: spot.pos.z }, what.amp));
-  else if (what.kind === 'gasp') after(what.after, () => hallSound.hush(clock));
+  if (what.kind === 'laugh') hallSound.laugh({ x: spot.pos.x, y: roomY + 1.4, z: spot.pos.z }, what.amp);
+  else if (what.kind === 'gasp') hallSound.hush(clock);
 };
 // (lean back in a building: when the floor has been said, on to the next floor down the ranking, as at a table)
 floorVoice.onEnd = () => {
   if (only) {
-    // everything one person said has been said: the floor goes on from there
-    const { name, said } = only, next = saidAfter(floorMode.clock!, said[said.length - 1]);
+    // everything one person said has been said (but what has no voice yet: said so, not passed off as the lot): the floor
+    // goes on from there
+    const { name, said } = only, next = saidAfter(floorMode.clock!, said[said.length - 1]), n = floorVoice.unsaid, who = `<b>${esc(name)}</b>`;
     hearEveryone();
-    ui.toast(`That’s all <b>${esc(name)}</b> said here. Everyone again`);
+    ui.toast(`${n >= said.length ? `${who}’s ${n > 1 ? 'comments aren’t' : 'comment isn’t'} voiced yet` : `That’s all ${who} said here${n ? ` (${n} not voiced yet)` : ''}`}. Everyone again`);
     if (builtFloor && next < floorMode.clock!.comments.length) floorVoice.start(builtFloor, floorMode.clock!, spots, next);
     return;
   }
@@ -311,12 +312,13 @@ function floorShow(t: number, force = false) {
 let chimeAt = -1e9, floorJumpAt = -1e9, chimes = 0;
 /** the narration is going (on foot, the floor's; seated, the director's) */
 const floorPlaying = () => (mode === 'table' ? director.playing && !director.paused : floorVoice.playing && !floorVoice.paused);
-/** where the room was when a drag began, and how it was being watched: a drag that ends without a seek goes back there */
-let floorBefore: { t: number; playing: boolean; walking: boolean; pos: THREE.Vector3; yaw: number } | null = null;
+/** where the room was when a drag began (its moment, and the comment being said), and how it was being watched: a drag
+ *  that ends without a seek goes back there */
+let floorBefore: { t: number; k: number; playing: boolean; paused: boolean; walking: boolean; pos: THREE.Vector3; yaw: number } | null = null;
 let floorNoted = !!localStorage.getItem('tohn-floor-note');
 function floorScrubbing(on: boolean) {
   if (on) {
-    floorBefore = { t: floorMode.t, playing: floorPlaying(), walking: walk.enabled, pos: walk.pos.clone(), yaw: walk.yaw };
+    floorBefore = { t: floorMode.t, k: floorVoice.at, playing: floorVoice.playing, paused: floorVoice.paused, walking: walk.enabled, pos: walk.pos.clone(), yaw: walk.yaw };
     if (mode === 'table') { director.hold(true); director.establish(clock); }
     else { floorVoice.stop(); overview(); }
     // (the line keeps a rule HN doesn't: when people leave. Said where it shows, the first time someone scrubs)
@@ -326,13 +328,14 @@ function floorScrubbing(on: boolean) {
   // a drag that ended without a seek (cancelled): the room goes back to where it was, the narration with it
   // (a seek, if there is one, comes straight after this and takes floorBefore: then there's nothing to go back to)
   setTimeout(() => {
-    if (!building || scrubber.scrubbing || !floorBefore) return;
+    if (!building || mode === 'tower' || scrubber.scrubbing || !floorBefore) return;
     const b = floorBefore; floorBefore = null;
     floorJumpAt = clock;
     floorShow(b.t, true);
     if (mode === 'table') { director.hold(false); return; }
     if (b.walking) floorLand(b.pos, b.yaw);
-    if (b.playing && builtFloor && floorMode.clock) { floorVoice.start(builtFloor, floorMode.clock, spots, Math.max(0, latest(floorMode.clock, b.t))); if (!b.walking) startFollow(); }
+    // (from the comment, not the moment: hearing one person, the clock may be minutes past what they were saying)
+    if (b.playing && builtFloor && floorMode.clock) { floorVoice.start(builtFloor, floorMode.clock, spots, b.k); if (b.paused) floorVoice.togglePause(); if (!b.walking) startFollow(); }
   }, 0);
 }
 function floorScrub(u: number, k: number) {
@@ -384,6 +387,7 @@ function stopFollow() {
   follow = false; followSpot = null; overhead = false;
   ui.hint('');
   if (mode !== 'floor' || walk.enabled || scrubber.scrubbing) return;
+  rig.drop();
   walk.begin(camera.position, Math.atan2(rig.target.x - camera.position.x, rig.target.z - camera.position.z));
 }
 function followFrame() {
@@ -485,7 +489,7 @@ function floorLand(at: THREE.Vector3, yaw: number) {
   rig.fovTarget = 56;
   const over = Math.max((from.y + stand.y) / 2, Math.min(roomY + hallView.height - 0.8, stand.y + Math.min(6, d * 0.2)));
   moveCam([from, from.clone().lerp(stand, 0.55).setY(over), stand], [rig.target.clone(), look, look.clone()], followTime(d), () => {
-    if (mode !== 'floor' || scrubber.scrubbing) return;
+    if (mode !== 'floor' || follow || scrubber.scrubbing) return;      // (asked to follow on the way down: it goes on from here)
     walk.begin(stand, yaw);
   });
 }
@@ -629,7 +633,7 @@ function seatActors(s: TableSpot) {
 function unseatActors(s: TableSpot) {
   for (const st of s.seats) {
     const i = crowd.index(st.name), a = hallStage.ix.get(st.name);
-    if (i >= 0) { room.leave(i); crowd.hide(i); }
+    if (i >= 0) { room.leave(i); room.forget(i); crowd.hide(i); }
     if (a !== undefined) hallAudience.away(a, false, clock, false);
   }
   s.seats = [];
@@ -646,7 +650,7 @@ function sweepActors() {
     const p = crowd.people[i];
     if (p.hidden || keep.has(p.name)) continue;
     const a = hallStage.ix.get(p.name);
-    room.leave(i); hallStage.free(i); crowd.hide(i);
+    room.leave(i); room.forget(i); hallStage.free(i); crowd.hide(i);
     if (a !== undefined) hallAudience.away(a, false, clock, false);
   }
 }
@@ -723,13 +727,13 @@ const walk = new WalkCam(camera, renderer.domElement, scene);
 walk.lens = (f) => rig.lens(f);
 // what's in the way, refreshed in place (asked for every step: no new objects each frame)
 const obstacleList: { x: number; z: number; r: number }[] = [], nearList: number[] = [];
-walk.obstacles = () => {
+walk.obstacles = (near) => {
   let n = 0;
   const put = (x: number, z: number, r: number) => { const o = (obstacleList[n++] ??= { x: 0, z: 0, r: 0 }); o.x = x; o.z = z; o.r = r; };
   for (const s of spots) if (!s.bar) put(s.pos.x, s.pos.z, s.radius + 0.42);
   for (const p of crowd.people) if (!p.hidden) put(p.pose.pos.x + (p.shove?.x ?? 0), p.pose.pos.z + (p.shove?.z ?? 0), 0.34);   // where they stand
   // (a building's audience is the whole floor: only those within a few steps can be walked into)
-  if (room.stage && building) for (const i of audience.near(walk.pos.x, walk.pos.z, 5, nearList)) { const pl = audience.places[i]; put(pl.x, pl.z, 0.34); }
+  if (room.stage && building) for (const i of audience.near(near.x, near.z, 5, nearList)) { const pl = audience.places[i]; put(pl.x, pl.z, 0.34); }
   else if (room.stage) for (const i of audience.ground) { if (audience.present(i)) { const pl = audience.places[i]; put(pl.x, pl.z, 0.34); } }
   obstacleList.length = n;
   return obstacleList;
@@ -873,7 +877,11 @@ replies.start(() => you.me);
 // the floor at a glance: tap a table there to walk over
 const map = new Minimap();
 map.onPick = (s) => walkToTable(s);
-map.onWalk = (x, z) => { if (walk.enabled) { chose = ui.chosen = true; walk.goTo(new THREE.Vector3(x, 0, z)); } };
+map.onWalk = (x, z) => {
+  const p = new THREE.Vector3(x, 0, z);
+  if (walk.enabled) { chose = ui.chosen = true; walk.goTo(p); }
+  else if (walk.led()) { chose = ui.chosen = true; floorLand(p, Math.atan2(x - camera.position.x, z - camera.position.z)); }
+};
 /** Go up to a table (from its sign, the map, or a tap on it), beside it and facing it: on foot if it's close by, over the
  *  hall if it's far (a stroll across a big one took thirteen seconds) or if that's where the camera is. */
 function walkToTable(s: TableSpot) {
@@ -1071,6 +1079,9 @@ let doorSlot = -1;
 /** they picked a table themselves (hands-free and deep links otherwise sit at the best one) */
 let chose = false;
 let walkHint = !localStorage.getItem('tohn-walk');
+/** the floors asked for so far; and the one a link asked for */
+let entering = 0;
+const linked = Number(params.get('story') ?? 0);
 /**
  * Into a floor. The room is built before we leave (behind its glass), so nothing pops in: one unbroken flight
  * to the window, through glass that clears as we come close (people already talking inside), to where you'll
@@ -1080,9 +1091,10 @@ async function enterFloor(sid: number, push = false, listen = false) {
   void listen;
   hush();
   if (!sync.head) return;
-  const rank = sync.head.tower.indexOf(sid);
+  const rank = sync.head.tower.indexOf(sid), nth = ++entering;
   const floor = await sync.floor(sid);
-  if (!floor || rank < 0) return;
+  if (!floor || rank < 0 || nth !== entering) return;      // (another floor picked while this one was on its way: that one)
+  if (linked && linked !== sid) deepT = null;              // (a link's moment is its own floor's)
   if (activeStory >= 0 && activeStory !== sid) sync.unwatch(activeStory);
   activeStory = sid; activeFloor = floor; focusSid = sid;
   roomY = floorY(rank) - FLOOR_H * 0.47;
@@ -1391,13 +1403,14 @@ function standUp() {
   const p = standAt(sp ?? { pos: c, radius: 0.6 } as TableSpot, camera.position);
   const stand = new THREE.Vector3(p.x, roomY + EYE, p.z), look = new THREE.Vector3(c.x, roomY + 1.0, c.z);
   rig.pos.copy(camera.position);
-  const up = () => { ui.tableLabels(spots, roomY, walkToTable, bestSpot(false)); ui.showLabels(true); map.show(true); };
-  if (hearNext) { const who = hearNext; hearNext = ''; up(); hearOnly(who); return; }     // (off to hear someone: the camera goes there, not to your feet)
+  // (the signs and the map as you rise, whatever becomes of the way up: they came with the landing, and a hand on the
+  // line, up over the hall instead, left you without them)
+  ui.tableLabels(spots, roomY, walkToTable, bestSpot(false)); ui.showLabels(true); map.show(true);
+  if (hearNext) { const who = hearNext; hearNext = ''; hearOnly(who); return; }     // (off to hear someone: the camera goes there, not to your feet)
   // (up over whoever is between: they've stood closer round since you sat down)
   rig.fly([camera.position.clone(), camera.position.clone().lerp(stand, 0.5).setY(roomY + (building ? 2.15 : EYE)), stand], [rig.target.clone(), look, look.clone()], 1.3, clock, () => {
-    if (mode !== 'floor') return;
+    if (mode !== 'floor' || follow) return;
     walk.begin(stand, Math.atan2(c.x - stand.x, c.z - stand.z));
-    up();
   });
 }
 
@@ -1405,7 +1418,8 @@ function standUp() {
  *  and the glass closes behind you before the room goes (frame() clears it once you're well out). */
 function leaveFloor() {
   hideLine();
-  if (building) { floorVoice.stop(); hearEveryone(); hideFloorLine(); follow = false; overhead = false; if (director.spot) unseatActors(director.spot); }
+  // (a drag in hand ends with the line, and there's no floor to go back to: it used to start the narration again, over the tower)
+  if (building) { floorVoice.stop(); hearEveryone(); hideFloorLine(); floorBefore = null; follow = false; overhead = false; if (director.spot) unseatActors(director.spot); }
   const look0 = walk.enabled ? walk.look.clone() : rig.target.clone();
   director.stop(); setDof(false); mixer.exclude = null;
   nav(location.pathname, false);
@@ -1767,7 +1781,7 @@ function frame(dt: number, draw = true) {
   renderer.toneMappingExposure += (ev - renderer.toneMappingExposure) * Math.min(1, dt * 8);
   if (recording) audio.vclock = clock;
   tower.update(clock, dt);
-  sync.relaxed = mode === 'tower'; sync.listening = mode === 'table';
+  sync.relaxed = mode === 'tower'; sync.listening = mode === 'table' || (mode === 'floor' && floorPlaying());
   if (mode === 'tower' && (cam.enabled || !entered)) { cam.update(dt); tower.faceYaw = cam.theta; }
   else if (mode === 'floor' && walk.enabled) walk.update(dt);
   else rig.update(clock, dt);
@@ -1831,6 +1845,7 @@ function frame(dt: number, draw = true) {
     costed('actors', floorActors);
     followFrame();
     costed('voice', () => floorVoice.update(audio.now(), dt));
+    awaiting(mode === 'floor' ? floorVoice.awaited : null);
     costed('sound', () => hallHears(dt));
     if (!scrubber.scrubbing && !scrubber.holding && !floorBefore) {
       if (mode === 'floor' && floorVoice.playing) floorShow(floorVoice.time());
@@ -1911,6 +1926,14 @@ function captionFrame(dt: number) {
   ui.subs.place(talker, faces, picture, dt, cut, mode === 'floor' ? ui.rects : undefined);
 }
 
+/** (a building, on foot) three dots over whoever is being waited for, as at a table */
+let awaited: string | null = null;
+function awaiting(name: string | null) {
+  if (name === awaited) return;
+  awaited = name;
+  ui.waiting(name ? stage.headOf(name, new THREE.Vector3()) : null);
+}
+
 /** (a building, every frame) the hall as you hear it: which tables are talking round you, whether one is close enough to
  *  lean in to, and the steps of whoever walks past */
 const hallNow = { people: 0, tables: [] as number[], near: -1, speaking: false, seated: false }, trod: number[] = [];
@@ -1989,6 +2012,7 @@ if (recording) {
       slots: tower.slots.map((sl, i) => ({ i, sid: sl.sid, rank: sync.head?.tower.indexOf(sl.sid ?? -1), y: +sl.y.toFixed(2), label: (tower as unknown as { drawn: string[] }).drawn[i] })).filter((x) => x.rank !== undefined && x.rank >= 0 && x.rank < 5) }),
     standUp: () => standUp(),
     sit: (k?: number) => sit(k === undefined ? bestSpot() : spots[k]),
+    goTo: (k: number) => walkToTable(spots[k]),
     profile: (name: string) => showProfile(name),
     /** hearing one person: whom, which of their comments the narration is at, and what's left to say */
     hearing: () => (only ? { name: only.name, said: Array.from(only.said), marks: Number(document.querySelector<SVGElement>('.tl-mark')?.dataset.marks ?? 0) } : null),
@@ -2013,7 +2037,7 @@ if (recording) {
     /** (CROWD_V2) what the audience's shaders are told: where heads turn, the last reaction (x, z, start, kind) */
     audienceState: () => ({ focus: audience.u.focusB.value.toArray(), focusAt: audience.u.focusT.value, react: audience.u.react.value.toArray(), at: audience.u.at.value }),
     /** debug: the lens anywhere (room space: y from the floor), looking at a point, with a field of view */
-    lens: (x: number, y: number, z: number, tx: number, ty: number, tz: number, fov = 50) => { rig.cut(new THREE.Vector3(x, roomY + y, z), new THREE.Vector3(tx, roomY + ty, tz), 0); rig.fovTarget = fov; },
+    lens: (x: number, y: number, z: number, tx: number, ty: number, tz: number, fov = 50) => { rig.fovTarget = fov; rig.cut(new THREE.Vector3(x, roomY + y, z), new THREE.Vector3(tx, roomY + ty, tz), 0); },
     /** a plan of the room from above (for checks): tables, the people at them, the audience on the ground, the lens */
     plan: () => ({ R, tables: spots.filter((s) => !s.bar).map((s) => [+s.pos.x.toFixed(2), +s.pos.z.toFixed(2), +s.radius.toFixed(2)]),
       crowd: crowd.people.map((p, i) => [+(p.pose.pos.x + (p.shove?.x ?? 0)).toFixed(2), +(p.pose.pos.z + (p.shove?.z ?? 0)).toFixed(2), p.pose.seated ? 1 : 0, crowd.isWalking(i) ? 1 : 0, p.hidden ? 1 : 0, +(crowd.extent(i)?.body ?? 0.2).toFixed(2)]),
@@ -2042,7 +2066,7 @@ if (recording) {
     look: (name: string, off = 0, dist = 1.2) => {
       const i = crowd.index(name); if (i < 0) return null;
       const p = crowd.people[i], h = crowd.headPos(i), a = p.pose.facing + p.expr.turn + Math.max(-1.1, Math.min(1.1, p.expr.yaw)) + off;
-      rig.cut(new THREE.Vector3(h.x + Math.sin(a) * dist, h.y, h.z + Math.cos(a) * dist), h, 0); rig.fovTarget = 31;
+      rig.fovTarget = 31; rig.cut(new THREE.Vector3(h.x + Math.sin(a) * dist, h.y, h.z + Math.cos(a) * dist), h, 0);
       return { look: p.look.style, glasses: p.look.glasses, hood: p.look.hood, expr: p.expr };
     },
     scene: () => ({
@@ -2096,6 +2120,7 @@ if (recording) {
     /** (FLOOR_TIMELINE) the floor's comments in the order written (for tests: their moments, tables, writers) */
     floorComments: () => floorMode.clock?.comments.map((x) => ({ i: x.i, id: x.id, at: x.at, table: x.table, by: x.by })) ?? [],
     floorSpeaking: () => { const l = floorVoice.current(); return l ? { by: l.turn.by, id: l.turn.id, table: l.spot.index, seated: l.who >= 0 ? !!crowd.people[l.who]?.pose.seated : null, at: l.who >= 0 ? { x: crowd.people[l.who].pose.pos.x, z: crowd.people[l.who].pose.pos.z } : null } : null; },
+    floorHeld: () => floorVoice.held,
     /** (FLOOR_TIMELINE) the camera on foot: where it is (x, z), whether it's on its way somewhere, whether it's following */
     floorView: () => ({ cam: [camera.position.x, camera.position.z], busy: rig.busy(clock), following: follow, misses: followMisses }),
     /** where the camera would stand for `name` speaking at table k before they're in the room (x, z) */
@@ -2135,8 +2160,8 @@ if (recording) {
     const people = room.stage ? audience.drawn().reduce((a, b) => a + b, 0) + crowd.people.filter((p) => !p.hidden).length : crowd.people.length;
     fpsTag.textContent = `${Math.round(1000 / med)} fps · ${people.toLocaleString('en-US')} drawn · ${Math.floor((audience.triangles() + crowd.triangles()) / 1000)}k tris`;
   };
-  const pacer = new Pacer(beatOf(beats), DPR_CAP, touch, (p) => { if (p.lite) goLite(); if (p.dpr !== dpr) renderer.setPixelRatio((dpr = p.dpr)); });
-  pacer.lite = lite; timed = true;
+  const pacer = new Pacer(beatOf(beats), DPR_CAP, touch, (p) => { goLite(p.lite); if (p.dpr !== dpr) renderer.setPixelRatio((dpr = p.dpr)); });
+  pacer.lite = pacer.tried = lite; timed = true;
   let shown = 0;
   // the tower first, off the frame: it comes up whole, and the door answers meanwhile. Then its first frame has both kinds of
   // finish built (one is seen), and what's indoors follows while you're still at the door
@@ -2150,13 +2175,13 @@ if (recording) {
       if (fpsTag) fpsTick(t - shown);
       shown = t;
     });
-    warmShaders();
+    pacer.building = true;
+    warmShaders().finally(() => { pacer.building = false; });
   });
   ui.splash(() => {
     audio.ensure();
     arrive();
-    const story = Number(params.get('story') ?? 0);
-    if (story && sync.head?.tower.includes(story)) { deepLinked = true; after(1.2, () => enterFloor(story)); }
+    if (linked && sync.head?.tower.includes(linked)) { deepLinked = true; after(1.2, () => enterFloor(linked)); }
     else if (autopilot) after(4, () => sync.head && enterFloor(sync.head.tower[0]));
   });
   // keep the conversation going when the tab is hidden (rAF stops; a timer keeps scheduling audio)

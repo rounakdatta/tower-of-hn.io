@@ -30,7 +30,7 @@ export class WalkCam {
   /** where the camera looks: a cut to the table (sitting down) starts from here */
   look = new THREE.Vector3();
   /** what's in the way right now (tables, people) */
-  obstacles: () => Obstacle[] = () => [];
+  obstacles: (near: { x: number; z: number }) => Obstacle[] = () => [];
   /** the lens for a composition fov (the rig widens it on tall screens) */
   lens: (fov: number) => number = (f) => f;
   /** a walking line round the tables (room.ts); straight by default */
@@ -118,7 +118,7 @@ export class WalkCam {
     const c = this.camera.position, at = this.near(pos), up = c.y - this.roomY - EYE;
     this.land = null;
     if (!this.cuts && Math.hypot(c.x - pos.x, c.z - pos.z) < 0.5) {
-      this.land = { t: 0, T: 0.45 + 0.1 * Math.abs(up), x: c.x - at.x, y: up, z: c.z - at.z, pitch: Math.asin(Math.max(-1, Math.min(1, this.camera.getWorldDirection(this.f).y))) - pitch };
+      this.land = { t: 0, T: 0.45 + 0.1 * Math.abs(up) + 0.2 * Math.hypot(c.x - at.x, c.z - at.z), x: c.x - at.x, y: up, z: c.z - at.z, pitch: Math.asin(Math.max(-1, Math.min(1, this.camera.getWorldDirection(this.f).y))) - pitch };
     }
     this.pos.copy(at); this.yaw = yaw; this.pitch = pitch;
     this.stop(); this.vel.set(0, 0); this.turnTo = null; this.unmark(); this.enabled = true;
@@ -144,15 +144,23 @@ export class WalkCam {
 
   /** where you can stand, nearest p: inside the room, beside whatever is in the way */
   near(p: THREE.Vector3) {
-    const q = new THREE.Vector3(p.x, 0, p.z);
-    for (const o of this.obstacles()) {
+    const q = new THREE.Vector3(p.x, 0, p.z), obs = this.obstacles(q), rim = ROOM.R - 0.6;
+    for (const o of obs) {
       const dx = q.x - o.x, dz = q.z - o.z, d = Math.hypot(dx, dz);
       if (d >= o.r) continue;
       const ux = d > 1e-3 ? dx / d : this.pos.x - o.x, uz = d > 1e-3 ? dz / d : this.pos.z - o.z, n = Math.hypot(ux, uz) || 1;
       q.set(o.x + (ux / n) * (o.r + 0.05), 0, o.z + (uz / n) * (o.r + 0.05));
     }
     const r = Math.hypot(q.x, q.z);
-    if (r > ROOM.R - 0.6) q.multiplyScalar((ROOM.R - 0.6) / r);
+    if (r > rim) q.multiplyScalar(rim / r);
+    // (in a crowd, out of one person's way is into another's: then the nearest place that's clear of everybody, or, packed
+    // tight, the clearest there is)
+    const into = (x: number, z: number) => { let m = Math.max(0, Math.hypot(x, z) - rim - 0.01); for (const o of obs) m = Math.max(m, o.r - Math.hypot(x - o.x, z - o.z)); return m; };
+    let least = into(q.x, q.z);
+    for (let d = 0.2; d < 3 && least > 0; d += 0.2) for (let k = 0, n = Math.ceil(d * 24); k < n && least > 0; k++) {
+      const x = p.x + Math.cos((k / n) * 2 * Math.PI) * d, z = p.z + Math.sin((k / n) * 2 * Math.PI) * d, m = into(x, z);
+      if (m < least) { least = m; q.set(x, 0, z); }
+    }
     return q;
   }
   /** Walk to p (inside the room, never into a table or a person), round whatever is in between, then face `face`. */
@@ -293,7 +301,7 @@ export class WalkCam {
     }
     if (this.vel.lengthSq() > 1e-6) {
       this.pos.x += this.vel.x * dt; this.pos.z += this.vel.y * dt;
-      this.obs = this.obstacles();
+      this.obs = this.obstacles(this.pos);
       const bx = this.pos.x, bz = this.pos.z;
       this.collide(this.obs);
       // sliding along something: keep only the part of the velocity that isn't into it

@@ -71,6 +71,12 @@ jobs:
   room:
     runs-on: ubuntu-latest
     timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:   # the desktop and the phones, side by side
+        include:
+          - { on: desktop, projects: --project=room-desktop }
+          - { on: phones, projects: --project=room-pixel --project=room-iphone }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -79,11 +85,11 @@ jobs:
       - working-directory: apps/client
         run: npm ci --no-audit --no-fund && npx playwright install --with-deps chromium
       - working-directory: apps/client
-        run: npm run e2e:room
+        run: npm run e2e:room -- ${{ matrix.projects }}
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: room-results
+          name: room-results-${{ matrix.on }}
           path: apps/client/e2e/.results
           include-hidden-files: true
           retention-days: 7

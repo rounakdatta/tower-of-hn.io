@@ -29,7 +29,7 @@ export const FACE: Record<string, Partial<Expr>> = {
 /** a line scheduled at a table: a clip of a comment, when it plays, who says it */
 export interface Line { clip: Clip; side: Sidecar; turn: Turn; start: number; end: number; who: number }
 export type Gesture = 'point' | 'palms' | 'shrug' | 'chin' | 'cross' | 'arms-up' | 'facepalm';
-export interface Plan { S: number; A: number; /** who they're answering (a name; they may be in the audience) */ to: string; start: number; end: number; stand: boolean; gesture: Gesture | null; gestureLen: number; laughEnd: boolean; E: string; I: number; ST: string; C: string[] }
+export interface Plan { S: number; A: number; /** who they're answering (a name; they may be in the audience) */ to: string; start: number; end: number; stand: boolean; gesture: Gesture | null; gestureLen: number; laughEnd: boolean; /** all of it is here (the last of a comment still being voiced isn't its end) */ whole: boolean; E: string; I: number; ST: string; C: string[] }
 
 /** vibe-testing only: ?force=angry|joke|question|uncertain|excited|sad|list|sarcasm makes every turn play that way */
 const FORCE = new URLSearchParams(location.search).get('force');
@@ -98,19 +98,35 @@ export function act(g: Gesture, t: Expr, k: number, aim: number, side: number, b
   }
 }
 
-/** What a line does to the room round it: what people do, how long into the line (s), and how much of it. */
-export interface Stir { kind: 'nod' | 'laugh' | 'gasp' | 'lean'; after: number; amp: number }
+/** What a line does to the room round it: what people do, when (audio clock), and how much of it. */
+export interface Stir { kind: 'nod' | 'laugh' | 'gasp' | 'lean'; at: number; amp: number }
 /** Who a turn answers, by name (as its table's conversation has it); '' if that isn't there to answer */
 export const answered = (spot: TableSpot, turn: Turn) => (turn.replyTo ? spot.table.turns.find((u) => u.id === turn.replyTo)?.by ?? '' : '');
 
-/** A gasp at a heated line, a laugh at the end of a joke, leaning in at a question, nods when someone agrees; null: they
- *  just listen. `at`: now, on the audio clock (a joke's laugh waits for its last second). */
-export function stir(p: Plan, at: number): Stir | null {
-  if (p.stand || p.ST === 'retort' || p.C.includes('insult') || (p.E === 'angry' && p.I >= 0.45)) return { kind: 'gasp', after: 0.35, amp: Math.min(1, 0.6 + p.I * 0.5) };
-  if (p.laughEnd) return { kind: 'laugh', after: Math.max(0, p.end - at - 1.0), amp: 0.9 };
-  if (p.ST === 'question' || p.C.includes('question')) return { kind: 'lean', after: 0.6, amp: 0.8 };
-  if (p.ST === 'agree' || p.ST === 'praise') return { kind: 'nod', after: 0.9, amp: 0.8 };
+/** A gasp at a heated line, a laugh as a joke ends, leaning in at a question, nods when someone agrees; null: they just
+ *  listen. */
+function stir(p: Plan): Stir | null {
+  if (p.stand || p.ST === 'retort' || p.C.includes('insult') || (p.E === 'angry' && p.I >= 0.45)) return { kind: 'gasp', at: p.start + 0.35, amp: Math.min(1, 0.6 + p.I * 0.5) };
+  if (p.laughEnd) return { kind: 'laugh', at: p.whole ? Math.max(p.start, p.end - 1) : Infinity, amp: 0.9 };
+  if (p.ST === 'question' || p.C.includes('question')) return { kind: 'lean', at: p.start + 0.6, amp: 0.8 };
+  if (p.ST === 'agree' || p.ST === 'praise') return { kind: 'nod', at: p.start + 0.9, amp: 0.8 };
   return null;
+}
+/** Each comment stirs the room once, at its own moment in the saying of it: a pause holds that moment, and a joke cut off
+ *  before its end gets no laugh. (The laugh used to be set to go off as the joke began, and did, whatever had happened
+ *  since: over someone else, at a table you'd left.) */
+export class Stirs {
+  private told = -1;
+  /** comment `id` is being said: what it does to the room, if this is when */
+  due(id: number, p: Plan, now: number): Stir | null {
+    if (id === this.told) return null;
+    const s = stir(p);
+    if (s && now < s.at) return null;
+    this.told = id;
+    return s;
+  }
+  /** somewhere else, or the same again from the top */
+  again() { this.told = -1; }
 }
 
 const NONE = new Map<number, string>();
@@ -149,10 +165,10 @@ export class Performer {
 
   /** Each turn gets a plan once: who performs it, to whom, whether they stand, their signature gesture. */
   plan(s: Line, lines: Line[]): Plan {
-    let start = s.start, end = s.end;
-    for (const x of lines) if (x.turn.id === s.turn.id) { start = Math.min(start, x.start); end = Math.max(end, x.end); }
+    let start = s.start, end = s.end, whole = !s.side.partial;
+    for (const x of lines) if (x.turn.id === s.turn.id) { start = Math.min(start, x.start); if (x.end > end) { end = x.end; whole = !x.side.partial; } }
     let p = this.plans.get(s.turn.id);
-    if (p) { p.start = Math.min(p.start, start); p.end = Math.max(p.end, end); return p; }
+    if (p) { p.start = Math.min(p.start, start); if (end >= p.end) { p.end = end; p.whole = whole; } return p; }
     const S = this.ix(s.turn.by);
     const asked = answered(this.spot, s.turn);
     let A = asked ? this.ix(asked) : -1, to = asked === s.turn.by ? '' : asked;
@@ -173,7 +189,7 @@ export class Performer {
     else if (E === 'contemplative') { gesture = 'chin'; len = Math.max(1.6, Math.min(2.6, end - start - 0.4)); }
     else if (ST === 'agree' || ST === 'praise') gesture = 'palms';
     p = { S, A, to, start, end, stand: hot && S >= 0 && !!this.crowd.people[S]?.pose.seated, gesture, gestureLen: len,
-      laughEnd: ST === 'joke' || C.includes('joke'), E, I, ST, C };
+      laughEnd: ST === 'joke' || C.includes('joke'), whole, E, I, ST, C };
     this.plans.set(s.turn.id, p);
     return p;
   }
@@ -365,7 +381,7 @@ export class Performer {
     if (plan.E === 'angry' && open > 0.5) t.teeth = Math.max(t.teeth, 0.85);
     // happy and excited people bounce a little on their loud syllables (seen from across the room, like a stand-up)
     if ((plan.E === 'excited' || plan.E === 'joyful') && BEATS[0] > 0.4) t.bounce = 0.3 + 0.4 * plan.I;
-    if (plan.laughEnd && at > plan.end - 1.1) this.laugh(i, t, at, true);
+    if (plan.laughEnd && plan.whole && at > plan.end - 1.1) this.laugh(i, t, at, true);
   }
 
   /** Laughing: shoulders going, eyes shut into arcs, the mouth open on every "ha"; some throw their heads back */
@@ -418,7 +434,7 @@ export class Performer {
       }
       // praise: the one praised lights up, a hand to the chest
       if ((ST === 'praise' || C.includes('praise')) && mine && k > 0.4) { t.smile = 0.85; t.blush = 0.6; t.happy = 0.45; t.nod += 0.12; if (k < 3.2) hand(t, this.lead(i), TALK.heart[0], 1); }
-      if (plan.laughEnd && at > plan.end - 1.1 && this.crowd.seed(i, 7) < 0.65) this.laugh(i, t, at);
+      if (plan.laughEnd && plan.whole && at > plan.end - 1.1 && this.crowd.seed(i, 7) < 0.65) this.laugh(i, t, at);
       // it's their turn next: a breath in, a little forward, a look that says so
       else if (coming !== undefined && plan.end - at < 1.1) { t.lean += 0.14; t.brow = Math.max(t.brow, 0.2); t.open = Math.max(t.open, 0.1); t.shrug = 0.25; }
     }

@@ -10,11 +10,11 @@
 // then its walls draw back to where the floor needs them, a warm line running out across the boards ahead of them,
 // and everything beyond appears as the line passes. Everything of the hall is drawn only inside that circle (uClip).
 import * as THREE from 'three/webgpu';
-import { positionWorld, vec3, fract, smoothstep, hash, floor as tfloor, mix, float, uv, sin, uniform, instancedBufferAttribute, length, vec2, abs, min, step, positionLocal, positionGeometry } from 'three/tsl';
+import { positionWorld, vec3, fract, smoothstep, hash, floor as tfloor, mix, float, uv, sin, uniform, instancedBufferAttribute, length, vec2, abs, min, step, positionLocal, positionGeometry, normalView } from 'three/tsl';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { FLOOR_H, uTime, R as TOWER_R } from './world.ts';
 import { uLift } from './interior.ts';
-import { SHADE_Y } from './figure.ts';
+import { SHADE_Y, uBounce, bounced } from './figure.ts';
 import { SHADE_ORDER } from './people.ts';
 import type { Plan } from './building.ts';
 import { Shared } from './util.ts';
@@ -126,13 +126,18 @@ export class HallView {
     const legs = [[-0.15, -0.15], [0.15, -0.15], [-0.15, 0.15], [0.15, 0.15]].map(([x, z]) => { const g = new THREE.CylinderGeometry(0.018, 0.018, 0.42, 6); g.translate(x, 0.21, z); return g; });
     const cm = new THREE.MeshStandardNodeMaterial({ roughness: 0.6 });
     cm.colorNode = vec3(0.17, 0.13, 0.11).mul(mix(float(0.6), float(1), instancedBufferAttribute(this.aChair)));
+    cm.emissiveNode = bounced();
     cm.maskNode = inside;
     this.chairs = new THREE.InstancedMesh(mergeGeometries([seat, back, ...legs]), cm, HALL_CHAIRS);
     // the lamp: dark until the table opens; then warm, brighter with every comment, a touch brighter still with the floor
     const lmat = new THREE.MeshBasicNodeMaterial();
     // (the tower's own lamps burn at about 2.2: a quiet open table a little under that, a busy one a little over)
     const warmth = lit.mul(float(1.35).add(min(glow, float(2.0)).mul(0.45))).add(focus.mul(0.3));
-    lmat.colorNode = mix(vec3(0.05, 0.045, 0.04), vec3(1.0, 0.7, 0.4).mul(warmth.add(sin(uTime.mul(2.0)).mul(0.02))), smoothstep(0.0, 0.08, lit));
+    // (paper round a bulb: white-hot low down where the bulb is, deeper and dimmer to the top and round the sides. All one
+    // brightness, it was a white triangle)
+    const up = positionGeometry.y.sub(LAMP_Y - 0.1).div(0.2).clamp(0, 1), round_ = abs(normalView.z).mul(0.45).add(0.55);
+    const paper = mix(vec3(1.0, 0.72, 0.42), vec3(0.62, 0.27, 0.09), up.pow(0.8)).mul(round_);
+    lmat.colorNode = mix(vec3(0.05, 0.045, 0.04), paper.mul(warmth.add(sin(uTime.mul(2.0)).mul(0.02))), smoothstep(0.0, 0.08, lit));
     lmat.maskNode = inside.and(lit.greaterThan(0.01));
     const shade = new THREE.ConeGeometry(0.24, 0.2, 24, 1, true); shade.translate(0, LAMP_Y, 0);
     const bulb = new THREE.SphereGeometry(0.06, 12, 8); bulb.translate(0, LAMP_Y - 0.03, 0);
@@ -244,8 +249,9 @@ export class HallView {
       // (whoever stands at a high table has their back to the glass: their light hangs on the room's side of it)
       const r = Math.hypot(t.x, t.z), at = t.tall && r > 1 ? 1 - 0.45 / r : 1;
       this.lights[i].position.set(t.x * at, LAMP_Y + 0.2, t.z * at);
+      uBounce[i].value.set(t.x, this.group.position.y + (t.tall ? TALL_TOP : TABLE_TOP), t.z, 0);
     });
-    this.lights.forEach((l, i) => { l.intensity = 9 * this.presence * this.warm3.up[i]; });
+    this.lights.forEach((l, i) => { const k = this.presence * this.warm3.up[i]; l.intensity = 9 * k; uBounce[i].value.w = 0.3 * k; });
     this.fill.intensity = 0.42 * this.presence + 0.08;
   }
 
@@ -297,6 +303,6 @@ export class HallView {
   /** (at start) all of it there to be seen, so its shaders are built before anyone is on their way in */
   warm(on: boolean) { this.group.visible = this.edge.visible = on; }
 
-  hide() { this.group.visible = false; this.reveal = null; for (const l of this.lights) l.intensity = 0; this.fill.intensity = 0; }
+  hide() { this.group.visible = false; this.reveal = null; for (const l of this.lights) l.intensity = 0; for (const b of uBounce) b.value.w = 0; this.fill.intensity = 0; }
   get posts$() { return this.postCount; }
 }

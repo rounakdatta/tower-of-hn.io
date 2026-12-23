@@ -7,6 +7,7 @@ import * as THREE from 'three/webgpu';
 import {
   Fn, If, attribute, varying, vec2, vec3, vec4, float, int, ivec2, mix, smoothstep, step, clamp, min, max, abs, sin, fract, floor, dot, cross, normalize, select, length,
   textureLoad, texture, normalLocal, positionGeometry, normalGeometry, screenCoordinate, hash, fwidth, output, normalView, positionViewDirection,
+  uniform, positionWorld, normalWorld, diffuseColor,
 } from 'three/tsl';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { rngFor, pick, SKIN, OUTFIT, HAIR } from './util.ts';
@@ -107,7 +108,7 @@ const thin = (rings: Ring[], n: number) => rings.filter((_, i) => i % n === 0 ||
 
 /** The body, from the collar down. */
 export function bodyGeo(lod: Lod): THREE.BufferGeometry {
-  const s = new Shape(), n = [1, 2, 3, 6][lod], seg = [16, 10, 6, 5][lod], limb = [9, 6, 4, 3][lod];
+  const s = new Shape(), n = [1, 2, 3, 6][lod], seg = [22, 10, 6, 5][lod], limb = [12, 6, 4, 3][lod];
   s.tube([{ y: -0.085, x: 0.05, z: 0.055, ao: 0.8 }, { y: -0.055, x: 0.108, z: 0.083, ao: 0.82 }, { y: -0.01, x: 0.137, z: 0.1, ao: 0.84 }, { y: 0.07, x: 0.135, z: 0.102, ao: 0.74 }],
     seg, { zone: ZONE.leg, a: BONE.pelvis, round: 2.3, upright: true }, { end: true });
   // the top hangs from the shoulders to just over the hips
@@ -136,8 +137,8 @@ export function bodyGeo(lod: Lod): THREE.BufferGeometry {
   }
   if (lod < 2) {
     // a hood, down on the shoulders: a roll of cloth round the back of the neck, thinning to nothing at the collarbones
-    const rows = lod ? 9 : 17;
-    s.tube(Array.from({ length: rows }, (_, k) => { const u = k / (rows - 1), w = Math.sin(Math.PI * u) ** 0.6; return { y: u, x: 0.012 + 0.032 * w, z: 0.01 + 0.03 * w, ao: 0.72 + 0.2 * w }; }), lod ? 5 : 8, { zone: ZONE.hood, a: BONE.chest }, {}, (v) => {
+    const rows = lod ? 9 : 27;
+    s.tube(Array.from({ length: rows }, (_, k) => { const u = k / (rows - 1), w = Math.sin(Math.PI * u) ** 0.6; return { y: u, x: 0.012 + 0.032 * w, z: 0.01 + 0.03 * w, ao: 0.72 + 0.2 * w }; }), lod ? 5 : 11, { zone: ZONE.hood, a: BONE.chest }, {}, (v) => {
       const a = (v.y - 0.5) * 5.1, w = Math.cos((v.y - 0.5) * Math.PI), r = 0.078 + 0.028 * w + v.x;
       v.set(-Math.sin(a) * r * 1.12, 0.056 + 0.022 * w * w + v.z * 1.15, -Math.cos(a) * r - 0.004);
     });
@@ -173,7 +174,7 @@ function skull(x: number, y: number, z: number, out: THREE.Vector3, bare = false
 }
 /** A head: the skull, ears, and glasses (left out of whoever doesn't wear any). `kind`: 0 face, 1 ears, 2 glasses. */
 export function headGeo(lod: Lod): THREE.BufferGeometry {
-  const geos: THREE.BufferGeometry[] = [], nu = [36, 18, 9, 6][lod], nv = [28, 14, 7, 5][lod];
+  const geos: THREE.BufferGeometry[] = [], nu = [48, 18, 9, 6][lod], nv = [36, 14, 7, 5][lod];
   const tag = (g: THREE.BufferGeometry, dirs: number[], second: number[], kind: number) => {
     const c = g.attributes.position.count, own = new Float32Array(c * 4);
     for (let i = 0; i < c; i++) own.set([dirs[i * 3], dirs[i * 3 + 1], dirs[i * 3 + 2], kind], i * 4);
@@ -365,6 +366,15 @@ export interface Person {
   jaw: N;
 }
 
+/** The light a lit table throws back up: what fills in under a nose, a brow and a chin when the lamp is overhead (they were
+ *  black). The three lit tables' tops (world) and how bright they are: whoever hangs the lamps sets them. */
+export const uBounce = [0, 1, 2].map(() => uniform(new THREE.Vector4()));
+export const bounced = Fn(() => {
+  const s = float(0).toVar();
+  for (const u of uBounce) { const d = u.xyz.sub(positionWorld), q = dot(d, d).add(0.3); s.addAssign(u.w.mul(clamp(dot(normalWorld, d).div(q.sqrt()).mul(0.6).add(0.4), 0, 1)).div(q)); }
+  return diffuseColor.rgb.mul(vec3(1, 0.6, 0.36)).mul(s);
+});
+
 /** fading in or out: an ordered dither on the pixel grid (nothing transparent to sort, no flicker frame to frame) */
 const dither = (see: N) => see.greaterThan(hash(screenCoordinate.x.add(screenCoordinate.y.mul(57)).floor()).mul(0.98).add(0.01));
 /** Skin has a shoulder, like film: brightness above a knee rolls off instead of clipping, so a face close under a lamp
@@ -454,6 +464,7 @@ export function bodyMaterial(person: () => Person): THREE.MeshStandardNodeMateri
   })();
   mat.roughnessNode = select(vPaint.w.greaterThan(1.5).and(vPaint.w.lessThan(2.5)), float(0.55), select(vPaint.w.greaterThan(3.5).and(vPaint.w.lessThan(4.5)), float(0.45), float(0.82)));
   mat.maskNode = dither(vSee);
+  mat.emissiveNode = bounced();
   mat.outputNode = finish(1, false);
   return mat;
 }
@@ -492,6 +503,7 @@ export function headMaterial(person: () => Person, near = true): THREE.MeshStand
   })();
   mat.roughnessNode = select(vDir.w.greaterThan(1.5), float(0.35), float(0.58));
   mat.maskNode = dither(vSee);
+  mat.emissiveNode = bounced();
   mat.outputNode = finish(1.1, true);
   return mat;
 }
@@ -529,6 +541,7 @@ export function hairMaterial(person: () => Person): THREE.MeshStandardNodeMateri
   })();
   mat.roughnessNode = mix(float(0.62), float(0.9), step(11.5, vHair.w));
   mat.maskNode = dither(vSee);
+  mat.emissiveNode = bounced();
   mat.outputNode = finish(1.2, false);
   mat.side = THREE.DoubleSide;
   return mat;

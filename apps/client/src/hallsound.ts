@@ -102,8 +102,8 @@ export class HallSound {
 
   /** A joke lands at p: whoever is round it laughs, and someone a little further off a moment after. */
   laugh(p: V3, amp = 1) {
-    this.play('laugh', p, 0.34 * amp, 3600);
-    if (Math.random() < 0.6) this.play('laugh', { x: p.x * 0.7, y: p.y, z: p.z * 0.7 }, 0.12 * amp, 1500, 0.22);
+    this.play('laugh', p, 0.34 * amp, 3600, 0.15);
+    if (Math.random() < 0.6) this.play('laugh', { x: p.x * 0.7, y: p.y, z: p.z * 0.7 }, 0.12 * amp, 1500, 0.37);
   }
   /** Something was said that stops the talk round it. */
   hush(now: number, secs = 1.8) { this.hushed = Math.max(this.hushed, now + secs); this.next = 0; }

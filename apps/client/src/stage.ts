@@ -326,6 +326,9 @@ export class Stage {
     if (!this.ensurePlace(a)) return;                    // (past MAX_TIERS: they stay where they are)
     // (at their own place at the table, where they spoke from: the audience has them there again, with no walk)
     const at = this.audience.places[a];
+    // (whatever they were doing is over: still down as speaking, they were busy when called back, and as on their way
+    // somewhere, never there)
+    this.room.forget(i);
     if (this.plan?.people[a]?.own && Math.hypot(at.x - p.pose.pos.x, at.z - p.pose.pos.z) < 0.35) {
       this.room.leave(i); this.free(i); this.homing.delete(i); this.crowd.hide(i);
       this.audience.away(a, false, this.clock(), false);
@@ -358,7 +361,7 @@ export class Stage {
   }
   /** which way someone in the audience would have their head turned now, from the way crowd person i faces */
   turnOf(i: number) {
-    const p = this.crowd.people[i], a = this.ix.get(p.name);
+    const p = this.crowd.people[i], a = p && this.ix.get(p.name);
     if (a === undefined || !this.audience.placed(a)) return null;
     const t = this.audience.headTurn(a, this.clock()), d = this.audience.places[a].facing - p.pose.facing;
     return { yaw: Math.atan2(Math.sin(t.yaw + d), Math.cos(t.yaw + d)), down: t.down };

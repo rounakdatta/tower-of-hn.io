@@ -4,7 +4,7 @@ import * as THREE from 'three/webgpu';
 import type { LiveSync, Floor, Sidecar, Clip, Turn } from './sync.ts';
 import { emoGain, type AudioEngine } from './audio.ts';
 import type { Crowd } from './people.ts';
-import { FACE, stir, tone, RISE_LEAD, Performer, type Plan, type Stir } from './performer.ts';
+import { FACE, Stirs, tone, RISE_LEAD, Performer, type Plan, type Stir } from './performer.ts';
 import { BREATH, MORE, lineEnd, pause, talking } from './pace.ts';
 export { FACE };
 import type { TableSpot } from './interior.ts';
@@ -130,7 +130,7 @@ export class Director {
     this.turnIdx = Math.max(0, Math.min(from, spot.table.turns.length)); this.playing = true; this.paused = false; this.clipsDone = 0; this.waitSince = 0; this.callingSince = 0; this.breaking = [];
     this.perf?.reset();
     this.perf = new Performer(this.crowd, spot, (n) => this.ix(n), (c, k) => this.pushChair(c, k), (n, v) => this.where(n, v));
-    this.heroAt = 0; this.staged.clear();
+    this.heroAt = 0; this.staged.clear(); this.stirs.again();
     // let the establishing shot breathe (quick: the first voice comes in under the shot, so sitting down is answered at once)
     this.cursor = this.audio.now() + (this.sync.play('quick') ? 0.6 : 1.6);
     for (const s of spot.seats) { const i = this.ix(s.name); if (i >= 0) this.crowd.active.add(i); }
@@ -416,6 +416,8 @@ export class Director {
       if (cur) this.onClip(cur, now);
       else this.ui.subtitle(null);
     }
+    const stirred = cur && this.audience ? this.stirs.due(cur.turn.id, this.perf!.plan(cur, this.sched), at) : null;
+    if (stirred) this.onStir(stirred, this.spot);
     // whoever speaks in the next few turns, and how: if they're about to push back, they already doubt it
     const upcoming = new Map<number, string>();
     for (let k = this.turnIdx; k < Math.min(this.turnIdx + 3, this.spot.table.turns.length); k++) {
@@ -514,7 +516,7 @@ export class Director {
     // pick a shot
     const first = s.side.clips[0] === s.clip;
     const plan = this.perf!.plan(s, this.sched);
-    if (this.audience) this.crowdHears(s, plan, first, now);
+    if (this.audience) this.crowdHears(s, now);
     if (first && plan.stand) {
       if (!this.heroAt) {                       // staged too late (audio arrived just in time): stage it now
         this.riseShot(plan.S, plan.A);
@@ -546,16 +548,14 @@ export class Director {
     this.reactionAt = s.end - s.start > 7 ? now + (s.end - s.start) * 0.55 : 0;
   }
 
-  /** a comment begins that stirs the room (performer.ts: stir) */
+  /** what's being said stirs the room (performer.ts: Stirs): it ripples out from the table */
   onStir: (what: Stir, spot: TableSpot) => void = () => {};
-  /** The audience hears it too: heads turn to whoever speaks, and how it's said ripples out from the table. */
-  private crowdHears(s: Scheduled, plan: ReturnType<Performer['plan']>, first: boolean, now: number) {
+  private stirs = new Stirs();
+  /** The audience hears it too: heads turn to whoever speaks. */
+  private crowdHears(s: Scheduled, now: number) {
     const a = this.audience!, sp = this.spot!;
     if (s.who >= 0) a.focus(this.crowd.headPos(s.who, this.tmp), now, s.who);
     else a.focus(this.tmp.set(sp.pos.x, this.roomY + 1.1, sp.pos.z), now);
-    if (!first) return;
-    const what = stir(plan, this.audio.now());
-    if (what) this.onStir(what, sp);
   }
 
   // ---------------------------------------------------------------- performance: blocking, gestures, reactions
@@ -917,7 +917,7 @@ export class Director {
     this.glances = []; this.events = []; this.breaking = []; this.turnStart.clear();
     this.perf?.reset();
     this.turnIdx = k; this.clipsDone = 0; this.waitSince = 0; this.callingSince = 0; this.jumpTo = 0;
-    this.heroAt = 0; this.staged.clear(); this.reactionAt = 0; this.shotUntil = 0;
+    this.heroAt = 0; this.staged.clear(); this.stirs.again(); this.reactionAt = 0; this.shotUntil = 0;
     const play = this.held ? this.resumeAfter : !this.paused;
     this.playing = true; this.held = false;
     if (this.paused && play) { this.paused = false; this.audio.ctx?.resume().catch(() => {}); }

@@ -59,18 +59,56 @@ test('on a desk the picture at a table stays smooth, and gives up sharpness for 
 });
 
 test('walking about on it costs sharpness, not smoothness, and never flickers between the two', () => {
-  const r = run({ hz: 60, cost: byPixels(9) }, 180, () => false), l = look(r);       // 27 ms at 1.75, 14 at 1.25
+  const r = run({ hz: 60, cost: byPixels(9) }, 1200, () => false), l = look(r);      // 27 ms at 1.75, 14 at 1.25
   assert.deepEqual([l.fps, l.dpr, l.lite], [60, 1.25, false]);
   assert.ok(l.uneven < 0.01);
-  assert.deepEqual(r.changes.map((c) => c.dpr), [1.5, 1.25], 'each step once');
+  assert.deepEqual(r.changes.map((c) => c.dpr), [1.5, 1.25, 1.5, 1.25], 'each step once, and one more try in twenty minutes');
 });
 
-test('a machine far too slow gives up the glow, then a little more, and stays there', () => {
-  const r = run({ hz: 60, cost: byPixels(24), phone: false }, 180, () => false), l = look(r);
+test('a machine far too slow gives up the glow, then a little more; the glow gets one more try, and no more', () => {
+  const down = [{ dpr: 1.5, lite: false }, { dpr: 1.25, lite: false }, { dpr: 1, lite: false }, { dpr: 1, lite: true }, { dpr: 0.75, lite: true }];
+  const r = run({ hz: 60, cost: (p) => (p.lite ? 15 : 30) * p.dpr * p.dpr + 3, phone: false }, 600, () => false), l = look(r);
   assert.deepEqual([l.fps, l.dpr, l.lite], [60, 0.75, true]);
-  assert.deepEqual(r.changes, [{ dpr: 1.5, lite: false }, { dpr: 1.25, lite: false }, { dpr: 1, lite: false }, { dpr: 1, lite: true }, { dpr: 0.75, lite: true }]);
+  assert.deepEqual(r.changes.slice(0, 7), [...down, { dpr: 0.75, lite: false }, { dpr: 0.75, lite: true }]);
+  assert.ok(r.changes.length <= 9, `${JSON.stringify(r.changes)}`);
+  const seen = r.frames.filter((f) => f.t > 20 && f.gap > 17).length;
+  assert.ok(seen < 200, `${seen} frames late over ten minutes: only while it tried`);
+  // one that can have it at that sharpness keeps it
+  assert.deepEqual([look(run({ hz: 60, cost: byPixels(24), phone: false }, 600, () => false))].map((x) => [x.fps, x.dpr, x.lite]), [[60, 0.75, false]]);
   // nothing left to give up: it draws what it can and asks for no more changes
-  assert.equal(run({ hz: 60, cost: () => 80, phone: false }, 120, () => false).changes.length, 5);
+  assert.deepEqual(run({ hz: 60, cost: () => 80, phone: false }, 120, () => false).changes, down);
+});
+
+test('the first visit on a cold machine, hiccup after hiccup, is not a slow machine', () => {
+  // (Apple's M1, virtual, its first time here: 19 of 377 frames late while it arrived, 50 to 120 ms each, in bunches: that
+  // was enough to lose the glow for the whole visit)
+  for (const cap of [1, 2]) for (const phone of [false, true]) {
+    let k = 0;
+    const r = run({ hz: 60, cost: () => (++k % 60 < 5 ? 50 + (k % 7) * 12 : 4), cap, phone }, 90, () => k % 1000 < 500);
+    assert.equal(r.changes.length, 0, `cap ${cap}: ${JSON.stringify(r.changes)}`);
+    assert.ok(r.frames.filter((f) => f.gap > 40).length > 200, 'though there were plenty');
+  }
+});
+
+test('while shaders are being built nothing is judged, however late; once they are, a slow machine is found out', () => {
+  const changes: Picture[] = [], p = new Pacer(1000 / 60, 1, false, (x) => changes.push({ dpr: x.dpr, lite: x.lite }));
+  p.building = true;
+  let t = 0; for (; t < 20_000; t += 50) p.tick(t, false);
+  assert.equal(changes.length, 0);
+  p.building = false;
+  for (; t < 24_000; t += 50) p.tick(t, false);
+  assert.deepEqual(changes[0], { dpr: 1, lite: true });
+});
+
+test('a glow given up in a bad minute comes back', () => {
+  let now = 0; const changes: Picture[] = [], p = new Pacer(1000 / 60, 1, true, (x) => changes.push({ dpr: x.dpr, lite: x.lite }));
+  for (let t = 0, free = 0; t < 180_000; t += 1000 / 60) { now = t / 1000; if (t < free) continue; if (p.tick(t, false)) free = t + (now < 15 ? 40 : 5); }
+  assert.deepEqual([p.dpr, p.lite, p.tried], [1, false, true], JSON.stringify(changes));
+});
+
+test('a machine drawing without a GPU, a few frames a second, gives up what it can too', () => {
+  const r = run({ hz: 60, cost: byPixels(350), phone: false, cap: 2 }, 120, () => false);
+  assert.deepEqual([look(r).dpr, look(r).lite], [0.75, true]);
 });
 
 test('a phone saving its battery shows 30 a second whatever it draws: that costs it nothing', () => {
@@ -94,14 +132,26 @@ test('every third frame late is too slow, though most are on time: a judder is s
   assert.equal(l.dpr, 1.25); assert.equal(l.fps, 60); assert.ok(l.uneven < 0.01);
 });
 
-test('room to spare again: sharper, but never back to what was too slow', () => {
-  // slow for the first 20 s (the phone was hot), then quick
-  let now = 0; const cost = (p: Picture) => (now < 20 ? 14 * p.dpr * p.dpr : 3);
-  const beat = 1000 / 60, changes: number[] = [], p = new Pacer(beat, 1.75, false, (x) => changes.push(x.dpr));
-  for (let t = beat, free = 0; t < 120_000; t += beat) { now = t / 1000; if (t < free) continue; if (p.tick(t, false)) free = t + cost(p); }
-  assert.deepEqual(changes.slice(0, 3), [1.5, 1.25, 1]);
-  assert.equal(Math.max(...changes.slice(3), p.dpr), p.dpr);
-  assert.ok(p.dpr < 1.25 + 1e-9 && p.dpr >= 1, `${p.dpr}`);
+test('room to spare again after a bad start: all of it comes back, a step at a time', () => {
+  for (const cap of [1, 1.75]) for (const slow of [14, 40]) {
+    // slow for the first 20 s (the phone was hot, the page was still arriving), then quick
+    let now = 0; const cost = (p: Picture) => (now < 20 ? slow * p.dpr * p.dpr : 3);
+    const beat = 1000 / 60, changes: Picture[] = [], p = new Pacer(beat, cap, false, (x) => changes.push({ dpr: x.dpr, lite: x.lite }));
+    for (let t = beat, free = 0; t < 240_000; t += beat) { now = t / 1000; if (t < free) continue; if (p.tick(t, false)) free = t + cost(p); }
+    if (slow === 40 || cap > 1) assert.ok(changes.length > 1, 'it had given something up');
+    assert.deepEqual([p.dpr, p.lite], [cap, false], `${cap}, ${slow}: ${JSON.stringify(changes)}`);
+    const back = changes.slice(changes.findIndex((c, i) => i > 0 && (c.dpr > changes[i - 1].dpr || c.lite !== changes[i - 1].lite && !c.lite)));
+    assert.ok(back.every((c, i) => i === 0 || c.dpr >= back[i - 1].dpr), 'and only ever got better from there');
+  }
+});
+
+test('too slow twice is too slow for good', () => {
+  // quick enough only at 1.25, but quick for a spell in the middle that tempts it back up
+  let now = 0; const cost = (p: Picture) => (now > 100 && now < 130 ? 3 : 9 * p.dpr * p.dpr);
+  const beat = 1000 / 60, changes: { t: number; dpr: number }[] = [], p = new Pacer(beat, 1.75, false, (x) => changes.push({ t: now, dpr: x.dpr }));
+  for (let t = beat, free = 0; t < 1_800_000; t += beat) { now = t / 1000; if (t < free) continue; if (p.tick(t, false)) free = t + cost(p); }
+  assert.equal(p.dpr, 1.25);
+  assert.ok(changes[changes.length - 1].t < 200, `still changing at ${changes[changes.length - 1].t} s`);
 });
 
 test('the scene moves on by exactly the time between the frames people see', () => {
