@@ -446,7 +446,7 @@ function handle(req: import('node:http').IncomingMessage, res: import('node:http
     req.on('end', () => {
       if (res.writableEnded) return;
       try {
-        const { story, table = 0, from = 0, warm = 0, next } = JSON.parse(body);
+        const { story, table = 0, from = 0, warm = 0, next, passed } = JSON.parse(body);
         if (![story, table, from, warm].every((n) => Number.isInteger(n) && n >= 0) || warm > 2) throw new Error('bad request');
         const f = floors.get(story);
         if (!f) throw new Error('not on the tower');
@@ -469,8 +469,9 @@ function handle(req: import('node:http').IncomingMessage, res: import('node:http
           turns = convo.slice(0, warm === 2 ? 6 : 3).map((t) => t.turns[0]);
         } else if (Array.isArray(next)) {
           // someone hearing the whole floor: the comments it comes to next, wherever their tables are, in the order they'll
-          // be said
+          // be said. Those it has gone on without go back to their own place in the queue, unless somebody else waits for them
           const on = f.tables.flatMap((t) => t.turns);
+          for (const id of Array.isArray(passed) ? passed.slice(0, 8) : []) { const d = demand.get(`${id}/0`); if (d?.who.has(who) && d.who.size === 1) demand.delete(`${id}/0`); }
           turns = next.slice(0, 4).flatMap((id) => on.find((u) => u.id === id) ?? []);
           turns.forEach((u, k) => { if (needsVoice(u.id)) ask(u.id, k, 0, who); });
         } else {

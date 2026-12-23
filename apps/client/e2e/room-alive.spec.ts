@@ -76,6 +76,16 @@ test('the door opens onto the tower, not into the dark: knocked on before there\
   expect(wrong, 'nothing went wrong').toEqual([]);
 });
 
+test('there\'s a way in however small the window: half a phone\'s screen, a phone on its side', async ({ page }) => {
+  await page.goto(`/?webgl&data=/fx/onepassword/live/&play=${PLAY}`);
+  const enter = page.locator('#enter');
+  for (const [width, height, all] of [[360, 300, true], [568, 260, true], [400, 200, false]] as const) {
+    await page.setViewportSize({ width, height });
+    if (!all) await enter.scrollIntoViewIfNeeded();      // (too little room for everything: it can be scrolled to)
+    await expect(enter, `${width} by ${height}`).toBeInViewport({ ratio: 1 });
+  }
+});
+
 test('quicker than the shaders: straight in through the door and onto a floor, they\'re built one at a time between frames, and it\'s all there', async ({ page }) => {
   await page.setViewportSize({ width: 480, height: 270 });
   // which frame each shader is built in (built as they came into view, eight of them held one frame up)

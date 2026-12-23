@@ -35,7 +35,8 @@ registerHooks({ resolve: (s, c, next) => (s === '@anthropic-ai/sdk' ? { url: ${J
     env: { PATH: process.env.PATH, HOME: dir, VAR: dir, STATIC: dir, HN_API: `http://127.0.0.1:${hnPort}`, PORT: String(port), VOICE_PORT: String(voice), VOICE_AHEAD: 'all', DISK_FREE_MIN_PCT: '0.01', ANTHROPIC_API_KEY: 'stand-in' },
     stdio: ['ignore', 'ignore', 'pipe'] });
   let said = ''; p.stderr.on('data', (d) => { said += d; });
-  const post = (to: number, path: string, body: object) => fetch(`http://127.0.0.1:${to}${path}`, { method: 'POST', body: JSON.stringify(body) });
+  const post = (to: number, path: string, body: object, headers = {}) => fetch(`http://127.0.0.1:${to}${path}`, { method: 'POST', body: JSON.stringify(body), headers });
+  const claim = async () => { const r = await post(voice, '/voice/claim', { runner: 'test', node: 'here', cpus: 1, threads: 1 }); return r.status === 200 ? (await r.json()) as Job : undefined; };
   return {
     /** the voice each comment on the floor has (the path of its sidecar) */
     plays: async () => {
@@ -43,8 +44,11 @@ registerHooks({ resolve: (s, c, next) => (s === '@anthropic-ai/sdk' ? { url: ${J
       const head = await get('head.json'), f = await get(`f/1/${head.floors[1]}.json`);
       return Object.fromEntries(f.tables.flatMap((t: any) => t.turns.map((u: any) => [u.id, u.v?.[0]]))) as Record<number, string | undefined>;
     },
-    want: (body: object) => post(port, '/want', body),
-    claim: async () => { const r = await post(voice, '/voice/claim', { runner: 'test', node: 'here', cpus: 1, threads: 1 }); return r.status === 200 ? (await r.json()) as Job : undefined; },
+    /** (`from`: whose address the proxy says it came from) */
+    want: (body: object, from = '10.0.0.1') => post(port, '/want', body, { 'x-real-ip': from }),
+    claim,
+    /** the next `n` comments a runner is given to voice */
+    jobs: async (n: number) => { const ids: number[] = []; while (ids.length < n) ids.push((await until('a job', claim)).job.id); return ids; },
     done: (lease: string) => post(voice, '/voice/done', { lease, opened: true }),
     /** HN says these changed */
     changed: (ids: number[]) => { updates = ids; },

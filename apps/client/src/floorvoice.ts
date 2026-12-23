@@ -31,7 +31,8 @@ const DRIFT = 600;
 /** after their comment, a speaker stays at the table's front this long (s), unless they speak again */
 const LINGER = 7;
 
-interface Ready { side: Sidecar; bufs: AudioBuffer[] }
+/** a comment's words, decoded (`path`: the voicing they're from) */
+interface Ready { side: Sidecar; bufs: AudioBuffer[]; path: string }
 interface Said extends Line { src: AudioScheduledSourceNode; i: number; spot: TableSpot }
 
 export class FloorVoice {
@@ -253,8 +254,8 @@ export class FloorVoice {
       // (one person's words, and the last there are to hear, are waited for one by one: there's nobody to go on to)
       const n = c.comments.length, quiet = now - this.cursor;
       const to = this.only ? n : goOn(this.k, n, quiet, this.sync.coming, (i) => this.after(i), (i) => !!this.turnOf.get(c.comments[i].id)?.v);
-      if (to === n) { if (this.waitedOut(`voice:${turn.id}`, now)) this.pass(); }
-      else if (to >= 0) { if (quiet > HUSH) this.sync.coming = false; this.pass(to); }
+      if (to === n && this.waited(`voice:${turn.id}`, now) > (this.only || this.sync.coming ? MORE : BEAT)) { this.sync.coming = false; this.pass(); }
+      else if (to >= 0 && to < n) { if (quiet > HUSH) this.sync.coming = false; this.pass(to); }
       return;
     }
     const r = this.load(turn);
@@ -270,7 +271,7 @@ export class FloorVoice {
     if (r.side.clips.length <= this.done) {
       if (!r.side.partial) { this.next(); return; }
       this.ask();
-      if (this.waitedOut(`more:${turn.id}`, now)) this.next();
+      if (this.waited(`more:${turn.id}`, now) > MORE) this.next();
       return;
     }
     this.stage = '';
@@ -346,21 +347,16 @@ export class FloorVoice {
     if (this.stage !== stage) { this.stage = stage; this.waitFrom = now; }
     return now - this.waitFrom;
   }
-  /** ...as long as is ever waited for words on their way: these aren't coming (nor are anyone's, until one lands) */
-  private waitedOut(stage: string, now: number) {
-    if (this.waited(stage, now) <= (this.sync.coming ? MORE : BEAT)) return false;
-    this.sync.coming = false;
-    return true;
-  }
 
   private load(turn: Turn): Ready | null {
     const r = this.ready.get(turn.id), path = turn.v![0];
     this.wanted.add(turn.id);
-    if (r && (r.side.clips.length > this.done || !r.side.partial || this.loading.has(path))) return r;
+    // (first words, and the rest has landed: fetched now, while they're said, not when they run out)
+    if (r && (!r.side.partial || r.path === path)) return r;
     if (!this.loading.has(path)) {
       this.loading.add(path);
-      const keep = (x: Ready) => {
-        const have = this.ready.get(turn.id);
+      const keep = (y: Omit<Ready, 'path'>) => {
+        const have = this.ready.get(turn.id), x = { ...y, path };
         if (this.wanted.has(turn.id) && (!have || x.side.clips.length >= have.side.clips.length)) this.ready.set(turn.id, x);
         this.kept.set(turn.id, x.side);
         if (this.kept.size > 48) this.kept.delete(this.kept.keys().next().value!);
@@ -386,7 +382,8 @@ export class FloorVoice {
   }
 
   /** Ask the server for the next few comments' voices, those that have none (or only their first words) yet, in the order
-   *  they'll be said: once each, and again every 30 s while they're still wanted. */
+   *  they'll be said: once each, and again every 30 s while they're still wanted. The ones gone past since aren't: nobody
+   *  waits for them now, and they'd be voiced before the one that is waited for. */
   private ask() {
     const c = this.c!, next: number[] = [], t = performance.now() / 1000;
     for (let k = this.k, n = 0; k < c.comments.length && n < AHEAD; k = this.after(k), n++) {
@@ -394,9 +391,9 @@ export class FloorVoice {
       if (u && (!u.v || /\.p\d+\.json$/.test(u.v[0]))) next.push(u.id);
     }
     if (!next.some((id) => t - (this.asked.get(id) ?? -1e9) > 30)) return;
-    const at = (when: number) => { for (const id of next) this.asked.set(id, when); };
-    at(t);
+    const at = (when: number) => { for (const id of next) this.asked.set(id, when); }, passed = [...this.asked.keys()].filter((id) => !next.includes(id)).slice(-6);
+    this.asked.clear(); at(t);
     // (refused, the server starting or busy: again in 5 s)
-    void this.sync.wantNext(this.floor!.story.id, next).then((ok) => { if (!ok) at(t - 25); });
+    void this.sync.wantNext(this.floor!.story.id, next, passed).then((ok) => { if (!ok) at(t - 25); });
   }
 }

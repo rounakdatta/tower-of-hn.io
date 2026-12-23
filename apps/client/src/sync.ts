@@ -46,8 +46,8 @@ export class LiveSync {
   relaxed = false;
   /** seated at a table: its conversation plays on with the screen off, so it keeps the quick pace */
   listening = false;
-  /** voices land when they're asked for. False once one was waited for in vain (nobody's voicing, or too many are asking),
-   *  until any lands: nobody sits through that wait twice (pace.ts: goOn) */
+  /** voices land on the floor you're on when they're asked for. False once one was waited for in vain (nobody's voicing, or
+   *  too many are asking), until any lands there: nobody sits through that wait twice (pace.ts: goOn) */
   coming = true;
 
   constructor(public base: string) {}
@@ -87,7 +87,7 @@ export class LiveSync {
         .then((r) => (r.ok ? r.json().catch(() => null) : null), () => null)))
       : [];
     this.head = h;
-    for (const d of deltas) if (d) { if (d.voiced?.length) this.coming = true; this.onDelta(d); }
+    for (const d of deltas) if (d) { if (d.patches?.some((p) => this.watchers.has(p.s))) this.coming = true; this.onDelta(d); }
     this.onHead(h, prev);
     for (const [sid, cb] of this.watchers) {
       const rev = h.floors[sid];
@@ -137,7 +137,7 @@ export class LiveSync {
     if (this.floorCache.size > 40) this.floorCache.delete(this.floorCache.keys().next().value!);   // old revisions
   }
 
-  watch(sid: number, cb: (f: Floor) => void) { this.watchers.set(sid, cb); }
+  watch(sid: number, cb: (f: Floor) => void) { this.watchers.set(sid, cb); this.coming = true; }
   unwatch(sid: number) { this.watchers.delete(sid); }
 
   sidecar(path: string): Promise<Sidecar> {
@@ -160,8 +160,9 @@ export class LiveSync {
   private ask(body: object) { return fetch(this.base.replace(/live\/$/, 'want'), { method: 'POST', body: JSON.stringify(body) }).then((r) => r.ok, () => false); }
   /** Ask for a table's voicing from a turn on. False when refused (starting up, too many asks) or unreachable. */
   want(story: number, table: number, from = 0) { return this.ask({ story, table, from }); }
-  /** Ask for these comments' voices, in the order they'll be said (wherever on the floor their tables are). */
-  wantNext(story: number, next: number[]) { return this.ask({ story, next }); }
+  /** Ask for these comments' voices, in the order they'll be said (wherever on the floor their tables are), and no more for
+   *  the ones already `passed`. */
+  wantNext(story: number, next: number[], passed: number[]) { return this.ask({ story, next, ...(passed.length ? { passed } : {}) }); }
   /** Ahead of anyone sitting: the first words of a floor's best tables. 1 = it's in focus, 2 = we're on it. */
   warm(story: number, level: 1 | 2) { void this.ask({ story, warm: level }); }
 }
