@@ -9,7 +9,7 @@
 /** room space: metres, y up, the floor at 0 */
 export interface HallTable { x: number; z: number; r: number }
 export interface Keep { x: number; z: number; r: number }
-export interface Place { x: number; z: number; y: number; level: number; facing: number; /** (the building) in a chair at their table */ sit?: boolean }
+export interface Place { x: number; z: number; y: number; level: number; facing: number; /** (the building) in a chair at their table */ sit?: boolean; /** (the building) whose table it is they're at (an index) */ table?: number }
 
 /** the shape of the hall: the same constants draw it (interior.ts) and fill it */
 export const HALL = {
@@ -178,4 +178,32 @@ export function frontPlaces(R: number, t: HallTable, others: HallTable[], keep: 
     out.push({ x, z, facing: Math.atan2(t.x - x, t.z - z) });
   }
   return out;
+}
+
+/** Where somebody can stand, as near `p` as can be: within `rim` of the middle, and clear of everything `near` there (people,
+ *  tables), with `room` to spare (m). Packed too tight for that, the clearest place within 3 m, near before far: a metre
+ *  further has to be 10 cm clearer. `from`: which side to come out on, dead in the middle of something. */
+export function standing(p: { x: number; z: number }, near: (at: { x: number; z: number }) => readonly Keep[], rim: number, from: { x: number; z: number }, room = 0): { x: number; z: number } {
+  const inside = (x: number, z: number) => { const r = Math.hypot(x, z), k = r > rim ? rim / r : 1; return { x: x * k, z: z * k }; };
+  // (a tap on the glass is a point out over the city: what's in the way is what's in the way at the glass)
+  const at = inside(p.x, p.z), obs = near(at);
+  const into = (q: { x: number; z: number }) => { let m = Math.max(0, Math.hypot(q.x, q.z) - rim - 0.01); for (const o of obs) m = Math.max(m, o.r + room - Math.hypot(q.x - o.x, q.z - o.z)); return m; };
+  // straight out of whoever it is (nearly always all it takes)
+  let q = at;
+  for (const o of obs) {
+    const dx = q.x - o.x, dz = q.z - o.z, d = Math.hypot(dx, dz), r = o.r + room;
+    if (d >= r) continue;
+    const ux = d > 1e-3 ? dx : from.x - o.x, uz = d > 1e-3 ? dz : from.z - o.z, n = Math.hypot(ux, uz) || 1;
+    q = { x: o.x + (ux / n) * (r + 0.05), z: o.z + (uz / n) * (r + 0.05) };
+  }
+  q = inside(q.x, q.z);
+  // (but in a crowd, out of one person's way is into the next one's, and so on right through it: then the nearest gap)
+  if (Math.hypot(q.x - at.x, q.z - at.z) > 0.6) q = at;
+  let least = into(q), cost = least + Math.hypot(q.x - at.x, q.z - at.z) * 0.1;
+  for (let d = 0.2; d < 3 && least > 0; d += 0.2) for (let k = 0, n = Math.ceil(d * 24); k < n && least > 0; k++) {
+    const a = (k / n) * 2 * Math.PI, t = { x: at.x + Math.cos(a) * d, z: at.z + Math.sin(a) * d }, m = into(t);
+    if (m > 0 && m + d * 0.1 >= cost) continue;
+    q = t; least = m; cost = m + d * 0.1;
+  }
+  return { x: q.x, z: q.z };
 }

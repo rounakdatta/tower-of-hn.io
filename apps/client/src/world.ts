@@ -181,7 +181,7 @@ export class Tower {
   private shell: THREE.Object3D[] = [];
   /** the slot whose glass is clearing (flying in or out), and how far (0 solid .. 1 clear) */
   doorSlot = -1;
-  private door!: THREE.Mesh;
+  door!: THREE.Mesh;
   private u = { glow: uniform(0), crowd: uniform(0), sel: uniform(0), pulse: uniform(0), seed: uniform(0), open: uniform(0), heat: uniform(0) };
   /** Clear a floor's glass as far as `open` (0..1); -1 puts the door away. */
   setDoor(slot: number, open = 0) {

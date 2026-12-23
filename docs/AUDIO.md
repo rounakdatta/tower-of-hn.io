@@ -23,10 +23,12 @@ Two limits make the bound absolute:
 
 - **`AUDIO_MAX_MB` (1024).** Over it, the audio unplayable longest goes at once. The tower's own audio is never
   evicted: if it alone were over the cap, towerd would voice nothing new until it wasn't.
-- **`DISK_FREE_MIN_PCT` (15).** Below this much free space on the volume's filesystem, whatever filled it, towerd
+- **`DISK_FREE_MIN_PCT` (8).** Below this much free space on the volume's filesystem, whatever filled it, towerd
   hands runners no jobs, refuses their clips (507: the runner gives the job back) and drops whatever nobody can play
-  without waiting out the grace. On k3s the images share that filesystem, and kubelet starts evicting pods when it
-  has less than 15% free (`imagefs.available`), so towerd stops before the node gets there.
+  without waiting out the grace. On k3s the images share that filesystem, and pods are evicted when less than 5% of it
+  is free, so towerd stops before the node gets there. (It was 15, the kubelet's own default, which k3s doesn't use:
+  on 23 Dec 2026 that left the tower without new voices for an hour and a half, over about 100 MB of audio, on a disk
+  with 43 GB free.)
 
 The voiced log (`voiced.jsonl`, read whole at start-up) is rewritten without the lines of deleted audio once half
 of it is dead.

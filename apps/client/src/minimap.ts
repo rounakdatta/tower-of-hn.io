@@ -52,6 +52,24 @@ export class Minimap {
     return m.color;
   }
 
+  private cone: HTMLCanvasElement | null = null;
+  /** What you see, `r` pixels far: a soft cone, its point at the bottom in the middle. Painted here, once a size, pixel by
+   *  pixel: a gradient would have the browser build a shader for it, and the map first shows in the middle of the flight in
+   *  (that held a frame up for a quarter of a second). */
+  private sight(r: number) {
+    if (this.cone?.height === r) return this.cone;
+    const c = this.cone = document.createElement('canvas'), w = (c.width = 2 * Math.ceil(r * Math.sin(0.5) + 1)), g = c.getContext('2d')!;
+    c.height = r;
+    const img = g.createImageData(w, r);
+    for (let y = 0; y < r; y++) for (let x = 0; x < w; x++) {
+      const dx = x + 0.5 - w / 2, dy = r - y - 0.5, d = Math.hypot(dx, dy), edge = (0.5 - Math.abs(Math.atan2(dx, dy))) * d + 0.5, k = 4 * (y * w + x);
+      img.data[k] = img.data[k + 1] = img.data[k + 2] = 255;
+      img.data[k + 3] = 51 * Math.max(0, 1 - d / r) * Math.min(1, Math.max(0, edge));
+    }
+    g.putImageData(img, 0, 0);
+    return c;
+  }
+
   /** where a world point lands on the map (heading up), in CSS pixels */
   private toMap(x: number, z: number, out: P) {
     const s = (this.size || this.cv.clientWidth) / 2, k = (s - 5) / ROOM.R, c = Math.cos(this.view.yaw), n = Math.sin(this.view.yaw);
@@ -157,10 +175,8 @@ export class Minimap {
     }
     // you: a soft cone of what you see, and an arrow (always pointing up: the map turns, not you)
     this.toMap(you.x, you.z, q);
-    const cone = g.createRadialGradient(q.x, q.z, 0, q.x, q.z, s * 0.55);
-    cone.addColorStop(0, 'rgba(255,255,255,0.20)'); cone.addColorStop(1, 'rgba(255,255,255,0)');
-    g.beginPath(); g.moveTo(q.x, q.z); g.arc(q.x, q.z, s * 0.55, -Math.PI / 2 - 0.5, -Math.PI / 2 + 0.5); g.closePath();
-    g.fillStyle = cone; g.fill();
+    const c = this.sight(Math.round(s * 0.55 * dpr)), w = c.width / dpr, h = c.height / dpr;
+    g.drawImage(c, q.x - w / 2, q.z - h, w, h);
     g.beginPath(); g.moveTo(q.x, q.z - 5.5); g.lineTo(q.x + 4, q.z + 4); g.lineTo(q.x, q.z + 2); g.lineTo(q.x - 4, q.z + 4); g.closePath();
     g.fillStyle = '#fff'; g.fill();
     g.lineWidth = 1; g.strokeStyle = 'rgba(0,0,0,0.5)'; g.stroke();

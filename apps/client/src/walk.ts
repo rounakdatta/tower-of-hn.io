@@ -8,6 +8,7 @@
 // view never bobs (a walking camera that bobs makes phones seasick).
 import * as THREE from 'three/webgpu';
 import { ROOM } from './world.ts';
+import { standing } from './hall.ts';
 
 export const EYE = 1.5;                                  // eye height on a floor, metres
 
@@ -30,13 +31,23 @@ export class WalkCam {
   /** where the camera looks: a cut to the table (sitting down) starts from here */
   look = new THREE.Vector3();
   /** what's in the way right now (tables, people) */
-  obstacles: () => Obstacle[] = () => [];
+  obstacles: (near: { x: number; z: number }) => Obstacle[] = () => [];
   /** the lens for a composition fov (the rig widens it on tall screens) */
   lens: (fov: number) => number = (f) => f;
   /** a walking line round the tables (room.ts); straight by default */
   route: (a: THREE.Vector3, b: THREE.Vector3) => THREE.Vector3[] = (_a, b) => [b];
   onTap: (x: number, y: number) => void = () => {};
   onMove: () => void = () => {};
+  /** a foot comes down (`hard`: 0 strolling, 1 hurrying) */
+  onStep: (hard: number) => void = () => {};
+  /** how far since the last one (m) */
+  private strode = 0;
+  /** The camera is being led (it follows the conversation), and a press on the room reads as it would on foot: a tap acts
+   *  on what it's on, a drag or the stick takes the camera (onTake) and has it from its first pixel. */
+  led: () => boolean = () => false;
+  onTake: () => void = () => {};
+  /** reduced motion: onto your feet with a cut */
+  cuts = false;
   /** E (or Enter): sit at the table you're beside */
   onUse: () => void = () => {};
   /** the mouse was captured or let go */
@@ -54,11 +65,13 @@ export class WalkCam {
   private stickV = new THREE.Vector2();                  // the stick's push: x right, y forward, length <= 1
   private stickEl: HTMLDivElement;
   private knobEl: HTMLDivElement;
-  private marker: THREE.Mesh;
+  readonly marker: THREE.Mesh;
   private markerMat: THREE.MeshBasicMaterial;
   private turnTo: number | null = null;
   private stall = { t: 0, left: Infinity };
   private obs: Obstacle[] = [];
+  /** coming down to your feet from wherever the camera was: what's left of the way (m, and the look's pitch) */
+  private land: { t: number; T: number; x: number; y: number; z: number; pitch: number } | null = null;
 
   constructor(private camera: THREE.PerspectiveCamera, private el: HTMLElement, scene: THREE.Scene) {
     this.markerMat = new THREE.MeshBasicMaterial({ color: 0xffb27a, transparent: true, opacity: 0, depthWrite: false });
@@ -83,11 +96,12 @@ export class WalkCam {
       this.goTo(new THREE.Vector3(this.pos.x + Math.sin(this.yaw) * step, 0, this.pos.z + Math.cos(this.yaw) * step), undefined, false);
     }, { passive: false });
     addEventListener('keydown', (e) => {
-      if (!this.enabled || e.metaKey || e.ctrlKey || e.altKey || (e.target as HTMLElement)?.closest?.('input, textarea, [contenteditable], #reply')) return;
+      const on = e.target as HTMLElement | null;
+      if ((!this.enabled && !this.led()) || e.metaKey || e.ctrlKey || e.altKey || on?.closest?.('input, textarea, [contenteditable], [role=slider], #reply')) return;
       const k = e.key.toLowerCase();
       this.hurry = e.shiftKey;
-      if (k === 'e' || k === 'enter') { this.onUse(); return; }
-      if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) { e.preventDefault(); this.keys.add(k); }
+      if (k === 'e' || (k === 'enter' && !on?.closest?.('button, a'))) { this.onUse(); return; }
+      if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) { e.preventDefault(); if (!this.enabled) this.onTake(); this.keys.add(k); }
     });
     addEventListener('keyup', (e) => { this.keys.delete(e.key.toLowerCase()); this.hurry = e.shiftKey; });
     addEventListener('blur', () => { this.keys.clear(); this.hurry = false; });
@@ -99,9 +113,15 @@ export class WalkCam {
     });
   }
 
-  /** Stand here, looking this way (after the flight in, or after standing up from a table). */
+  /** Stand here, looking this way (after the flight in, or after standing up from a table). From over the hall, or beside
+   *  whoever was speaking, you come down to your feet: it used to be one frame up there, and the next one on the floor. */
   begin(pos: THREE.Vector3, yaw: number, pitch = -0.1) {
-    this.pos.set(pos.x, 0, pos.z); this.yaw = yaw; this.pitch = pitch;
+    const c = this.camera.position, at = this.near(pos), up = c.y - this.roomY - EYE;
+    this.land = null;
+    if (!this.cuts && Math.hypot(c.x - pos.x, c.z - pos.z) < 0.5) {
+      this.land = { t: 0, T: 0.45 + 0.1 * Math.abs(up) + 0.2 * Math.hypot(c.x - at.x, c.z - at.z), x: c.x - at.x, y: up, z: c.z - at.z, pitch: Math.asin(Math.max(-1, Math.min(1, this.camera.getWorldDirection(this.f).y))) - pitch };
+    }
+    this.pos.copy(at); this.yaw = yaw; this.pitch = pitch;
     this.stop(); this.vel.set(0, 0); this.turnTo = null; this.unmark(); this.enabled = true;
   }
   /** Off the floor (sitting down, leaving): the mouse is given back, the stick put away. */
@@ -110,10 +130,11 @@ export class WalkCam {
     this.stop(); this.turnTo = null; this.unmark();
     if (this.locked) document.exitPointerLock();
   }
-  /** A faint stick where the left thumb goes, until the first walk with it (phones: how to move, shown not told). */
+  /** A faint stick where the left thumb goes, until the first walk with it (phones: how to move, shown not told); held
+   *  upright, above the caption. */
   ghost(on: boolean) {
     this.stickEl.classList.toggle('ghost', on);
-    if (on) { this.stickEl.style.transform = `translate(72px, ${innerHeight - 215}px)`; this.knobEl.style.transform = 'translate(-50%, -50%)'; }
+    if (on) { this.stickEl.style.transform = `translate(72px, ${innerHeight - (innerHeight > innerWidth ? 290 : 215)}px)`; this.knobEl.style.transform = 'translate(-50%, -50%)'; }
   }
   /** Capture the mouse (from a click, as browsers require). */
   capture() {
@@ -122,17 +143,14 @@ export class WalkCam {
   }
   release() { if (this.locked) document.exitPointerLock(); }
 
+  /** where you can stand, nearest p: inside the room, beside whatever is in the way, with `room` to spare (m) if there is any */
+  near(p: THREE.Vector3, room = 0) {
+    const { x, z } = standing(p, this.obstacles, ROOM.R - 0.6, this.pos, room);
+    return new THREE.Vector3(x, 0, z);
+  }
   /** Walk to p (inside the room, never into a table or a person), round whatever is in between, then face `face`. */
   goTo(p: THREE.Vector3, face?: number, mark = true) {
-    const q = new THREE.Vector3(p.x, 0, p.z);
-    for (const o of this.obstacles()) {                  // a tap on a table or a person: the nearest place beside it
-      const dx = q.x - o.x, dz = q.z - o.z, d = Math.hypot(dx, dz);
-      if (d >= o.r) continue;
-      const ux = d > 1e-3 ? dx / d : this.pos.x - o.x, uz = d > 1e-3 ? dz / d : this.pos.z - o.z, n = Math.hypot(ux, uz) || 1;
-      q.set(o.x + (ux / n) * (o.r + 0.05), 0, o.z + (uz / n) * (o.r + 0.05));
-    }
-    const r = Math.hypot(q.x, q.z);
-    if (r > ROOM.R - 0.6) q.multiplyScalar((ROOM.R - 0.6) / r);
+    const q = this.near(p);
     this.dest = { path: this.route(this.pos, q), face };
     this.stall = { t: 0, left: Infinity };
     if (mark) { this.marker.position.set(q.x, this.roomY + 0.025, q.z); this.marker.visible = true; this.markerMat.opacity = 0.9; }
@@ -140,11 +158,11 @@ export class WalkCam {
 
   get walking() { return !!this.dest || this.keys.size > 0 || this.stickV.lengthSq() > 0 || this.vel.lengthSq() > 0.01; }
   /** moving or looking round (a finger or the mouse on the view): the frame rate matters now */
-  get busy() { return this.walking || this.drags.size > 0 || this.locked || this.turnTo !== null; }
+  get busy() { return this.walking || this.drags.size > 0 || this.locked || this.turnTo !== null || !!this.land; }
 
   // ---------------------------------------------------------------- pointers: a mouse, a thumb stick, a look drag
   private down(e: PointerEvent) {
-    if (!this.enabled) return;
+    if (!this.enabled && !this.led()) return;
     if (e.pointerType === 'mouse' && this.locked) {      // captured: a click acts on what the dot is on
       this.drags.set(e.pointerId, { x0: 0, y0: 0, t0: performance.now(), yaw0: this.yaw, pitch0: this.pitch, moved: false, stick: false });
       return;
@@ -162,7 +180,7 @@ export class WalkCam {
     }
   }
   private move(e: PointerEvent) {
-    if (!this.enabled) return;
+    if (!this.enabled && !this.led()) return;
     if (this.locked && e.pointerType === 'mouse') {
       this.yaw -= e.movementX * LOOK;
       this.pitch = Math.max(-0.75, Math.min(0.5, this.pitch - e.movementY * LOOK));
@@ -172,6 +190,7 @@ export class WalkCam {
     if (!g) return;
     const dx = e.clientX - g.x0, dy = e.clientY - g.y0;
     if (!g.moved && Math.hypot(dx, dy) < TAP_PX) return;
+    if (!this.enabled) { this.onTake(); g.yaw0 = this.yaw; g.pitch0 = this.pitch; if (!this.enabled) return; }
     g.moved = true;
     if (g.stick) {
       const d = Math.hypot(dx, dy), k = d > STICK ? STICK / d : 1;
@@ -189,12 +208,12 @@ export class WalkCam {
   private up(e: PointerEvent) {
     const g = this.drags.get(e.pointerId);
     this.end(e.pointerId);
-    if (!this.enabled || !g) return;
+    if ((!this.enabled && !this.led()) || !g) return;
     const quick = performance.now() - g.t0 < TAP_MS && !g.moved;
     if (e.pointerType === 'mouse' && this.locked) { if (quick) this.onTap(innerWidth / 2, innerHeight / 2); return; }
-    if (!quick) return;
+    if (!quick) { if (!this.enabled) this.onTake(); return; }
     // a click on a desk captures the mouse (first person); a tap on a phone goes where it was tapped
-    if (e.pointerType === 'mouse' && matchMedia('(hover: hover)').matches && this.capturable(e.clientX, e.clientY)) this.capture();
+    if (this.enabled && e.pointerType === 'mouse' && matchMedia('(hover: hover)').matches && this.capturable(e.clientX, e.clientY)) this.capture();
     else this.onTap(e.clientX, e.clientY);
   }
   /** a click on someone or a table acts at once; a click on open floor captures the mouse instead */
@@ -267,7 +286,7 @@ export class WalkCam {
     }
     if (this.vel.lengthSq() > 1e-6) {
       this.pos.x += this.vel.x * dt; this.pos.z += this.vel.y * dt;
-      this.obs = this.obstacles();
+      this.obs = this.obstacles(this.pos);
       const bx = this.pos.x, bz = this.pos.z;
       this.collide(this.obs);
       // sliding along something: keep only the part of the velocity that isn't into it
@@ -275,6 +294,9 @@ export class WalkCam {
         const cx = (this.pos.x - bx) / dt, cz = (this.pos.z - bz) / dt, c = Math.hypot(cx, cz), k = c > 3 ? 3 / c : 1;
         this.vel.x += cx * 0.5 * k; this.vel.y += cz * 0.5 * k;
       }
+      const pace = this.vel.length(), stride = 0.5 + 0.16 * pace;     // (0.73 m strolling, 0.92 m in a hurry)
+      this.strode += Math.min(pace * dt, 0.5);
+      if (this.strode > stride) { this.strode %= stride; this.onStep(Math.max(0, Math.min(1, (pace - WALK) / (HURRY - WALK)))); }
       this.onMove();
     }
     if (this.marker.visible) {
@@ -284,8 +306,14 @@ export class WalkCam {
     // the camera: eye height, the lens eased to the walking one
     const fov = this.lens(56);
     if (Math.abs(this.camera.fov - fov) > 0.01) { this.camera.fov += (fov - this.camera.fov) * Math.min(1, dt * 4); this.camera.updateProjectionMatrix(); }
-    this.camera.position.set(this.pos.x, this.roomY + EYE, this.pos.z);
-    this.look.set(this.pos.x + Math.sin(this.yaw) * Math.cos(this.pitch) * 3, this.roomY + EYE + Math.sin(this.pitch) * 3, this.pos.z + Math.cos(this.yaw) * Math.cos(this.pitch) * 3);
+    const c = this.camera.position.set(this.pos.x, this.roomY + EYE, this.pos.z);
+    let pitch = this.pitch;
+    if (this.land) {
+      const l = this.land, x = Math.min(1, (l.t += dt) / l.T), k = 1 - x * x * (3 - 2 * x);
+      c.x += l.x * k; c.y += l.y * k; c.z += l.z * k; pitch += l.pitch * k;
+      if (x >= 1) this.land = null;
+    }
+    this.look.set(c.x + Math.sin(this.yaw) * Math.cos(pitch) * 3, c.y + Math.sin(pitch) * 3, c.z + Math.cos(this.yaw) * Math.cos(pitch) * 3);
     this.camera.lookAt(this.look);
   }
   private stop() { this.dest = null; }

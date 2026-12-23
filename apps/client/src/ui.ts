@@ -1,10 +1,12 @@
 // The overlay: a thin DOM layer over the scene. Quiet by default; cinematic at a table.
 import * as THREE from 'three/webgpu';
-import { esc, domainOf } from './util.ts';
+import { dedent, domainOf, esc } from './util.ts';
 import { lookOf } from './people.ts';
 import type { TableSpot } from './interior.ts';
 import type { Line } from './performer.ts';
 import { MOOD, moodOf, tableMood, deliveryWord, rowOf, peopleOf } from './mood.ts';
+import { Subtitles, type Caption } from './subtitles.ts';
+import type { Box } from './caption.ts';
 
 interface Sign { el: HTMLButtonElement; key: string; w: number; h: number; /** the frame it was last placed in */ shown: number; on: boolean; /** (a building) its counts as written, and where they're written */ counts?: string; nodes?: (Element | null)[]; /** its transform and opacity as written */ tf?: string; op?: string }
 
@@ -12,44 +14,70 @@ const $ = (id: string) => document.getElementById(id)!;
 
 export class UI {
   private camera!: THREE.PerspectiveCamera;
-  private pinned: { el: HTMLElement; at: THREE.Vector3; dy: number }[] = [];
+  /** what floats over somebody's head (a link, the dots of a wait): over which (the middle of it), and how big it is (px) */
+  private pinned: { el: HTMLElement; at: THREE.Vector3; w: number; h: number }[] = [];
+  /** and where it is on the screen this frame (and any code that's up), for a caption to keep clear of */
+  over: Box[] = [];
   private v = new THREE.Vector3();
-  private subTimer = 0;
 
   bind(camera: THREE.PerspectiveCamera) { this.camera = camera; }
 
-  /** The splash is in the page from the first paint (no black screen while loading); this makes it a door. */
-  splash(onEnter: () => void) {
+  /** The splash is in the page from the first paint (no black screen while loading); this makes it a door. `tap`: they've
+   *  knocked (a browser lets sound start only then). It opens when the tower is `there` to be seen: on a cold machine
+   *  whoever knocked at once was let out into the dark for three seconds. */
+  splash(tap: () => void, there: Promise<unknown>, onEnter: () => void) {
     const s = $('splash'), b = $('enter') as HTMLButtonElement;
+    let up = false; there.then(() => { up = true; });
     s.classList.add('show');
     b.disabled = false; b.textContent = 'Enter the tower';
     // the door alone while it's shut (no second wordmark or live line behind it); the sign ignites as it opens
     // once faded, it leaves the page (its live dot would otherwise pulse, unseen, all session)
     const go = () => { s.classList.remove('show'); s.classList.add('gone'); document.body.classList.remove('door'); setTimeout(() => { s.style.display = 'none'; }, 1300); onEnter(); };
-    b.addEventListener('click', go, { once: true });
+    b.addEventListener('click', () => { tap(); if (up) go(); else { b.disabled = true; b.textContent = 'Waking the tower…'; there.then(go); } }, { once: true });
   }
 
   mode(m: 'tower' | 'floor' | 'table') {
     document.body.dataset.mode = m;
+    if (m !== 'floor') { $('card').classList.remove('go'); this.titled = 0; }      // (sat down, or left: the floor's name with it)
+    this.standing();
   }
 
   live(text: string) { $('live').textContent = text; }
-  /** A cinematic title card when you arrive somewhere. */
+  /** The floor's name, big, over the hall as you land. While it's up (the card's animation, index.html) no sign and no
+   *  caption goes under it: the first words said used to be written straight through it. */
   card(kicker: string, title: string) {
     const c = $('card');
     c.innerHTML = `<div class="k">${esc(kicker)}</div><div class="t">${esc(title)}</div>`;
-    c.classList.remove('go'); void c.offsetWidth; c.classList.add('go');
+    c.classList.remove('go'); void c.offsetWidth; c.classList.add('go');      // (from its start)
+    this.titled = performance.now() + 2600;
+    this.standing();
   }
+  /** Where the floor's name (until `titled`, in the page's own time, as its animation is: the scene's stands still in a tab
+   *  that's hidden), a note and some code are, for signs and captions to keep clear of: measured as they come up, and again
+   *  when the window or the screen changes under them. */
+  private standing() {
+    const c = $('card'), w = c.offsetWidth, h = c.offsetHeight;
+    const up = (id: string, by: number) => { const e = $(id); return e.classList.contains('show') ? { x: e.offsetLeft - by, y: e.offsetTop - by, w: e.offsetWidth + by * 2, h: e.offsetHeight + by * 2 } : null; };
+    this.title = { x: (innerWidth - w) / 2 - 14, y: innerHeight * 0.4 - h / 2 - 14, w: w + 28, h: h + 28 };
+    this.note = up('toast', 4); this.panel = up('code', 10);
+  }
+  private title: Box = { x: 0, y: 0, w: 0, h: 0 };
+  private titled = 0;
+  private note: Box | null = null;
+  private panel: Box | null = null;
+  /** the window has changed size: what's measured is measured again */
+  resized() { this.under = 0; this.sized = ''; this.standing(); this.subs.resized(); }
   private toastTimer = 0;
   /** A short note at the top; with `act`, a note you can tap to go there (it stays a little longer). */
   toast(html: string, act?: () => void) {
-    const t = $('toast');
+    const t = $('toast'), gone = () => { t.classList.remove('show'); this.note = null; };
     t.innerHTML = act ? `${html} <span class="go">→</span>` : html;
     t.classList.toggle('act', !!act);
-    t.onclick = act ? (e) => { e.stopPropagation(); t.classList.remove('show'); act(); } : null;
+    t.onclick = act ? (e) => { e.stopPropagation(); gone(); act(); } : null;
     t.classList.add('show');
+    this.standing();
     clearTimeout(this.toastTimer);
-    this.toastTimer = window.setTimeout(() => t.classList.remove('show'), act ? 6000 : 3600);
+    this.toastTimer = window.setTimeout(gone, act ? 6000 : 3600);
   }
   flash() { const f = $('fade'); f.classList.remove('go'); void f.offsetWidth; f.classList.add('go'); }
   hint(text: string) { $('hint').textContent = text; }
@@ -126,11 +154,10 @@ export class UI {
   private pick: (rank: number) => void = () => {};
 
   /** On foot beside a table: the one thing to do there. */
-  sitDown(s: { name: string; go: () => void; key?: boolean } | null) {
+  sitDown(s: { label: string; go: () => void; key?: boolean } | null) {
     const el = $('sitdown');
     if (!s) { el.classList.remove('show'); return; }
-    const label = `Sit down with ${s.name}`;
-    if (el.dataset.label !== label) { el.dataset.label = label; el.innerHTML = `${esc(label)}${s.key ? ' <kbd>E</kbd>' : ''}`; }
+    if (el.dataset.label !== s.label) { el.dataset.label = s.label; el.innerHTML = `${esc(s.label)}${s.key ? ' <kbd>E</kbd>' : ''}`; }
     el.onclick = (e) => { e.stopPropagation(); s.go(); };
     el.classList.add('show');
   }
@@ -140,7 +167,7 @@ export class UI {
    * one-line summary of what they talk about with a few interests (written by AI from their public comments, and
    * labelled so), their own bio, and what they've said on this floor. `refresh`: the summary arrived for an open card.
    */
-  profile(p: { name: string; said: number; tables: number; go?: () => void; reply?: () => void; data: null | { karma?: number; created?: number; about?: string; brief?: string; interests?: string[]; role?: string } } | null, refresh = false) {
+  profile(p: { name: string; said: number; tables: number; go?: () => void; hear?: () => void; reply?: () => void; data: null | { karma?: number; created?: number; about?: string; brief?: string; interests?: string[]; role?: string } } | null, refresh = false) {
     const el = $('profile');
     if (!p) { el.classList.remove('show'); el.dataset.name = ''; document.body.classList.remove('card-open'); return; }
     if (refresh && el.dataset.name !== p.name) return;          // they closed it, or opened someone else's
@@ -154,20 +181,46 @@ export class UI {
       ? `<p class="brief">${esc(d.brief)}</p>${d.interests?.length ? `<div class="chips">${d.interests.slice(0, 6).map((t) => `<span>${esc(t)}</span>`).join('')}</div>` : ''}<p class="ai">Summarised by AI from their public comments</p>`
       : d ? '' : '<p class="brief wait">Reading their comments…</p>';
     const about = d?.about ? `<blockquote>${esc(d.about)}</blockquote>` : '';
+    const shot = this.shot?.name === p.name ? this.shot : null;
     el.innerHTML = `<button class="x" type="button" aria-label="Close">×</button>
-      <div class="who">${avatar(p.name)}<div><h2>${esc(p.name)}</h2>${d?.role ? `<div class="role">${esc(d.role)}</div>` : ''}<div class="meta">${esc(meta)}</div></div></div>
+      <div class="who">${shot ? '<span class="ava" aria-hidden="true"></span>' : avatar(p.name)}<div><h2>${esc(p.name)}</h2>${d?.role ? `<div class="role">${esc(d.role)}</div>` : ''}<div class="meta">${esc(meta)}</div></div></div>
       ${brief}${about}
-      <div class="foot">${p.go ? `<button class="hear" type="button">Hear them at their table →</button>` : `<span class="here">${esc(here)}</span>`}<span class="acts">${p.reply ? `<button class="answer" type="button">Reply</button>` : ''}<a href="https://news.ycombinator.com/user?id=${encodeURIComponent(p.name)}" target="_blank" rel="noopener">On Hacker News ↗</a></span></div>`;
+      <div class="foot">${p.hear ? `<button class="hear" type="button">${p.said === 1 ? 'Hear their comment' : `Hear all ${p.said} comments`} →</button>` : p.go ? `<button class="hear" type="button">Hear them at their table →</button>` : `<span class="here">${esc(here)}</span>`}<span class="acts">${p.reply ? `<button class="answer" type="button">Reply</button>` : ''}<a href="https://news.ycombinator.com/user?id=${encodeURIComponent(p.name)}" target="_blank" rel="noopener">On Hacker News ↗</a></span></div>`;
     const answer = el.querySelector('.answer') as HTMLElement | null;
     if (answer && p.reply) { const r = p.reply; answer.onclick = (e) => { e.stopPropagation(); this.profile(null); r(); }; }
     const hear = el.querySelector('.hear') as HTMLElement | null;
-    if (hear && p.go) { const go = p.go; hear.onclick = (e) => { e.stopPropagation(); this.profile(null); go(); }; }
+    if (hear && (p.hear || p.go)) { const go = (p.hear ?? p.go)!; hear.onclick = (e) => { e.stopPropagation(); this.profile(null); go(); }; }
     (el.querySelector('.x') as HTMLElement).onclick = () => this.profile(null);
+    if (shot?.done) el.querySelector('.ava')!.append(shot.done);
     el.classList.add('show');
   }
 
+  private shot: { name: string; done: HTMLCanvasElement | null } | null = null;
+  /** Someone's picture for the card about to open (portrait.ts), still being taken; null: they aren't there to be seen, and
+   *  their card has a drawing of them. */
+  picture(name: string, taking: Promise<HTMLCanvasElement> | null) {
+    const shot = (this.shot = taking && { name, done: null as HTMLCanvasElement | null });
+    taking?.then((c) => {
+      shot!.done = c;
+      if (this.shot !== shot || $('profile').dataset.name !== name) return;
+      c.classList.add('new');                              // (it develops; put back when the card is written again, it's just there)
+      $('profile').querySelector('.ava')?.append(c);
+      setTimeout(() => c.classList.remove('new'), 400);
+    }, () => { if (this.shot === shot) { this.shot = null; const el = $('profile').querySelector('.ava'); if (el && $('profile').dataset.name === name) el.outerHTML = avatar(name); } });
+  }
+
+  private header: { rank: number; title: string; id: number; url?: string } | null = null;
+  /** Hearing one person: the bar says whom, and how far through, and its button is the way back to everyone (null) */
+  hearing(p: { name: string; at: number; of: number } | null) {
+    const back = $('back');
+    back.textContent = p ? 'Everyone' : 'Back';
+    if (p) back.setAttribute('aria-label', 'Hear everyone again'); else back.removeAttribute('aria-label');
+    if (p) $('ftitle').innerHTML = `<span class="only">Only</span> ${esc(p.name)} <span class="nth">${p.at} of ${p.of}</span>`;
+    else if (this.header) this.floorHeader(this.header);
+  }
   floorHeader(f: { rank: number; title: string; id: number; url?: string } | null) {
     const el = $('floorbar');
+    this.header = f;
     if (!f) { el.classList.remove('show'); return; }
     $('ftitle').innerHTML = `<span class="rank">${f.rank}</span> <a href="https://news.ycombinator.com/item?id=${f.id}" target="_blank" rel="noopener">${esc(f.title)}</a>`;
     el.classList.add('show');
@@ -203,17 +256,29 @@ export class UI {
     this.met.add(name);
     try { localStorage.setItem('tohn-met', JSON.stringify([...this.met].slice(-300))); } catch { /* private mode */ }
   }
+  /** is there a sign already where one w by h would go, its middle at (x, y)? */
+  private taken(x: number, y: number, w: number, h: number) {
+    const on = (r: { x: number; y: number; w: number; h: number }) => Math.abs(r.x + r.w / 2 - x) < (r.w + w) / 2 + 6 && Math.abs(r.y + r.h / 2 - y) < (r.h + h) / 2 + 4;
+    return on(this.map) || this.rects.some(on);
+  }
+
   /** (FLOOR_TIMELINE) a table as of the floor's moment: its comments and people so far (null: not open yet, and no sign
    *  for it: a dark table with nobody at it says that itself) */
   asOf: ((s: TableSpot) => { turns: number; people: number } | null) | null = null;
   private cand: { s: TableSpot; d: number; x: number; y: number }[] = [];
-  private rects: { x: number; y: number; w: number; h: number }[] = [];
+  /** the signs that are up, and while they are, the floor's name and a note (px, from their top left): a caption keeps
+   *  clear of them */
+  rects: Box[] = [];
+  /** where the title bar ends (signs stay under it) and where the map is (they wait beside it: it's glass, and words
+   *  under it show through), measured when the window's size changes */
+  private under = 0; private sized = ''; private map = { x: 0, y: 0, w: 0, h: 0 };
   signs(you: THREE.Vector3, focus: TableSpot | null, speaking: (s: TableSpot) => Line | null) {
     const data = this.signData;
-    if (!data || !this.labelsOn || !this.camera) return;
+    if (!data || !this.labelsOn || !this.camera) { this.rects.length = 0; return; }
     // (the viewport read once: on a phone, reading it after a write to the page makes the browser lay the page out again,
     // and this loop writes signs between its reads)
     const vw = innerWidth, vh = innerHeight;
+    if (this.sized !== `${vw}x${vh}`) { const b = $('floorbar'), h = b.offsetHeight, m = $('map'); this.under = Math.max(64, b.offsetTop + h + 8); this.map = { x: m.offsetLeft, y: m.offsetTop, w: m.offsetWidth, h: m.offsetHeight }; if (h && !m.classList.contains('big')) this.sized = `${vw}x${vh}`; }
     const compact = vw < 700, max = compact ? 4 : 6, box = $('labels'), frame = ++this.frameNo;
     // candidates: tables in front of you, near enough to matter, the one you're with first, then the nearest (the bar
     // is one sign, however many remarks it holds)
@@ -230,6 +295,8 @@ export class UI {
     }
     this.cand.sort((p, q) => p.d - q.d);
     this.rects.length = 0;
+    if (performance.now() < this.titled) this.rects.push(this.title);
+    if (this.note) this.rects.push(this.note);
     let used = 0;
     // (a building's whole floor can be in view: a few more than fit are tried, the nearest first, and the rest wait)
     let tried = 0;
@@ -239,13 +306,13 @@ export class UI {
       const k = c.s === focus ? 1.04 : Math.max(0.8, Math.min(1, 1.08 - c.d * 0.035));
       // (a building: where it would go first, by its last size; its words only if it will show)
       if (this.asOf && slot.w) {
-        const w0 = slot.w * k, h0 = slot.h * k, x0 = Math.max(w0 / 2 + 8, Math.min(vw - w0 / 2 - 8, c.x)), y0 = Math.max(h0 / 2 + 64, c.y - h0 / 2);
-        if (this.rects.some((r) => Math.abs(r.x - x0) < (r.w + w0) / 2 + 6 && Math.abs(r.y - y0) < (r.h + h0) / 2 + 4)) continue;
+        const w0 = slot.w * k, h0 = slot.h * k, x0 = Math.max(w0 / 2 + 8, Math.min(vw - w0 / 2 - 8, c.x)), y0 = Math.max(h0 / 2 + this.under, c.y - h0 / 2);
+        if (this.taken(x0, y0, w0, h0)) continue;
       }
       this.fill(slot, c.s, data, c.s === focus, speaking(c.s), compact);
-      const w = slot.w * k, h = slot.h * k, x = Math.max(w / 2 + 8, Math.min(vw - w / 2 - 8, c.x)), y = Math.max(h / 2 + 64, c.y - h / 2);
-      if (this.rects.some((r) => Math.abs(r.x - x) < (r.w + w) / 2 + 6 && Math.abs(r.y - y) < (r.h + h) / 2 + 4)) continue;   // waits for room
-      this.rects.push({ x, y, w, h });
+      const w = slot.w * k, h = slot.h * k, x = Math.max(w / 2 + 8, Math.min(vw - w / 2 - 8, c.x)), y = Math.max(h / 2 + this.under, c.y - h / 2);
+      if (this.taken(x, y, w, h)) continue;              // waits for room
+      this.rects.push({ x: x - w / 2, y: y - h / 2, w, h });
       // (a sign that hasn't moved isn't written again: a write is parsed CSS. In a building, whole pixels: the camera's
       // slow drift over the hall moves signs by fractions of one, which would rewrite every sign every frame)
       const q = this.asOf ? (v: number) => String(Math.round(v)) : (v: number) => v.toFixed(1);
@@ -314,21 +381,9 @@ export class UI {
   }
 
 
-  subtitle(s: { name: string; to?: string; text: string; color: string; emotion: string; stance?: string; intensity?: number; you?: boolean; onWho?: () => void } | null) {
-    const el = $('subs');
-    clearTimeout(this.subTimer);
-    if (!s) { this.subTimer = window.setTimeout(() => el.classList.remove('show'), 350); return; }
-    const text = s.text.length > 320 ? s.text.slice(0, 317) + '…' : s.text;
-    // how it's being said, in the mood's colour (nothing for a plain line)
-    const word = deliveryWord(s.emotion, s.stance, s.intensity), m = moodOf(s.emotion, s.stance, s.intensity);
-    const how = word ? `<span class="how" style="color:${MOOD[m].color};border-color:${MOOD[m].color}55">${esc(word)}</span>` : '';
-    el.innerHTML = `<span class="who${this.met.has(s.name) ? ' met' : ''}${s.you ? ' you' : ''}" style="color:${s.color}">${esc(s.name)}${s.to && s.to !== s.name ? `<span class="to"> → ${esc(s.to)}</span>` : ''}</span>${how}<span class="said">${esc(text)}</span>`;
-    // the name is a way in: their card, ready to answer this very line
-    const who = el.querySelector('.who') as HTMLElement | null;
-    if (who && s.onWho) { const go = s.onWho; who.onclick = (e) => { e.stopPropagation(); go(); }; }
-    el.dataset.tone = s.emotion;
-    el.classList.add('show');
-  }
+  /** what's being said, and by whom (subtitles.ts) */
+  subs = new Subtitles($('subs'));
+  subtitle(s: Caption | null) { this.subs.show(s && { ...s, met: this.met.has(s.name) }); }
 
   placard(p: { url: string; domain: string; at: THREE.Vector3 } | null) {
     this.pinned = this.pinned.filter((x) => x.el.id !== 'placard');
@@ -337,35 +392,44 @@ export class UI {
     el.innerHTML = `<span class="ico">↗</span>${esc(p.domain || 'link')}`;
     (el as HTMLAnchorElement).href = p.url;
     el.classList.add('show');
-    this.pinned.push({ el, at: p.at.clone(), dy: -70 });
+    this.pinned.push({ el, at: p.at.clone(), w: el.offsetWidth, h: el.offsetHeight });
   }
 
   code(text: string | null) {
     const el = $('code');
-    if (!text) { el.classList.remove('show'); return; }
-    el.textContent = text;
+    if (!text) { el.classList.remove('show'); this.panel = null; return; }
+    el.textContent = dedent(text);
     el.classList.add('show');
+    this.standing();
   }
 
+  /** (asked every frame while a table waits: measured once, as they come up) */
   waiting(at: THREE.Vector3 | null) {
-    this.pinned = this.pinned.filter((x) => x.el.id !== 'waiting');
-    const el = $('waiting');
-    if (!at) { el.classList.remove('show'); return; }
+    const el = $('waiting'), k = this.pinned.findIndex((x) => x.el === el);
+    if (!at) { el.classList.remove('show'); if (k >= 0) this.pinned.splice(k, 1); return; }
+    if (k >= 0) { this.pinned[k].at.copy(at); return; }
     el.classList.add('show');
-    this.pinned.push({ el, at: at.clone(), dy: -54 });
+    this.pinned.push({ el, at: at.clone(), w: el.offsetWidth, h: el.offsetHeight });
   }
 
-  /** Re-project everything pinned to the world. */
+  /** Every frame: what's over a head goes with it, just clear of their hair however close the lens is (so many px above the
+   *  middle of it, a link lay across the forehead in a close-up), and never up under the title: with no room between the
+   *  two, not shown. */
   update() {
-    if (!this.camera) return;
-    const place = (el: HTMLElement, at: THREE.Vector3, dy: number) => {
-      this.v.copy(at).project(this.camera);
-      const vis = this.v.z < 1 && Math.abs(this.v.x) < 1.2 && Math.abs(this.v.y) < 1.2;
-      el.style.opacity = vis ? '' : '0';
-      el.style.transform = `translate(-50%, -50%) translate(${(this.v.x * 0.5 + 0.5) * innerWidth}px, ${(-this.v.y * 0.5 + 0.5) * innerHeight + dy}px)`;
-    };
-    for (const p of this.pinned) place(p.el, p.at, p.dy);
-
+    this.over.length = 0;
+    if (this.panel) this.over.push(this.panel);
+    if (!this.camera || !this.pinned.length) return;
+    // (straight to a table, no sign has needed to know where the title bar ends)
+    const b = $('floorbar'); this.under ||= Math.max(64, b.offsetTop + b.offsetHeight + 8);
+    for (const { el, at, w, h } of this.pinned) {
+      const head = innerHeight * (0.5 - this.v.copy(at).project(this.camera).y * 0.5);
+      this.v.copy(at); this.v.y += 0.28; this.v.project(this.camera);
+      const hair = innerHeight * (0.5 - this.v.y * 0.5), half = h / 2 + 4, x = innerWidth * (0.5 + this.v.x * 0.5), y = Math.max(this.under + half, hair - half);
+      const vis = this.v.z < 1 && Math.abs(this.v.x) < 1.2 && head < innerHeight * 1.1 && y + half < head - (head - hair) * 0.38;
+      el.style.opacity = vis ? '' : '0'; el.style.visibility = vis ? '' : 'hidden';   // (a link that can't be seen can't be pressed)
+      el.style.transform = `translate(-50%, -50%) translate(${x}px, ${y}px)`;
+      if (vis) this.over.push({ x: x - w / 2 - 6, y: y - h / 2 - 4, w: w + 12, h: h + 8 });
+    }
   }
 }
 

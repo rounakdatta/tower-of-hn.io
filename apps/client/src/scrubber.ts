@@ -25,8 +25,8 @@ export interface ScrubModel {
   readonly count: number;
   /** what the slider is called */
   readonly label: string;
-  /** the comment at x (the latest to have started by x; the first, before it) */
-  at(x: number): number;
+  /** the comment at x (the latest to have started by x; the first, before it). `hand`: x is where someone is pointing */
+  at(x: number, hand?: boolean): number;
   /** where comment k starts */
   start(k: number): number;
   /** the keys: the start of the comment `step` away from the one at x */
@@ -43,9 +43,11 @@ export interface ScrubModel {
   /** the slider's value (whole seconds), its maximum, and what a screen reader says at x */
   aria(x: number): { now: number; max: number; text: string };
   /** the card at x: how far in, who's around, whose comment it is */
-  card(x: number): { when: string; around: string; k: number; by: string };
+  card(x: number, hand?: boolean): { when: string; around: string; k: number; by: string };
   /** a stretch to light on the line (the table you sit at, on the floor's), or null */
   band(): readonly [number, number] | null;
+  /** comments to point out on the line, if any (one person's, hearing only them) */
+  marks?(): ArrayLike<number>;
   /** what a screen reader hears about the line, once (the floor's rule for when people leave), if anything */
   readonly about?: string;
 }
@@ -81,6 +83,7 @@ export interface ScrubberHost {
 const RISE = 28;                       // the tallest bar, px: how far the raised timeline stands above the line
 const PITCH = 3, BAR = 2;              // a bar every 3 px, 2 px wide
 const TICK = 6;                        // a branch's tick, hanging under the line
+const MARK = 3;                        // a comment pointed out: a mark across the line, this wide
 const GONE = 9;                        // the tallest bar of people going, hanging under the line (the floor's)
 const CARD = 320, GAP = 8;             // the card's widest, and the least it leaves between itself and the screen's edge
 const SLOP = 6;                        // a finger goes this far sideways before it is a drag
@@ -121,7 +124,7 @@ export class Scrubber {
   private cardK = -1; private said: string | null = null; private tries = 0;
   private track: HTMLElement; private pos: HTMLElement; private done: HTMLElement; private lit: HTMLElement;
   private knob: HTMLElement; private hit: HTMLElement; private total: HTMLElement; private guide: HTMLElement; private card: HTMLElement;
-  private hists: SVGSVGElement[]; private ticks: SVGSVGElement; private gone: SVGSVGElement; private bandEl: HTMLElement; private noteEl: HTMLElement;
+  private hists: SVGSVGElement[]; private ticks: SVGSVGElement; private gone: SVGSVGElement; private marks: SVGSVGElement; private bandEl: HTMLElement; private noteEl: HTMLElement;
   private whenT: HTMLElement; private whenN: HTMLElement; private by: HTMLElement; private words: HTMLElement;
 
   constructor(private host: ScrubberHost, parent: HTMLElement = document.body) {
@@ -131,7 +134,7 @@ export class Scrubber {
     // (the knob is a div, not a button: Space belongs to the app (pause), and a button would take it)
     el.innerHTML = `<div class="tl-rail"></div>`
       + `<div class="tl-track"><div class="tl-band"></div><div class="tl-done"></div><div class="tl-bars">${SVG('tl-hist')}<div class="tl-lit">${SVG('tl-hist')}</div></div><div class="tl-gone">${SVG('tl-hist')}</div>`
-      + `<div class="tl-ticks">${SVG('tl-tick')}</div><span class="tl-total" aria-hidden="true"></span>`
+      + `<div class="tl-ticks">${SVG('tl-tick')}</div><div class="tl-marks">${SVG('tl-mark')}</div><span class="tl-total" aria-hidden="true"></span>`
       + `<div class="tl-pos"><div class="tl-knob" role="slider" tabindex="0" aria-label="Conversation timeline" aria-valuemin="0"></div></div></div>`
       + `<div class="tl-guide"></div>`
       + `<div class="tl-card" aria-hidden="true"><div class="tl-when"><b></b><span></span></div><div class="tl-says"><b class="tl-by"></b><span class="tl-words"></span></div><div class="tl-note"></div></div>`
@@ -141,7 +144,7 @@ export class Scrubber {
     this.track = $('.tl-track'); this.pos = $('.tl-pos'); this.done = $('.tl-done'); this.lit = $('.tl-lit'); this.knob = $('.tl-knob'); this.hit = $('.tl-hit');
     this.total = $('.tl-total'); this.guide = $('.tl-guide'); this.card = $('.tl-card');
     this.hists = [...el.querySelectorAll<SVGSVGElement>('.tl-bars .tl-hist')]; this.ticks = $<SVGSVGElement>('.tl-tick');
-    this.gone = $<SVGSVGElement>('.tl-gone .tl-hist'); this.bandEl = $('.tl-band'); this.noteEl = $('.tl-note');
+    this.marks = $<SVGSVGElement>('.tl-mark'); this.gone = $<SVGSVGElement>('.tl-gone .tl-hist'); this.bandEl = $('.tl-band'); this.noteEl = $('.tl-note');
     this.whenT = $('.tl-when b'); this.whenN = $('.tl-when span'); this.by = $('.tl-by'); this.words = $('.tl-words');
     const h = this.hit;
     h.addEventListener('pointerdown', this.down); h.addEventListener('pointermove', this.move); h.addEventListener('pointerup', this.up);
@@ -152,6 +155,8 @@ export class Scrubber {
   }
 
   get scrubbing() { return this.drag; }
+  /** how far up from the line its card reaches while it's there (px; scrubber.css) */
+  get raised() { return this.open && !this.el.dataset.card ? RISE + 72 : 0; }
   /** the line has the room: a drag, or the keys still settling (the host's own clock waits meanwhile) */
   get holding() { return this.drag || this.tKey !== 0; }
 
@@ -264,6 +269,11 @@ export class Scrubber {
       last = x;
     }
     this.ticks.setAttribute('viewBox', `0 0 ${w} ${TICK}`); this.ticks.firstElementChild!.setAttribute('d', td);
+    // (the one person being heard: where on the floor they spoke)
+    const marks = M.marks?.() ?? [];
+    let md = '';
+    for (let k = 0; k < marks.length; k++) md += `M${Math.max(0, Math.min(w - MARK, (marks[k] / M.total) * w - MARK / 2)).toFixed(1)} 0h${MARK}v${TICK}h-${MARK}z`;
+    this.marks.setAttribute('viewBox', `0 0 ${w} ${TICK}`); this.marks.firstElementChild!.setAttribute('d', md); this.marks.dataset.marks = String(marks.length);
     this.total.textContent = M.length();
     this.knob.setAttribute('aria-valuemax', String(M.aria(M.total).max));
     // (the table you sit at, on the floor's line: its stretch, lit)
@@ -296,7 +306,7 @@ export class Scrubber {
     if (!this.usable) return;
     const M = this.m, { left, width, vw, m0, m1, card } = this.box;
     const f = this.cursor === null ? this.view / M.total : Math.min(1, Math.max(0, (this.cursor - left) / width)), t = f * M.total;
-    const c = M.card(t), k = c.k;
+    const c = M.card(t, this.cursor !== null), k = c.k;
     // (placed here rather than by CSS clamp(): the same in every engine, and nothing is measured)
     const x = Math.round((left + f * width) * 10) / 10;
     if (x !== this.lastX) {
@@ -331,7 +341,7 @@ export class Scrubber {
   };
 
   private tAt(x: number) { return Math.min(1, Math.max(0, (x - this.box.left) / this.box.width)) * this.m.total; }
-  private scrub(t: number) { if (t !== this.lastScrub) { this.lastScrub = t; this.host.onScrub(t, this.m.at(t)); } }
+  private scrub(t: number) { if (t !== this.lastScrub) { this.lastScrub = t; this.host.onScrub(t, this.m.at(t, true)); } }
 
   // ---------------------------------------------------------------- pointers
 
@@ -394,7 +404,7 @@ export class Scrubber {
     if (seek && Number.isNaN(this.lastScrub)) this.scrub(this.view);   // (a tap is over before a frame has run: the host still hears where; a drag has been heard, and its last word is the seek's)
     this.host.onScrubbing(false);
     if (seek) { this.el.dataset.card = 'off'; this.offX = this.lastX0; }   // (the caption now says who: the card comes back when the pointer moves on)
-    if (seek) this.seek(this.m.at(this.view));
+    if (seek) this.seek(this.m.at(this.view, true));
     else { this.view = this.t; this.paint(); this.aria(false); }
   }
 

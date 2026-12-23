@@ -1,0 +1,72 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { hidden, clearest, reach, turnsTo, type Dot } from './view.ts';
+
+const eye: Dot = { x: 0, y: 1.8, z: 0 }, face: Dot = { x: 3, y: 1.55, z: 0 };
+const on = (t: number, up = 0, side = 0): Dot => ({ x: 3 * t, y: 1.8 - 0.25 * t + up, z: side });
+
+test('a head on the line to a face hides it, one beside it, behind it or behind the lens does not', () => {
+  assert.equal(hidden(eye, face, on(0.8)), 1);
+  assert.equal(hidden(eye, face, on(0.8, 0, 0.5)), 0);
+  assert.equal(hidden(eye, face, on(1.2)), 0);
+  assert.equal(hidden(eye, face, on(-0.3)), 0);
+  assert.equal(hidden(eye, face, face), 0, 'nor their own');
+  const half = hidden(eye, face, on(0.8, -0.2));
+  assert.ok(half > 0.3 && half < 0.8, `a chin behind someone's hair: ${half}`);
+});
+
+test('the camera stays where it would have been when nobody is in the way', () => {
+  const beside = [on(0.6, 0, 0.6), on(0.6, 0, -0.6)];
+  assert.equal(clearest({ x: 0, z: 0 }, 2, 1.85, 0.3, { x: -1.2, y: 1.55, z: -0.4 }, []), 0.3);
+  assert.equal(clearest({ x: 1.5, z: 0 }, 1.5, 1.8, Math.PI, face, beside), Math.PI);
+});
+
+test('somebody standing on the near side of the table: it goes round just far enough to see the face', () => {
+  // they stand at the far side of a big table; the lens is across it, on their line
+  const c = { x: 0, z: 0 }, r = 2.4, y = 1.85, who: Dot = { x: -1.8, y: 1.5, z: 0 }, at = (a: number): Dot => ({ x: Math.cos(a) * r, y, z: Math.sin(a) * r });
+  for (const z of [0, 0.15, -0.15]) {
+    const other: Dot = { x: 0.6, y: 1.65, z };
+    assert.ok(hidden(at(0), who, other) > 0.5, 'in the way to begin with');
+    const a = clearest(c, r, y, 0, who, [other]);
+    assert.equal(hidden(at(a), who, other), 0, `clear from ${a}`);
+    assert.ok(hidden(at(Math.sign(a) * (Math.abs(a) - 0.22)), who, other) > 0, `and no further round than it needed: ${a}`);
+  }
+});
+
+test('somebody else\'s head never fills the picture while there\'s room to go round it', () => {
+  // up from right behind the one person at a high table: beside them, not over their shoulder
+  const c = { x: 0, z: 0 }, table: Dot = { x: 0, y: 1.1, z: 0 }, them: Dot = { x: 1.05, y: 1.5, z: 0 }, r = 1.35;
+  const far = (a: number) => Math.hypot(Math.cos(a) * r - them.x, Math.sin(a) * r - them.z);
+  for (const a0 of [0, 0.1, -0.1]) assert.ok(far(clearest(c, r, 1.5, a0, table, [them])) > 0.95, `an arm's length off, from ${a0}`);
+  assert.equal(clearest(c, r, 1.5, Math.PI, table, [them]), Math.PI, 'across from them already: there you stay');
+  // (someone as near, but behind you, isn't in it)
+  const behind: Dot = { x: -2.2, y: 1.5, z: 0 };
+  assert.equal(clearest(c, r, 1.5, Math.PI, table, [behind]), Math.PI);
+});
+
+test('they answer someone to their left: the camera goes round toward the way they look, not all the way', () => {
+  const c = { x: 0, z: 0 }, r = 2.4, who: Dot = { x: -1.8, y: 1.5, z: 0 };       // facing +x, across the table
+  const off = (a: number, look: number) => { const d = look - Math.atan2(Math.cos(a) * r - who.x, Math.sin(a) * r - who.z); return Math.abs(Math.atan2(Math.sin(d), Math.cos(d))); };
+  for (const side of [1, -1]) {
+    const look = Math.PI / 2 - side * reach(1.3), a = clearest(c, r, 1.85, 0, who, [], look);
+    assert.ok(off(a, look) < off(0, look) - 0.2, `their face nearer the lens: ${off(0, look)} -> ${off(a, look)}`);
+    assert.ok(Math.abs(a) > 0.2 && Math.abs(a) <= 0.9);
+  }
+  assert.equal(clearest(c, r, 1.85, 0, who, [], Math.PI / 2 + 0.2), 0, 'a face that is nearly to the lens already: no fuss');
+});
+
+test('someone off at another table behind them is answered to this one; anyone here is turned to', () => {
+  assert.equal(turnsTo(2.4, true), false);
+  assert.equal(turnsTo(0.6, true), true);
+  assert.equal(turnsTo(2.4, false), true);
+  assert.ok(reach(0.4) > 0.39 && reach(0.4) < 0.41, 'the face gets all the way to someone near its front');
+  assert.ok(reach(3) < 2 && reach(-3) > -2, 'and no neck goes all the way round');
+});
+
+test('a table packed all round: the angle that sees most of them, never one from inside somebody', () => {
+  const c = { x: 0, z: 0 }, who: Dot = { x: -1.55, y: 1.5, z: 0 };
+  const ring = Array.from({ length: 11 }, (_, i) => { const a = Math.PI + (i - 5) * 0.32; return { x: Math.cos(a) * 1.0, y: 1.55, z: Math.sin(a) * 1.0 }; });
+  const stander = { x: 2.15, y: 1.8, z: 0.05 };          // right where the lens would go
+  const a = clearest(c, 2.15, 1.85, 0, who, [...ring, stander]);
+  assert.ok(Math.hypot(Math.cos(a) * 2.15 - stander.x, Math.sin(a) * 2.15 - stander.z) > 0.4, `clear of the one standing there: ${a}`);
+});

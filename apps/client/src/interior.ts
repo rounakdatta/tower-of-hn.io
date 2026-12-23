@@ -49,7 +49,8 @@ export class Interior {
     // a soft rug under the conversation area
     const rmat = new THREE.MeshStandardNodeMaterial({ roughness: 0.95 });
     const rr = uv().sub(0.5).length();
-    rmat.colorNode = mix(vec3(0.18, 0.07, 0.06), vec3(0.28, 0.12, 0.08), smoothstep(0.32, 0.5, rr).mul(sin(rr.mul(80)).mul(0.5).add(0.5)).mul(0.6));
+    // (quiet: on a floor nobody has come to yet it's most of what there is to see)
+    rmat.colorNode = mix(vec3(0.062, 0.04, 0.036), vec3(0.15, 0.088, 0.058), smoothstep(0.32, 0.5, rr).mul(sin(rr.mul(80)).mul(0.5).add(0.5)).mul(0.8));
     const rug = new THREE.Mesh(new THREE.CircleGeometry(4.2, 64), rmat);
     rug.rotation.x = -Math.PI / 2; rug.position.y = 0.02; rug.position.z = 0.6;
     // ceiling (the floor above's slab is hidden from inside, so give the room a lid)

@@ -12,7 +12,7 @@ import type { Room } from './room.ts';
 import type { Floor } from './sync.ts';
 import { Hall, HALL, frontPlaces, type Keep, type HallTable, type Place } from './hall.ts';
 import { R } from './world.ts';
-import { PLAN, type Plan } from './building.ts';
+import { PLAN, frontOf, type Plan } from './building.ts';
 
 /** people standing at a table's front when the room is laid (the rest of its crowd is in the audience) */
 const FRONT_START = 4;
@@ -60,16 +60,16 @@ export class Stage {
     // (the plan is in world space: turned to face the way we came in)
     plan.people.forEach((p, i) => {
       this.ix.set(p.name, i); names.push(p.name); this.homes.push(p.home);
-      places.push({ x: p.x, z: p.z, y: 0, level: 0, facing: p.facing, sit: p.seated });
+      places.push({ x: p.x, z: p.z, y: 0, level: 0, facing: p.facing, sit: p.seated, table: p.home });
     });
     this.people = names.length;
     this.audience.set(names, places);
     this.audience.group.position.y = roomY;
-    // each table's front: a ring at its edge, and a second inside the lane for a busy moment (inside its own lane: a
-    // building's tables are an aisle apart, so no front ever reaches another table)
+    // each table's front: between its chairs, and a second ring inside the lane for a busy moment (inside its own lane:
+    // a building's tables are an aisle apart, so no front ever reaches another table)
     spots.forEach((sp, k) => {
       const t = this.tables[k], none: Keep[] = [];
-      const ring = frontPlaces(this.R, t, this.tables, none), wide = frontPlaces(this.R, { ...t, r: t.r + 0.58 }, this.tables, none);
+      const ring = frontOf(plan.tables[k]), wide = frontPlaces(this.R, { ...t, r: t.r + 0.58 }, this.tables, none);
       this.fronts.set(sp, [...ring.map((q) => ({ ...q, who: -1, ring: 0 })), ...wide.map((q) => ({ ...q, who: -1, ring: 1 }))]);
     });
   }
@@ -189,7 +189,8 @@ export class Stage {
     const quiet = this.clock() < this.instantUntil
       || (!this.seen(new THREE.Vector3(home.x, y + home.y + 1.5, home.z)) && !this.seen(new THREE.Vector3(from.x, y + 1.4, from.z)));
     const had = this.crowd.hasSlot(name);
-    const i = this.crowd.show(name, { pos: from, facing: Math.atan2(t.x - from.x, t.z - from.z), seated: false });
+    const facing = Math.atan2(t.x - from.x, t.z - from.z), turn = this.audience.placed(a) ? this.audience.headTurn(a, this.clock()) : { yaw: 0, down: 0 }, d = home.facing - facing;
+    const i = this.crowd.show(name, { pos: from, facing, seated: false }, { yaw: Math.atan2(Math.sin(turn.yaw + d), Math.cos(turn.yaw + d)), down: turn.down });
     if (i < 0) return null;
     if (!had) this.room.forget(i);                            // (a slot someone else had: nothing of theirs carries over)
     this.audience.away(a, true, this.clock(), !quiet);
@@ -297,22 +298,22 @@ export class Stage {
   }
 
   /**
-   * (FLOOR_TIMELINE) Someone whose place is a chair at this table says their piece from it: an actor takes the chair
-   * where the audience had them, seated (no walk to the front, no empty chair). The swap waits out their fade in when
-   * it would be seen. Their crowd index; -1: a moment (they're still coming in); null: not one of this table's chairs.
+   * (FLOOR_TIMELINE) Someone whose place is at this table (a chair, or the one who stands at a high table) says their piece
+   * from it: an actor takes over where the audience had them (no walk to the front, no empty chair). The swap waits out
+   * their fade in when it would be seen. Their crowd index; -1: a moment (they're still coming in); null: not theirs.
    */
   seat(name: string, spot: TableSpot): number | null {
     const a = this.ix.get(name), p = a === undefined ? undefined : this.plan?.people[a];
-    if (a === undefined || !p?.seated || p.home !== spot.index || this.audience.isAway(a)) return null;
+    if (a === undefined || !p?.own || p.home !== spot.index || this.audience.isAway(a)) return null;
     const now = this.clock(), y = this.crowd.group.position.y;
     if (this.audience.arriving(a, now) && now >= this.instantUntil && this.seen(new THREE.Vector3(p.x, y + 1.1, p.z))) return -1;
     const had = this.crowd.hasSlot(name);
-    const i = this.crowd.show(name, { pos: new THREE.Vector3(p.x, 0, p.z), facing: p.facing, seated: true });
+    const i = this.crowd.show(name, { pos: new THREE.Vector3(p.x, 0, p.z), facing: p.facing, seated: p.seated }, this.audience.headTurn(a, now));
     if (i < 0) return null;
     if (!had) this.room.forget(i);
     this.homing.delete(i);
     this.audience.away(a, true, now, false);
-    spot.seats.push({ name, pos: this.crowd.people[i].pose.pos, facing: p.facing, seated: true });
+    spot.seats.push({ name, pos: this.crowd.people[i].pose.pos, facing: p.facing, seated: p.seated });
     return i;
   }
 
@@ -323,9 +324,12 @@ export class Stage {
     const a = this.ix.get(p.name) ?? this.join(p.name, p.pose.pos);
     if (a === undefined) return;
     if (!this.ensurePlace(a)) return;                    // (past MAX_TIERS: they stay where they are)
-    // (in their own chair, where they spoke from: the audience has them there again, with no walk)
+    // (at their own place at the table, where they spoke from: the audience has them there again, with no walk)
     const at = this.audience.places[a];
-    if (this.plan && at.sit && Math.hypot(at.x - p.pose.pos.x, at.z - p.pose.pos.z) < 0.35) {
+    // (whatever they were doing is over: still down as speaking, they were busy when called back, and as on their way
+    // somewhere, never there)
+    this.room.forget(i);
+    if (this.plan?.people[a]?.own && Math.hypot(at.x - p.pose.pos.x, at.z - p.pose.pos.z) < 0.35) {
       this.room.leave(i); this.free(i); this.homing.delete(i); this.crowd.hide(i);
       this.audience.away(a, false, this.clock(), false);
       return;
@@ -346,6 +350,22 @@ export class Stage {
     void now;
   }
   clock: () => number = () => 0;
+
+  /** where someone's head is (world), acting or in the audience; null if they're not in the room */
+  headOf(name: string, out: THREE.Vector3): THREE.Vector3 | null {
+    const i = this.crowd.index(name), a = this.ix.get(name);
+    if (i >= 0) return this.crowd.headPos(i, out);
+    if (a === undefined || !this.audience.present(a)) return null;
+    this.audience.headAt(a, out).y += this.audience.group.position.y;
+    return out;
+  }
+  /** which way someone in the audience would have their head turned now, from the way crowd person i faces */
+  turnOf(i: number) {
+    const p = this.crowd.people[i], a = p && this.ix.get(p.name);
+    if (a === undefined || !this.audience.placed(a)) return null;
+    const t = this.audience.headTurn(a, this.clock()), d = this.audience.places[a].facing - p.pose.facing;
+    return { yaw: Math.atan2(Math.sin(t.yaw + d), Math.cos(t.yaw + d)), down: t.down };
+  }
 
   /** where crowd person i's audience place is (world), for a glance home */
   placeOf(name: string) { const a = this.ix.get(name); return a === undefined ? null : this.audience.places[a]; }

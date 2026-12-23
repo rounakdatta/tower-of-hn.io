@@ -5,7 +5,7 @@
 // way in. Run with: node --test apps/client/src/building.test.ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { planFloor, audit, frontOf, PLAN, type PlanIn } from './building.ts';
+import { planFloor, audit, frontOf, cardOf, cardsNear, tableUnder, PLAN, type PlanIn } from './building.ts';
 import { floorClock } from './floortime.ts';
 import { hnFloor } from './floorgen.ts';
 
@@ -21,8 +21,8 @@ test('every table and every person on the floor has a place, from one person to 
     assert.equal(plan.people.length, c.people.length, 'every person');
     for (const p of plan.people) assert.ok(Number.isFinite(p.x) && Number.isFinite(p.z), `${p.name} placed`);
     for (const t of plan.tables) assert.ok(t.seats.length >= 1 && t.seats.length <= PLAN.SEATS);
-    // the seated are the first at each table who started there; every chair has its person
-    for (const t of plan.tables) for (const s of t.seats) assert.ok(s.who >= 0 && plan.people[s.who].seated && plan.people[s.who].home === t.index);
+    // the seated are the first at each table who started there; every chair (and every high table) has its person
+    for (const t of plan.tables) for (const s of t.seats) assert.ok(s.who >= 0 && plan.people[s.who].own && plan.people[s.who].seated === !t.tall && plan.people[s.who].home === t.index);
   }
 });
 
@@ -42,6 +42,24 @@ test('nobody stands within half a metre of anybody, nobody in another table\'s l
   }
 });
 
+test('whoever has the floor stands between the chairs, never behind one, with room for everybody a table calls forward', () => {
+  for (const [people, tables] of [[1, 1], [5, 2], [50, 9], [356, 58], [3000, 58]] as const) {
+    for (const t of planOf(people, tables).plan.tables) {
+      const front = frontOf(t);
+      assert.ok(front.length >= (t.tall ? 6 : 5), `${t.seats.length} chairs, ${front.length} places`);
+      front.forEach((f, i) => {
+        const d = Math.hypot(f.x - t.x, f.z - t.z), ux = (f.x - t.x) / d, uz = (f.z - t.z) / d;
+        // from across the table, how far to one side of them each sitter on their side of it is
+        if (!t.tall) for (const s of t.seats) if ((s.x - t.x) * ux + (s.z - t.z) * uz > 0) {
+          const aside = Math.abs((s.x - t.x) * uz - (s.z - t.z) * ux);
+          assert.ok(aside > 0.31, `a sitter ${aside.toFixed(2)} m off their line`);
+        }
+        for (const g of front.slice(i + 1)) assert.ok(Math.hypot(f.x - g.x, f.z - g.z) > 0.6, 'two of them shoulder to shoulder');
+      });
+    }
+  }
+});
+
 test('the same floor always makes the same building, whatever order its tables are listed in', () => {
   const f = hnFloor({ people: 356, tables: 58, seed: 4 });
   const a = planFloor(floorClock(f)!), b = planFloor(floorClock(f)!);
@@ -56,7 +74,7 @@ test('the same floor always makes the same building, whatever order its tables a
 
 test('the first conversation is in the middle and later ones further out: the floor lights from the centre', () => {
   const { c, plan } = planOf(356, 58, 4);
-  const order = c.tables.map((t, k) => k).sort((a, b) => c.tables[a].open - c.tables[b].open);
+  const order = c.tables.map((t, k) => k).filter((k) => !plan.tables[k].tall).sort((a, b) => c.tables[a].open - c.tables[b].open);
   const r = (k: number) => Math.hypot(plan.tables[k].x, plan.tables[k].z);
   assert.equal(r(order[0]), 0);
   const early = order.slice(0, 10).reduce((s, k) => s + r(k), 0) / 10, late = order.slice(-10).reduce((s, k) => s + r(k), 0) / 10;
@@ -78,11 +96,48 @@ test('a big crowd stands round its own table, ring behind ring, nearest first; t
   assert.deepEqual(p.people.slice(0, 8).map((x) => x.seated), Array(8).fill(true));
   assert.ok(p.people.slice(8).every((x) => !x.seated));
   const d = p.people.map((x) => Math.hypot(x.x - p.tables[0].x, x.z - p.tables[0].z));
-  for (let i = 9; i < 100; i++) assert.ok(d[i] >= d[i - 1] - 1e-9 || i === 8, 'whoever came earlier stands no further back');
-  // a partly filled ring is spread all the way round, not bunched on one side
+  for (let i = 9; i < 100; i++) assert.ok(d[i] >= d[i - 1] - 0.11, 'whoever came earlier stands no further back (give or take a little out of line)');
+  // in small groups with gaps between, not at even steps
+  const row = p.people.slice(8, 30).map((x) => Math.atan2(x.z - p.tables[0].z, x.x - p.tables[0].x)).sort((a, b) => a - b), steps = row.slice(1).map((a, i) => (a - row[i]) * d[10]);
+  assert.ok(steps.filter((s) => s < 0.7).length > 9 && steps.filter((s) => s > 1).length > 4, steps.map((s) => s.toFixed(2)).join(' '));
+  // a partly filled row is spread round the table, not bunched on one side
   const ring0 = p.people.slice(8, 20).map((x) => Math.atan2(x.z - p.tables[0].z, x.x - p.tables[0].x));
   const quadrants = new Set(ring0.map((a) => Math.floor(((a + Math.PI) / (Math.PI / 2)) % 4)));
-  assert.equal(quadrants.size, 4);
+  assert.ok(quadrants.size >= 3, `${quadrants.size} sides`);
+});
+
+/** a floor as Hacker News has them: `talk` conversations of a few people, `single` comments nobody answered */
+const mixed = (talk: number, single: number): PlanIn => {
+  const people: { name: string; home: number }[] = [], tables = Array.from({ length: talk + single }, (_, k) => {
+    const n = k % (Math.ceil((talk + single) / Math.max(1, talk))) === 0 && k / Math.ceil((talk + single) / Math.max(1, talk)) < talk ? 3 + (k % 7) : 1;
+    return { open: k, people: Array.from({ length: n }, () => people.push({ name: `p${people.length}`, home: k }) - 1) };
+  });
+  return { tables, people };
+};
+
+test('a comment nobody answered is someone at a high table by the glass, facing the room; conversations have the middle', () => {
+  for (const [talk, single] of [[1, 4], [6, 9], [24, 34], [3, 55]] as const) {
+    const p = planFloor(mixed(talk, single)), a = audit(p), high = p.tables.filter((t) => t.tall), at = (t: { x: number; z: number }) => Math.hypot(t.x, t.z);
+    assert.ok(a.closest >= 0.5 && !a.inLane && !a.outside && !a.tableOverlap, `${talk} + ${single}: ${JSON.stringify(a)}`);
+    assert.ok(high.length >= single, `${high.length} high tables`);
+    const glass = high.filter((t) => p.R - at(t) < PLAN.WINDOW + 0.01), low = Math.max(...p.tables.filter((t) => !t.tall).map(at));
+    assert.ok(glass.length >= Math.min(high.length, 12), `${talk} + ${single}: ${glass.length} of ${high.length} by the glass`);
+    for (const t of glass) {
+      const w = p.people[t.seats[0].who], out = at(w) - at(t);
+      assert.ok(at(t) > low, 'further out than any conversation');
+      assert.ok(!w.seated && w.own && out > 0.3 && p.R - at(w) > 0.5, `their back to the glass: ${out.toFixed(2)}, ${(p.R - at(w)).toFixed(2)}`);
+      assert.ok(Math.sin(w.facing) * w.x + Math.cos(w.facing) * w.z < 0, 'facing the room');
+      // the lift is at -x: nobody stands in its doorway
+      assert.ok(Math.hypot(w.x + p.R, w.z) > 1.2 && Math.hypot(t.x + p.R, t.z) > 1.2, 'clear of the lift');
+    }
+  }
+});
+
+test('a floor where nobody has answered anybody yet is a few people standing about in the middle', () => {
+  const p = planFloor(mixed(0, 9));
+  assert.ok(p.tables.every((t) => t.tall) && Math.hypot(p.tables[0].x, p.tables[0].z) === 0);
+  assert.ok(p.R < 8.5, String(p.R));
+  assert.equal(audit(p).tableOverlap, 0);
 });
 
 test('58 tables and 5,000 people are planned in well under a second', () => {
@@ -91,4 +146,53 @@ test('58 tables and 5,000 people are planned in well under a second', () => {
   planFloor(c);
   const ms = performance.now() - t0;
   assert.ok(ms < 900, `${ms.toFixed(0)} ms`);
+});
+
+test('a place card stands on its own table in front of whoever sits there, past their hands, and touches no other card', () => {
+  for (const [people, tables] of [[1, 1], [2, 1], [5, 2], [50, 9], [356, 58], [3000, 58]] as const) {
+    for (const t of planOf(people, tables).plan.tables) {
+      const cards = t.seats.map((s) => cardOf(t, s));
+      cards.forEach((c, i) => {
+        const s = t.seats[i], out = Math.hypot(c.x - t.x, c.z - t.z);
+        // all of it on the table: its far corners too (0.15 m either side of its middle)
+        assert.ok(Math.hypot(out, 0.15) < t.r - 0.02, `a card ${out.toFixed(2)} m out on a top of ${t.r}`);
+        if (t.tall) return;
+        assert.ok(Math.hypot(s.x - c.x, s.z - c.z) > 0.5, 'past the hands in front of its person');
+        // turned to its person: straight along the line from the card to the chair
+        assert.ok((s.x - c.x) * Math.sin(c.facing) + (s.z - c.z) * Math.cos(c.facing) > Math.hypot(s.x - c.x, s.z - c.z) - 1e-6);
+        // two cards never cross: neighbours' middles are further apart than a card is wide
+        for (const o of cards.slice(i + 1)) assert.ok(Math.hypot(o.x - c.x, o.z - c.z) > 0.31, `${t.seats.length} chairs: cards ${Math.hypot(o.x - c.x, o.z - c.z).toFixed(2)} m apart`);
+      });
+    }
+  }
+});
+
+test('the cards that are out are those of the people in the room at the nearest tables, and never flutter at the edge', () => {
+  const { plan } = planOf(356, 58), all = () => true, none = () => false, t = plan.tables.find((x) => x.seats.length === 8)!;
+  const near = cardsNear(plan, t.x, t.z, 7, 32, all, none);
+  assert.deepEqual(near.slice(0, 8).map((c) => c.table), Array(8).fill(t.index), 'the nearest table\'s first');
+  assert.ok(near.length <= 32 && near.every((c) => Math.hypot(plan.tables[c.table].x - t.x, plan.tables[c.table].z - t.z) < 7));
+  assert.ok(near.every((c) => plan.tables[c.table].seats[c.seat].who === c.who && plan.people[c.who].home === c.table), 'each at its own person\'s place');
+  assert.equal(cardsNear(plan, t.x, t.z, 7, 5, all, none).length, 5, 'no more than there are');
+  // someone who isn't in the room has no card
+  const gone = t.seats[2].who;
+  assert.ok(!cardsNear(plan, t.x, t.z, 7, 32, (w) => w !== gone, none).some((c) => c.who === gone));
+  assert.equal(cardsNear(plan, t.x, t.z, 7, 32, none, none).length, 0);
+  // at the edge: out only when nearer than that, and then kept for a metre more
+  const edge = (d: number, out: boolean) => cardsNear({ ...plan, tables: [t] }, t.x + d, t.z, 7, 32, all, () => out).length > 0;
+  assert.deepEqual([edge(6.9, false), edge(7.1, false), edge(7.1, true), edge(8.1, true)], [true, false, true, false]);
+});
+
+test('pointing at a table top finds that table and no other, from wherever you look', () => {
+  const { plan } = planOf(356, 58), top = (t: { tall: boolean }) => (t.tall ? 1.06 : 0.765), eye = { x: 0, y: 1.62, z: plan.R - 1.7 };
+  const at = (x: number, y: number, z: number) => ({ x: x - eye.x, y: y - eye.y, z: z - eye.z });
+  for (const t of plan.tables) {
+    const hit = tableUnder(plan, eye, at(t.x + t.r * 0.5, top(t), t.z), top);
+    assert.ok(hit, `table ${t.index}`);
+    // (a nearer table may stand in the way; nothing further is ever chosen)
+    if (hit!.table !== t.index) assert.ok(hit!.far < 1);
+  }
+  assert.ok(plan.tables.filter((t) => tableUnder(plan, eye, at(t.x, top(t), t.z), top)!.table === t.index).length > plan.tables.length * 0.8, 'nearly all can be pointed at from the door');
+  assert.equal(tableUnder(plan, eye, { x: 0, y: 1, z: -1 }, top), null, 'the ceiling is no table');
+  assert.equal(tableUnder(plan, eye, { x: 0, y: 0, z: -1 }, top), null, 'nor is the far wall');
 });

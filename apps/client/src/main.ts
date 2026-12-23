@@ -1,6 +1,6 @@
 // Tower of HN: Hacker News as a living tower.
 import * as THREE from 'three/webgpu';
-import { pass, screenUV, smoothstep, vec3, hash, float, uniform } from 'three/tsl';
+import { pass, screenUV, screenCoordinate, smoothstep, vec3, fract, dot, float, uniform, lights } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { dof } from 'three/addons/tsl/display/DepthOfFieldNode.js';
 import { LiveSync, type Floor, type Head, type Turn } from './sync.ts';
@@ -9,6 +9,7 @@ import { buildSky, buildCity, buildSnow, Tower, uTime, uBeacon, uNeon, uNeonOf, 
 import { TowerCam } from './towercam.ts';
 import { Interior, uLift, type TableSpot } from './interior.ts';
 import { Room } from './room.ts';
+import { answered } from './performer.ts';
 import { Mixer } from './mixer.ts';
 import { WalkCam, EYE } from './walk.ts';
 import { Minimap } from './minimap.ts';
@@ -21,12 +22,19 @@ import { Stage } from './stage.ts';
 import { lineOf, turnAt, stepFrom, parseT, formatT, type Line } from './timeline.ts';
 import { Scrubber, lineModel } from './scrubber.ts';
 import { Director } from './director.ts';
-import { HallView } from './hallview.ts';
+import { HallView, LAMP_Y, TABLE_TOP, TALL_TOP } from './hallview.ts';
+import { tableUnder } from './building.ts';
+import { clearest, hidden, reach, turnsTo, COMPANY } from './view.ts';
+import { Portrait } from './portrait.ts';
+import { Pacer, beatOf } from './pacer.ts';
+import { PlaceCards } from './placecards.ts';
 import { FloorMode } from './floormode.ts';
 import { FloorVoice } from './floorvoice.ts';
+import { HallSound } from './hallsound.ts';
 import { floorModel, type FloorModel } from './floorline.ts';
-import { tOf, uOf, latest, seatFrom, tableAt, countUpTo } from './floortime.ts';
+import { tOf, uOf, latest, seatFrom, tableAt, countUpTo, saidBy, saidAfter } from './floortime.ts';
 import { esc, hash32 } from './util.ts';
+import { sayer, type Face } from './caption.ts';
 import { Rig } from './rig.ts';
 import { UI } from './ui.ts';
 
@@ -36,6 +44,10 @@ const DATA = params.get('data') ?? (import.meta.env.DEV ? `http://${location.hos
 const recording = params.has('record');
 const autopilot = (params.has('auto') || recording) && !params.has('manual');   // ?record&manual: recordings on foot
 let leanBack = autopilot;            // hands-free: floor to floor, table to table
+// the display's own beat, taken while the page gets ready and there's nothing to draw (pacer.ts)
+const beats: number[] = [];
+let timed = recording;
+if (!timed) requestAnimationFrame(function beat(t) { beats.push(t); if (!timed) requestAnimationFrame(beat); });
 
 // ---------------------------------------------------------------- renderer + post
 const renderer = new THREE.WebGPURenderer({ antialias: true, forceWebGL: params.has('webgl') });
@@ -56,15 +68,13 @@ try { await renderer.init(); } catch (e) {
 const scene = new THREE.Scene();
 scene.fog = new THREE.FogExp2(0x0a0e1a, 0.0052);
 const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.05, 2400);
-scene.add(new THREE.HemisphereLight(0x7080b0, 0x1a120c, 0.5));
-const moon = new THREE.DirectionalLight(0xc3d2ff, 0.7);
+const night = new THREE.HemisphereLight(0x7080b0, 0x1a120c, 0.5), moon = new THREE.DirectionalLight(0xc3d2ff, 0.7);
 moon.position.set(-60, 90, -100);
-scene.add(moon);
+scene.add(night, moon);
 // cutscene lighting: a cool rim behind whoever the camera looks at, only while seated
 const rim = new THREE.DirectionalLight(0x9ec4ff, 0);
 scene.add(rim, rim.target);
 
-const pipeline = new THREE.RenderPipeline(renderer);
 const scenePass = pass(scene, camera);
 const color = scenePass.getTextureNode('output');
 const uGrain = uniform(0);
@@ -72,34 +82,39 @@ const uGrain = uniform(0);
 const uTension = uniform(0);
 const vignette = smoothstep(float(0.95).sub(uTension.mul(0.2)), 0.3, screenUV.sub(0.5).length()).mul(uTension.mul(0.2).add(0.42)).add(float(0.58).sub(uTension.mul(0.2)));
 const warm = vec3(uTension.mul(0.05).add(1), float(1).sub(uTension.mul(0.015)), float(1).sub(uTension.mul(0.05)));
-const px = screenUV.mul(vec3(1920, 1080, 0).xy).floor();
-const grain = hash(px.x.add(px.y.mul(7919.0)).add(uGrain.mul(104729.0))).sub(0.5).mul(0.02);
+// (a hash that stays inside what a float can hold: one over the pixel's number ran out of digits past a few hundred rows,
+// and the grain came out as streaks)
+const g0 = fract(vec3(screenCoordinate.x, screenCoordinate.y, screenCoordinate.x).add(vec3(uGrain.mod(61).mul(7.3), uGrain.mod(53).mul(11.7), uGrain.mod(61).mul(7.3))).floor().mul(0.1031));
+const g1 = g0.add(dot(g0, g0.yzx.add(33.33)));
+const grain = fract(g1.x.add(g1.y).mul(g1.z)).sub(0.5).mul(0.013);
 const uFocus = uniform(2), uBokeh = uniform(0);
+/** shallow focus as a lens has it: this much either side of where it's focused is sharp (m), and it's gone this much further */
+const uSharp = uniform(0.2), uFall = uniform(1);
+const offFocus = scenePass.getViewZNode().negate().sub(uFocus), softZ = uFocus.add(offFocus.sign().mul(offFocus.abs().sub(uSharp).max(0))).negate();
 const bloomed = bloom(color, 0.62, 0.45, 0.78);
 const plainOut = color.add(bloomed).mul(vignette).mul(warm).add(grain);
-const dofOut = dof(color, scenePass.getViewZNode(), uFocus, 0.9, uBokeh).add(bloomed).mul(vignette).mul(warm).add(grain);
+const dofOut = dof(color, softZ, uFocus, uFall, uBokeh).add(bloomed).mul(vignette).mul(warm).add(grain);
 /** lite: no bloom, no shallow focus (a phone whose GPU can't keep up even at 1x gets these back as frame rate) */
 const liteOut = color.mul(vignette).mul(warm);
+/** the finish on the picture. Each kind keeps its own pipeline: one whose output changed was built again, bloom and all, in
+ *  the frame you sat down and the frame you got up */
+const plain = new THREE.RenderPipeline(renderer, plainOut), film = new THREE.RenderPipeline(renderer, dofOut), bare = new THREE.RenderPipeline(renderer, liteOut);
 let dofOn = false, lite = params.has('lite');
-pipeline.outputNode = lite ? liteOut : plainOut;
 /** shallow focus only at the table: film-like close-ups, no cost elsewhere */
-function setDof(on: boolean) {
-  if (on === dofOn) return;
-  dofOn = on;
-  pipeline.outputNode = lite ? liteOut : on ? dofOut : plainOut;
-  pipeline.needsUpdate = true;
-}
-function goLite() {
-  if (lite) return;
-  lite = true;
-  pipeline.outputNode = liteOut; pipeline.needsUpdate = true;
-  console.info('render: lite (no bloom, no depth of field)');
+function setDof(on: boolean) { dofOn = on; }
+function goLite(on: boolean) {
+  if (lite === on) return;
+  lite = on;
+  console.info(on ? 'render: lite (no bloom, no depth of field)' : 'render: bloom and depth of field again');
 }
 
 buildSky(scene);
 buildCity(scene);
 buildSnow(scene);
 const tower = new Tower(scene);
+// (outdoors is lit by the night and the moon alone: the lamps of a hall don't reach the street, nor should a phone work out that they don't)
+const outdoors = lights([night, moon]);
+scene.traverse((o) => { const m = (o as THREE.Mesh).material as THREE.MeshStandardNodeMaterial | undefined; if (m?.isMeshStandardNodeMaterial) m.lightsNode = outdoors; });
 const interior = new Interior();
 const crowd = new Crowd();
 scene.add(interior.group, crowd.group);
@@ -124,12 +139,12 @@ const roomStage = new Stage(crowd, roomAudience, interior, room);
 scene.add(roomAudience.group);
 roomAudience.group.visible = false;                       // (drawn, and its shaders built, only once a room uses it)
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
-if (reducedMotion) roomAudience.u.motion.value = 0;
+if (reducedMotion) { roomAudience.u.motion.value = 0; crowd.calm = true; }
 roomStage.clock = () => clock;
 // FLOOR_TIMELINE (head.play "floor", with "crowd"): the whole floor in one building, every table and every person on it,
 // and one line for the floor's own clock: drag it and the whole room goes to that moment (floormode.ts)
 const hallView = new HallView();
-scene.add(hallView.group);
+scene.add(hallView.group, hallView.glow);
 const hallAudience = new Audience({ clip: hallView.uClip });
 scene.add(hallAudience.group);
 hallAudience.group.visible = false;
@@ -138,11 +153,38 @@ const hallStage = new Stage(crowd, hallAudience, interior, room);
 hallStage.clock = () => clock;
 const floorMode = new FloorMode(hallView, hallAudience);
 floorMode.ripple = !reducedMotion;
+// names on the tables, in front of whoever sits there (a phone's picture is small: so is their canvas)
+const cards = new PlaceCards(hallView, matchMedia('(hover: none)').matches ? 0.75 : 1, reducedMotion);
+// the hall as you hear it round the voices: its echo, people talking at other tables, a laugh, a mug, steps (hallsound.ts)
+const hallSound = new HallSound(audio, (k) => { const s = spots[k]; return s ? { x: s.pos.x, y: roomY + 1.25, z: s.pos.z } : null; });
 const floorVoice = new FloorVoice(sync, audio, crowd, room, () => stage);
+floorVoice.lens = camera.position;
+// (whoever is spoken to may be out in the audience: that's where the speaker looks)
+director.where = mixer.where = (name, out) => stage.headOf(name, out);
 // (the comment about to be said has happened: the room is at its moment, so its writer is in it to say it)
-floorVoice.onComment = (i) => { const c = floorMode.clock; if (c?.comments[i] && !scrubber.scrubbing && !scrubber.holding) floorShow(c.comments[i].at, true); };
+floorVoice.onComment = (i) => {
+  const c = floorMode.clock;
+  if (only) { floorJumpAt = clock; onlyAt(i); }           // (hours may have gone by since the last thing they said: nobody took the lift)
+  if (c?.comments[i] && !scrubber.scrubbing && !scrubber.holding) floorShow(c.comments[i].at, true);
+};
+// how a line goes down: a ripple through everyone round it (seen), and in a hall, heard: they laugh, or the talk stops
+director.onStir = floorVoice.onStir = (what, spot) => {
+  audience.react(what.kind, spot.pos.x, spot.pos.z, clock, what.amp);
+  if (!building || floorMode.people < 3) return;
+  if (what.kind === 'laugh') hallSound.laugh({ x: spot.pos.x, y: roomY + 1.4, z: spot.pos.z }, what.amp);
+  else if (what.kind === 'gasp') hallSound.hush(clock);
+};
 // (lean back in a building: when the floor has been said, on to the next floor down the ranking, as at a table)
 floorVoice.onEnd = () => {
+  if (only) {
+    // everything one person said has been said (but what has no voice yet: said so, not passed off as the lot): the floor
+    // goes on from there
+    const { name, said } = only, next = saidAfter(floorMode.clock!, said[said.length - 1]), n = floorVoice.unsaid, who = `<b>${esc(name)}</b>`;
+    hearEveryone();
+    ui.toast(`${n >= said.length ? `${who}’s ${n > 1 ? 'comments aren’t' : 'comment isn’t'} voiced yet` : `That’s all ${who} said here${n ? ` (${n} not voiced yet)` : ''}`}. Everyone again`);
+    if (builtFloor && next < floorMode.clock!.comments.length) floorVoice.start(builtFloor, floorMode.clock!, spots, next);
+    return;
+  }
   if (!leanBack || mode !== 'floor' || !sync.head) return;
   const order = sync.head.tower, next = order[(order.indexOf(activeStory) + 1) % Math.min(order.length, 10)];
   leaveFloor();
@@ -160,9 +202,9 @@ let floorLine: FloorModel | null = null;
 let builtFloor: Floor | null = null;
 const floorOn = () => sync.play('floor') && sync.play('crowd');
 /** (FLOOR_TIMELINE) a camera move in a building: a flight, or under prefers-reduced-motion a cut (the same place, no travel) */
-function moveCam(points: THREE.Vector3[], looks: THREE.Vector3[], dur: number, done?: () => void) {
-  if (reducedMotion) { rig.halt(); rig.cut(points[points.length - 1], looks[looks.length - 1], 0); done?.(); return; }
-  rig.fly(points, looks, dur, clock, done);
+function moveCam(points: THREE.Vector3[], looks: THREE.Vector3[], dur: number, done?: () => void, steer?: (dt: number) => void) {
+  if (reducedMotion) { rig.cut(points[points.length - 1], looks[looks.length - 1], 0); done?.(); return; }
+  rig.fly(points, looks, dur, clock, done, steer);
 }
 /** this room is a building (FLOOR_TIMELINE), and its walls have drawn back since we came in */
 let building = false, revealed = false;
@@ -270,12 +312,13 @@ function floorShow(t: number, force = false) {
 let chimeAt = -1e9, floorJumpAt = -1e9, chimes = 0;
 /** the narration is going (on foot, the floor's; seated, the director's) */
 const floorPlaying = () => (mode === 'table' ? director.playing && !director.paused : floorVoice.playing && !floorVoice.paused);
-/** where the room was when a drag began, and how it was being watched: a drag that ends without a seek goes back there */
-let floorBefore: { t: number; playing: boolean; walking: boolean; pos: THREE.Vector3; yaw: number } | null = null;
+/** where the room was when a drag began (its moment, and the comment being said), and how it was being watched: a drag
+ *  that ends without a seek goes back there */
+let floorBefore: { t: number; k: number; playing: boolean; paused: boolean; walking: boolean; pos: THREE.Vector3; yaw: number } | null = null;
 let floorNoted = !!localStorage.getItem('tohn-floor-note');
 function floorScrubbing(on: boolean) {
   if (on) {
-    floorBefore = { t: floorMode.t, playing: floorPlaying(), walking: walk.enabled, pos: walk.pos.clone(), yaw: walk.yaw };
+    floorBefore = { t: floorMode.t, k: floorVoice.at, playing: floorVoice.playing, paused: floorVoice.paused, walking: walk.enabled, pos: walk.pos.clone(), yaw: walk.yaw };
     if (mode === 'table') { director.hold(true); director.establish(clock); }
     else { floorVoice.stop(); overview(); }
     // (the line keeps a rule HN doesn't: when people leave. Said where it shows, the first time someone scrubs)
@@ -285,13 +328,14 @@ function floorScrubbing(on: boolean) {
   // a drag that ended without a seek (cancelled): the room goes back to where it was, the narration with it
   // (a seek, if there is one, comes straight after this and takes floorBefore: then there's nothing to go back to)
   setTimeout(() => {
-    if (!building || scrubber.scrubbing || !floorBefore) return;
+    if (!building || mode === 'tower' || scrubber.scrubbing || !floorBefore) return;
     const b = floorBefore; floorBefore = null;
     floorJumpAt = clock;
     floorShow(b.t, true);
     if (mode === 'table') { director.hold(false); return; }
     if (b.walking) floorLand(b.pos, b.yaw);
-    if (b.playing && builtFloor && floorMode.clock) { floorVoice.start(builtFloor, floorMode.clock, spots, Math.max(0, latest(floorMode.clock, b.t))); if (!b.walking) startFollow(); }
+    // (from the comment, not the moment: hearing one person, the clock may be minutes past what they were saying)
+    if (b.playing && builtFloor && floorMode.clock) { floorVoice.start(builtFloor, floorMode.clock, spots, b.k); if (b.paused) floorVoice.togglePause(); if (!b.walking) startFollow(); }
   }, 0);
 }
 function floorScrub(u: number, k: number) {
@@ -318,9 +362,9 @@ function floorSeek(k: number) {
   // the caption at once (its words were fetched while the finger rested): the voice follows a moment later
   const w = floorVoice.first(k);
   if (w) {
-    const u = c.comments[k], turns = spots[u.table]?.table.turns ?? [], to = u.replyTo ? turns.find((x) => x.id === u.replyTo)?.by : undefined;
+    const u = c.comments[k], turns = spots[u.table]?.table.turns ?? [], to = u.replyTo ? turns.find((x) => x.id === u.replyTo)?.by : undefined, { name, quoting } = sayer(w, u.by);
     subLine = null;
-    ui.subtitle({ name: w.who, to: w.who === u.by ? to : undefined, text: w.text, color: '#e8dccb', emotion: w.side.emotion, stance: w.side.stance, intensity: w.side.intensity, you: !!you.me && w.who === you.me, onWho: () => showProfile(w.who, u.id) });
+    ui.subtitle({ name, quoting, to: w.who === u.by ? to : undefined, text: w.text, color: '#e8dccb', emotion: w.side.emotion, stance: w.side.stance, intensity: w.side.intensity, you: !!you.me && name === you.me, onWho: () => showProfile(name, u.id) });
   }
   startFollow();
 }
@@ -336,15 +380,15 @@ function startFollow() {
   follow = true; followSpot = null; followWho = -1;
   if (walk.enabled) { rig.pos.copy(camera.position); rig.target.copy(walk.look); rig.matchLens(); walk.disable(); }
   rig.fovTarget = 50;
-  if (!followHinted) { followHinted = true; ui.hint(touch ? 'Following the conversation · touch the room to walk' : 'Following the conversation · move to walk on your own'); after(7, () => { if (follow) ui.hint(''); }); }
+  if (!followHinted) { followHinted = true; ui.hint(`Following the conversation · ${touch ? 'tap' : 'click'} a table to go there`); after(7, () => { if (follow) ui.hint(''); }); }
 }
 function stopFollow() {
   if (!follow) return;
   follow = false; followSpot = null; overhead = false;
   ui.hint('');
   if (mode !== 'floor' || walk.enabled || scrubber.scrubbing) return;
-  const p = camera.position, yaw = Math.atan2(rig.target.x - p.x, rig.target.z - p.z);
-  walk.begin(new THREE.Vector3(p.x, roomY + EYE, p.z), yaw);
+  rig.drop();
+  walk.begin(camera.position, Math.atan2(rig.target.x - camera.position.x, rig.target.z - camera.position.z));
 }
 function followFrame() {
   if (!follow || mode !== 'floor' || !building || scrubber.scrubbing || floorBefore) return;
@@ -353,7 +397,7 @@ function followFrame() {
   const l = floorVoice.current(), nx = floorVoice.ahead(0.6);
   const sp = nx?.spot ?? l?.spot ?? null, who = nx ? nx.who : l ? l.who : -1;
   if (!sp || rig.busy(clock) || (sp === followSpot && (who === followWho || who < 0))) return;
-  const head = followHead, cam = followAim(sp, who, nx?.by ?? '', head), rr = sp.radius + 1.55;
+  const head = followHead, cam = followAim(sp, who, (nx ?? l)!.turn, head), rr = sp.radius + 1.55;
   if (sp === followSpot) {
     // someone else at the same table: in view and facing about this way, the camera turns to them; beside it or
     // behind, it goes round the table (never through it) to face them
@@ -362,7 +406,7 @@ function followFrame() {
     const a0 = Math.atan2(camera.position.z - sp.pos.z, camera.position.x - sp.pos.x), a1 = Math.atan2(cam.z - sp.pos.z, cam.x - sp.pos.x);
     const da = Math.atan2(Math.sin(a1 - a0), Math.cos(a1 - a0));
     if (unknown && Math.abs(da) >= 0.9) followMisses++;  // (it had set up for someone not in the room yet, on the wrong side)
-    if (Math.abs(da) < 0.9) { moveCam([camera.position.clone(), camera.position.clone()], [rig.target.clone(), head.clone()], 0.9); return; }
+    if (Math.abs(da) < 0.9 && headsRound(sp, who).reduce((n, h) => n + hidden(camera.position, head, h), 0) < 0.3) { moveCam([camera.position.clone(), camera.position.clone()], [rig.target.clone(), head.clone()], 0.9); return; }
     const mid = new THREE.Vector3(sp.pos.x + Math.cos(a0 + da / 2) * rr, roomY + 2.0, sp.pos.z + Math.sin(a0 + da / 2) * rr);
     moveCam([camera.position.clone(), mid, cam], [rig.target.clone(), sp.pos.clone().setY(roomY + 1.1), head.clone()], 1.0 + Math.abs(da) * 0.35);
     return;
@@ -375,20 +419,35 @@ function followFrame() {
   const midLook = rig.target.clone().lerp(head, 0.5);
   moveCam([camera.position.clone(), mid, cam], [rig.target.clone(), midLook, head.clone()], followTime(d));
 }
-/** Where the camera stands to film someone at a table: across it from them (their face, over the tabletop), in the
- *  table's own lane (clear by construction); `head` is set to where it looks. Someone not in the room's crowd yet (just
- *  walking in, `who` -1) is aimed for by their place in the plan: their chair, or the side of the table they come from,
- *  so the camera never sets up behind them. */
-function followAim(sp: TableSpot, who: number, by: string, head: THREE.Vector3) {
-  const a = who < 0 && by ? hallStage.ix.get(by) : undefined, pl = a !== undefined ? floorMode.plan?.people[a] : undefined;
+/** Where the camera stands to film whoever says `turn` at a table: across it from them (their face, over the tabletop), in
+ *  the table's own lane (clear by construction), a little round from there toward the one they answer, and past anybody's
+ *  head that's in the way (view.ts); `head` is set to where it looks. Someone not in the room's crowd yet (just walking
+ *  in, `who` -1) is aimed for by their place in the plan: their chair, or the side of the table they come from, so the
+ *  camera never sets up behind them. */
+function followAim(sp: TableSpot, who: number, turn: Turn, head: THREE.Vector3) {
+  const a = who < 0 ? hallStage.ix.get(turn.by) : undefined, pl = a !== undefined ? floorMode.plan?.people[a] : undefined;
   if (who >= 0) crowd.headPos(who, head);
   else if (pl) head.set(pl.x, roomY + (pl.seated ? 1.15 : 1.55), pl.z);
   else head.set(sp.pos.x, roomY + 1.15, sp.pos.z);
   const away = new THREE.Vector2(sp.pos.x - head.x, sp.pos.z - head.z);
   if (away.lengthSq() < 0.04) away.set(sp.pos.x || 1, sp.pos.z);
-  away.normalize();
-  const rr = sp.radius + 1.55;
-  return new THREE.Vector3(sp.pos.x + away.x * rr, roomY + 1.85, sp.pos.z + away.y * rr);
+  const rr = sp.radius + 1.55, y = roomY + 1.85, at = clearest(sp.pos, rr, y, Math.atan2(away.y, away.x), head, headsRound(sp, who), facingFor(sp, who, turn, head));
+  return new THREE.Vector3(sp.pos.x + Math.cos(at) * rr, y, sp.pos.z + Math.sin(at) * rr);
+}
+/** which way whoever says `turn` will have their face (as the performer turns them): to the one they answer, if they turn to
+ *  them at all */
+function facingFor(sp: TableSpot, who: number, turn: Turn, head: THREE.Vector3) {
+  const to = answered(sp, turn), h = to && to !== turn.by ? hallStage.headOf(to, new THREE.Vector3()) : null;
+  if (!h) return undefined;
+  const body = who >= 0 && !crowd.isWalking(who) ? crowd.people[who].pose.facing : Math.atan2(sp.pos.x - head.x, sp.pos.z - head.z), d = Math.atan2(h.x - head.x, h.z - head.z) - body, total = Math.atan2(Math.sin(d), Math.cos(d));
+  return turnsTo(total, Math.hypot(h.x - sp.pos.x, h.z - sp.pos.z) > sp.radius + COMPANY) ? body + reach(total) : undefined;
+}
+/** everyone's head at and round a table (world), but crowd person `who`'s: what a camera has to see past */
+function headsRound(sp: TableSpot, who: number) {
+  const out: THREE.Vector3[] = [], reach = sp.radius + 2.6, near: number[] = [];
+  crowd.people.forEach((p, i) => { if (i === who || p.hidden) return; const h = crowd.headPos(i, new THREE.Vector3()); if (Math.hypot(h.x - sp.pos.x, h.z - sp.pos.z) < reach) out.push(h); });
+  for (const i of audience.near(sp.pos.x, sp.pos.z, reach, near)) { const h = new THREE.Vector3(); audience.headAt(i, h); h.y += roomY; out.push(h); }
+  return out;
 }
 /** how long the camera takes to cross the hall to a table d metres off */
 const followTime = (d: number) => Math.max(1.1, Math.min(3.2, 1.0 + d / 12));
@@ -419,17 +478,36 @@ function overview() {
   rig.fovTarget = tall ? 70 : 58;
   moveCam([camera.position.clone(), pos], [rig.target.clone(), look], Math.max(0.9, Math.min(1.8, camera.position.distanceTo(pos) / 9)));
 }
-/** back down from over the hall, on foot at `at` (room space, the floor), facing `yaw` */
-function floorLand(at: THREE.Vector3, yaw: number) {
-  overhead = false;
+/** Where you come down to your feet: at `at` if there's room round it (more than it takes to squeeze past someone), or the
+ *  nearest place there is, looked for again all the way down, because they walk about meanwhile. `yaw`: which way you'll be
+ *  looking, or what at. (Picked once, as you got up, it could be the inside of whoever came to stand there.) */
+function landing(at: { x: number; z: number }, yaw: number | THREE.Vector3) {
+  const wish = new THREE.Vector3(at.x, 0, at.z), stand = new THREE.Vector3(), look = new THREE.Vector3();
+  let free = walk.near(wish, 0.2), due = 0.1;
+  const set = (x: number, z: number) => {
+    stand.set(x, roomY + EYE, z);
+    if (typeof yaw === 'number') look.set(x + Math.sin(yaw), stand.y - 0.08, z + Math.cos(yaw)); else look.copy(yaw);
+  };
+  set(free.x, free.z);
+  return { stand, look, begin: () => walk.begin(stand, Math.atan2(look.x - stand.x, look.z - stand.z)), steer: (dt: number) => {
+    if ((due -= dt) <= 0) { due = 0.1; free = walk.near(wish, 0.2); }
+    const k = 1 - Math.exp(-dt * 6);
+    set(stand.x + (free.x - stand.x) * k, stand.z + (free.z - stand.z) * k);
+  } };
+}
+/** Through the air to your feet at `at` (room space, the floor), looking along `yaw` (or at it): straight down from over the
+ *  hall, up over everyone's heads on the way if it starts lower. */
+function floorLand(at: THREE.Vector3, yaw: number | THREE.Vector3) {
+  follow = overhead = false; followSpot = null;
   if (mode !== 'floor') return;
-  const stand = new THREE.Vector3(at.x, roomY + EYE, at.z), look = stand.clone().add(new THREE.Vector3(Math.sin(yaw), -0.08, Math.cos(yaw)));
+  const { stand, look, begin, steer } = landing(at, yaw), from = camera.position.clone(), d = Math.hypot(from.x - stand.x, from.z - stand.z);
   if (walk.enabled) { rig.pos.copy(camera.position); rig.target.copy(walk.look); rig.matchLens(); walk.disable(); }
   rig.fovTarget = 56;
-  moveCam([camera.position.clone(), camera.position.clone().lerp(stand, 0.55).setY(Math.max(stand.y, camera.position.y * 0.5 + stand.y * 0.5)), stand], [rig.target.clone(), look, look.clone()], 1.1, () => {
-    if (mode !== 'floor' || scrubber.scrubbing) return;
-    walk.begin(stand, yaw);
-  });
+  const over = Math.max((from.y + stand.y) / 2, Math.min(roomY + hallView.height - 0.8, stand.y + Math.min(6, d * 0.2)));
+  moveCam([from, from.clone().lerp(stand, 0.55).setY(over), stand], [rig.target.clone(), look, look], followTime(d), () => {
+    if (mode !== 'floor' || follow || scrubber.scrubbing) return;      // (asked to follow on the way down: it goes on from here)
+    begin();
+  }, steer);
 }
 /** the address bar names the floor's moment (a link starts there) */
 let floorSharedAt = -2;
@@ -450,12 +528,43 @@ function shareFloor(t: number) {
 function showFloorLine() {
   const c = floorMode.clock;
   if (!building || !c) return;
-  floorLine = floorModel(c, mode === 'table' && director.spot ? director.spot.index : undefined);
+  floorLine = floorModel(c, mode === 'table' && director.spot ? director.spot.index : undefined, only?.name);
   scrubber.show(floorLine, uOf(c, floorMode.t));
   document.body.classList.add('timeline', 'floorline');
   if (!localStorage.getItem('tohn-floor-line')) { localStorage.setItem('tohn-floor-line', '1'); after(2.2, () => { if (floorLine) scrubber.peek(); }); }
 }
 function hideFloorLine() { floorLine = null; scrubber.hide(); document.body.classList.remove('timeline', 'floorline'); }
+// ---------------------------------------------------------------- one person, round the whole floor
+/** Only one person is being heard (their card's button): everything they said, in order, at whichever tables, the camera
+ *  going with them. The bar at the top says whom, and its button (or Esc) is everyone again. */
+let only: { name: string; said: ArrayLike<number>; /** where they're saying it */ table: number } | null = null;
+/** asked for at a table: once you're up from it */
+let hearNext = '';
+function hearOnly(name: string) {
+  const c = floorMode.clock, st = c && saidBy(c, name);
+  if (!building || !builtFloor || !c || !st || (mode !== 'table' && mode !== 'floor')) return;
+  if (mode === 'table') { hearNext = name; stepOut(1); return; }        // (out as standing up is: Back still leads where it did)
+  leanBack = false; chose = ui.chosen = true;
+  only = { name, said: st.said, table: -1 }; floorVoice.only = st;
+  showFloorLine();
+  onlyAt(st.said[0]);
+  floorSeek(st.said[0]);
+}
+/** the bar: which of their comments this is */
+function onlyAt(i: number) {
+  if (!only) return;
+  let at = 0;
+  while (at < only.said.length - 1 && only.said[at] < i) at++;
+  ui.hearing({ name: only.name, at: at + 1, of: only.said.length });
+  only.table = floorMode.clock?.comments[i].table ?? -1;
+}
+function hearEveryone() {
+  if (!only) return;
+  only = null;
+  floorVoice.everyone();
+  ui.hearing(null);
+  if (mode === 'floor') showFloorLine();
+}
 /** (FLOOR_TIMELINE) A newer revision of the floor: the voices that landed reach the building's comments (by id), the
  *  narration's and the seated table's alike; the building's own order (the order written) is kept. */
 function floorVoices(f: Floor) {
@@ -471,6 +580,13 @@ function floorVoices(f: Floor) {
   floorVoice.voices(v);
   if (seated) director.voices(v);
 }
+/** Is crowd person i in the middle of a comment? They stay to the end of it, though hours may go by to the next one while
+ *  they say it (they used to vanish when their hour was up, their voice still going). */
+function midComment(i: number) {
+  if (mode !== 'table') return floorVoice.owes(i);
+  const p = director.position();
+  return !!p && director.spot?.table.turns[p.k]?.by === crowd.people[i].name;
+}
 /** (FLOOR_TIMELINE) Nobody stands at a table who isn't in the room at the floor's moment: an actor whose hour is up (a
  *  speaker lingering at a front, someone in a chair at your table) becomes their place in the audience again, fading
  *  out where they stood. What the room shows is the moment's, whoever happens to be acting. */
@@ -479,7 +595,7 @@ function floorActors() {
     const p = crowd.people[i];
     if (p.hidden) continue;
     const a = hallStage.ix.get(p.name);
-    if (a === undefined || floorMode.here(a)) continue;
+    if (a === undefined || floorMode.here(a) || midComment(i)) continue;
     // (in their own chair, their place is where the actor sat: they fade out there; brought from elsewhere, they just go)
     const home = hallAudience.places[a], there = Math.hypot(home.x - p.pose.pos.x, home.z - p.pose.pos.z) < 0.35;
     room.leave(i); hallStage.free(i); crowd.hide(i);
@@ -522,18 +638,18 @@ function seatActors(s: TableSpot) {
   if (!plan) return;
   for (const st of plan.tables[s.index]?.seats ?? []) {
     if (st.who < 0 || !floorMode.here(st.who)) continue;
-    const name = plan.people[st.who].name, i = crowd.show(name, { pos: new THREE.Vector3(st.x, 0, st.z), facing: st.facing, seated: true });
+    const { name, seated } = plan.people[st.who], i = crowd.show(name, { pos: new THREE.Vector3(st.x, 0, st.z), facing: st.facing, seated }, hallAudience.headTurn(st.who, clock));
     if (i < 0) continue;
     room.forget(i);
     hallAudience.away(st.who, true, clock, false);
-    s.seats.push({ name, pos: crowd.people[i].pose.pos, facing: st.facing, seated: true });
+    s.seats.push({ name, pos: crowd.people[i].pose.pos, facing: st.facing, seated });
   }
 }
 /** ...and back: the table's actors are the audience again, where they were (in the room or not, as the floor has it) */
 function unseatActors(s: TableSpot) {
   for (const st of s.seats) {
     const i = crowd.index(st.name), a = hallStage.ix.get(st.name);
-    if (i >= 0) { room.leave(i); crowd.hide(i); }
+    if (i >= 0) { room.leave(i); room.forget(i); crowd.hide(i); }
     if (a !== undefined) hallAudience.away(a, false, clock, false);
   }
   s.seats = [];
@@ -550,7 +666,7 @@ function sweepActors() {
     const p = crowd.people[i];
     if (p.hidden || keep.has(p.name)) continue;
     const a = hallStage.ix.get(p.name);
-    room.leave(i); hallStage.free(i); crowd.hide(i);
+    room.leave(i); room.forget(i); hallStage.free(i); crowd.hide(i);
     if (a !== undefined) hallAudience.away(a, false, clock, false);
   }
 }
@@ -568,7 +684,7 @@ function seatedFrame() {
   // (someone in a chair whose hour is up: they're the audience again for the moment it takes to fade them out)
   for (let k = sp.seats.length - 1; k >= 0; k--) {
     const st = sp.seats[k], a = hallStage.ix.get(st.name);
-    if (!st.seated || a === undefined || floorMode.here(a)) continue;
+    if (!st.seated || a === undefined || st.name === u.by || floorMode.here(a)) continue;
     const ci = crowd.index(st.name);
     if (ci >= 0) { room.leave(ci); crowd.hide(ci); }
     hallAudience.away(a, false, clock, false);
@@ -627,13 +743,13 @@ const walk = new WalkCam(camera, renderer.domElement, scene);
 walk.lens = (f) => rig.lens(f);
 // what's in the way, refreshed in place (asked for every step: no new objects each frame)
 const obstacleList: { x: number; z: number; r: number }[] = [], nearList: number[] = [];
-walk.obstacles = () => {
+walk.obstacles = (near) => {
   let n = 0;
   const put = (x: number, z: number, r: number) => { const o = (obstacleList[n++] ??= { x: 0, z: 0, r: 0 }); o.x = x; o.z = z; o.r = r; };
   for (const s of spots) if (!s.bar) put(s.pos.x, s.pos.z, s.radius + 0.42);
   for (const p of crowd.people) if (!p.hidden) put(p.pose.pos.x + (p.shove?.x ?? 0), p.pose.pos.z + (p.shove?.z ?? 0), 0.34);   // where they stand
   // (a building's audience is the whole floor: only those within a few steps can be walked into)
-  if (room.stage && building) for (const i of audience.near(walk.pos.x, walk.pos.z, 5, nearList)) { const pl = audience.places[i]; put(pl.x, pl.z, 0.34); }
+  if (room.stage && building) for (const i of audience.near(near.x, near.z, 5, nearList)) { const pl = audience.places[i]; put(pl.x, pl.z, 0.34); }
   else if (room.stage) for (const i of audience.ground) { if (audience.present(i)) { const pl = audience.places[i]; put(pl.x, pl.z, 0.34); } }
   obstacleList.length = n;
   return obstacleList;
@@ -664,13 +780,15 @@ crowd.keepClear = () => {                              // asked every frame anyo
   return clearList;
 };
 // (FLOOR_TIMELINE) a move of your own takes the camera back from following the floor
-addEventListener('keydown', (e) => { if (follow && /^(w|a|s|d|arrowup|arrowdown|arrowleft|arrowright)$/i.test(e.key) && !(e.target as HTMLElement)?.closest?.('[role=slider], input, textarea')) stopFollow(); });
-renderer.domElement.addEventListener('pointerdown', () => { if (follow) stopFollow(); });
+walk.led = () => follow && mode === 'floor' && !scrubber.scrubbing;
+walk.onTake = stopFollow;
+walk.cuts = reducedMotion;
 walk.onMove = () => {
   if (walkHint) { walkHint = false; localStorage.setItem('tohn-walk', '1'); if (!walk.locked) ui.hint(''); tapHint = false; }
   if (touch && !localStorage.getItem('tohn-stick')) { localStorage.setItem('tohn-stick', '1'); walk.ghost(false); }
 };
-walk.onUse = () => { const t = nearTable(); if (t) sit(t, true); };
+walk.onUse = () => { const t = beside(); if (t) sit(t, true); };
+walk.onStep = (hard) => hallSound.step(hard);
 // a click on someone or a table acts at once; a click on open floor takes the mouse (first person)
 walk.capturable = (x, y) => !aimAt(x, y).kind;
 walk.onLock = (locked) => {
@@ -775,18 +893,25 @@ replies.start(() => you.me);
 // the floor at a glance: tap a table there to walk over
 const map = new Minimap();
 map.onPick = (s) => walkToTable(s);
-map.onWalk = (x, z) => { if (walk.enabled) { chose = ui.chosen = true; walk.goTo(new THREE.Vector3(x, 0, z)); } };
-/** Walk up to a table (from its sign, the map, or a tap on it): beside it, facing it. */
+map.onWalk = (x, z) => {
+  const p = new THREE.Vector3(x, 0, z);
+  if (walk.enabled) { chose = ui.chosen = true; walk.goTo(p); }
+  else if (mode === 'floor' && !scrubber.scrubbing) { chose = ui.chosen = true; floorLand(p, Math.atan2(x - camera.position.x, z - camera.position.z)); }
+};
+/** Go up to a table (from its sign, the map, or a tap on it), beside it and facing it: on foot if it's close by, over the
+ *  hall if it's far (a stroll across a big one took thirteen seconds) or if that's where the camera is. */
 function walkToTable(s: TableSpot) {
   if (s.bar) { sit(s, true); return; }
-  stopFollow();
-  if (!walk.enabled) return;
+  if (mode !== 'floor' || scrubber.scrubbing) return;      // (getting up, or on the way to another: this one instead)
   chose = ui.chosen = true;
-  const p = standAt(s, walk.pos);
-  walk.goTo(p, Math.atan2(s.pos.x - p.x, s.pos.z - p.z));
+  const from = walk.enabled ? walk.pos : camera.position, p = standAt(s, from), look = facing(s, 1.3);
+  if (walk.enabled && !(building && Math.hypot(p.x - from.x, p.z - from.z) > STROLL)) walk.goTo(p, Math.atan2(look.x - p.x, look.z - p.z));
+  else floorLand(p, look);
 }
-const HINT_TOUCH = 'Tap a sign to walk over';
-const HINT_DESK = 'Click a sign to walk over · click the floor to look around';
+/** further than this (m), you're taken there */
+const STROLL = 8;
+const HINT_TOUCH = 'Tap a table to go there';
+const HINT_DESK = 'Click a table to go there · click the floor to look around';
 let tapHint = false;
 const HOME = { pos: new THREE.Vector3(96, 58, 128), target: new THREE.Vector3(0, TOWER_TOP * 0.5, 0) };
 camera.position.copy(HOME.pos); camera.lookAt(HOME.target);
@@ -970,6 +1095,9 @@ let doorSlot = -1;
 /** they picked a table themselves (hands-free and deep links otherwise sit at the best one) */
 let chose = false;
 let walkHint = !localStorage.getItem('tohn-walk');
+/** the floors asked for so far; and the one a link asked for */
+let entering = 0;
+const linked = Number(params.get('story') ?? 0);
 /**
  * Into a floor. The room is built before we leave (behind its glass), so nothing pops in: one unbroken flight
  * to the window, through glass that clears as we come close (people already talking inside), to where you'll
@@ -979,9 +1107,10 @@ async function enterFloor(sid: number, push = false, listen = false) {
   void listen;
   hush();
   if (!sync.head) return;
-  const rank = sync.head.tower.indexOf(sid);
+  const rank = sync.head.tower.indexOf(sid), nth = ++entering;
   const floor = await sync.floor(sid);
-  if (!floor || rank < 0) return;
+  if (!floor || rank < 0 || nth !== entering) return;      // (another floor picked while this one was on its way: that one)
+  if (linked && linked !== sid) deepT = null;              // (a link's moment is its own floor's)
   if (activeStory >= 0 && activeStory !== sid) sync.unwatch(activeStory);
   activeStory = sid; activeFloor = floor; focusSid = sid;
   roomY = floorY(rank) - FLOOR_H * 0.47;
@@ -1018,7 +1147,6 @@ async function enterFloor(sid: number, push = false, listen = false) {
       const lf = activeFloor, k = lf ? lf.tables.findIndex((t) => t.root === root) : -1;
       return k < 0 ? [-1, -1] : [k, lf!.tables[k].turns.findIndex((u) => u.id === id)];
     };
-    floorVoice.live = (table, id) => liveAt(floor.tables[table]?.root ?? -1, id);
     director.live = (sp, turn) => liveAt(sp.table.root, turn.id);
     // (the tables' signs say how far each has got at the floor's moment; a table not open yet has none)
     const asOf = { turns: 0, people: 0 };
@@ -1026,8 +1154,13 @@ async function enterFloor(sid: number, push = false, listen = false) {
     floorJumpAt = clock;
     floorShow(deepT ?? floorMode.start, true);
     deepT = null;
+    if (!recording || params.has('narrate')) floorVoice.open(floor, floorMode.clock!, spots, Math.max(0, latest(floorMode.clock!, floorMode.t)));
+    // (the echo of a hall this size is worked out on the way in: a few ms, when there's nothing else to do)
+    const RH = [ROOM.R, hallView.height];
+    after(0.6, () => { if (building && mode !== 'tower') hallSound.enter(RH[0], RH[1]); });
   } else {
     audience = roomAudience; stage = roomStage; ROOM.R = R; ui.asOf = null; room.present = null; director.live = null; builtFloor = null;
+    hallSound.leave(); audio.hall(7, 2.23);
     hallAudience.group.visible = false; floorMode.leave();
     interior.group.visible = true; interior.presence(0);
     const lay = interior.layout(floor, roomYaw, deepTable);
@@ -1170,14 +1303,21 @@ function bestSpot(consume = true): TableSpot {
   return convo.find((s) => s.table.turns.filter((t) => t.v).length >= 2) ?? convo.find((s) => s.table.turns[0].v) ?? convo[0] ?? spots[0];
 }
 
-/** Where you stand at a table: at its edge, toward `from`, inside the glass. */
+/** (FLOOR_TIMELINE) a high table: one person's, with nowhere to sit, so you join them at it */
+const highTable = (s: TableSpot | null | undefined) => building && !!s && !s.bar && !!floorMode.plan?.tables[s.index]?.tall;
+/** What you're looking at, standing by a table, `y` up: the middle of it; at a high table, as much whoever is at it. */
+function facing(sp: TableSpot, y: number) {
+  const one = highTable(sp) ? floorMode.plan!.tables[sp.index].seats[0] : null;
+  return new THREE.Vector3(one ? (sp.pos.x + one.x) / 2 : sp.pos.x, roomY + y, one ? (sp.pos.z + one.z) / 2 : sp.pos.z);
+}
+/** Where you stand at a table: at its edge, toward `from`, inside the glass. In a building the edge is where whoever has the
+ *  floor stands (you'd be inside them): there it's the clear lane behind them, where you can see the table past everyone. */
 function standAt(sp: TableSpot, from: THREE.Vector3) {
-  const away = new THREE.Vector3(from.x - sp.pos.x, 0, from.z - sp.pos.z);
-  if (away.lengthSq() < 1e-4) away.set(sp.pos.x || 1, 0, sp.pos.z);
-  away.normalize();
-  const p = new THREE.Vector3(sp.pos.x + away.x * (sp.radius + 1.05), 0, sp.pos.z + away.z * (sp.radius + 1.05));
-  const r = Math.hypot(p.x, p.z);
-  if (r > ROOM.R - 0.65) p.multiplyScalar((ROOM.R - 0.65) / r);
+  const round = building && !sp.bar, r = sp.radius + (round && !highTable(sp) ? 1.55 : 1.05), dx = from.x - sp.pos.x, dz = from.z - sp.pos.z;
+  let a = dx * dx + dz * dz < 1e-4 ? Math.atan2(sp.pos.z, sp.pos.x || 1) : Math.atan2(dz, dx);
+  if (round) a = clearest(sp.pos, r, roomY + EYE, a, { x: sp.pos.x, y: roomY + 1.1, z: sp.pos.z }, headsRound(sp, -1));
+  const p = new THREE.Vector3(sp.pos.x + Math.cos(a) * r, 0, sp.pos.z + Math.sin(a) * r), out = Math.hypot(p.x, p.z);
+  if (out > ROOM.R - 0.65) p.multiplyScalar((ROOM.R - 0.65) / out);
   return p;
 }
 
@@ -1198,9 +1338,13 @@ function sit(s: TableSpot | undefined, push = false) {
     const c = floorMode.clock, tb = c.tables[s.index], byId = new Map(s.table.turns.map((u) => [u.id, u]));
     if (mode === 'table' && director.spot && director.spot !== s) unseatActors(director.spot);
     s.table = { ...s.table, turns: Array.from(tb.said, (i) => byId.get(c.comments[i].id)!).filter(Boolean) };
-    const i = seatFrom(c, s.index, floorMode.t);
+    let i = seatFrom(tb, floorMode.t);
+    floorVoice.stop(); hearEveryone(); floorBefore = null; follow = false; overhead = false;
+    // whoever would be speaking isn't in the room (this table's talk is over and they've gone, or it hasn't begun): the
+    // room goes to where it began, and you hear it from the start. A table of empty chairs never talks
+    if (i >= 0 && !floorMode.here(c.comments[i].person)) { i = tb.said[0]; floorShow(c.comments[i].at, true); }
     floorFrom = Math.max(0, i >= 0 ? s.table.turns.findIndex((u) => u.id === c.comments[i].id) : 0);
-    floorVoice.stop(); floorBefore = null; seatLead = floorMode.t; follow = false; overhead = false;
+    seatLead = floorMode.t;
     seatActors(s);
   }
   if (s.bar && !s.tableOf) {
@@ -1227,7 +1371,9 @@ function sit(s: TableSpot | undefined, push = false) {
   nav(`?story=${activeFloor.story.id}&table=${s.table.root}`, fromFloor && depth === 1);
   media(activeFloor.story.title, s.table.turns[0]?.by);
   // (short: it shares the bottom with the seat's controls)
-  ui.hint(touch ? '' : `Esc stand up · Space pause · N next${replyOn() ? ' · R reply' : ''}`);
+  const up = highTable(s) ? 'Step away' : 'Stand up';
+  document.getElementById('leave')!.textContent = up;
+  ui.hint(touch ? '' : `Esc ${up.toLowerCase()} · Space pause · N next${replyOn() ? ' · R reply' : ''}`);
   // (a building has no murmur from other tables: it would be a comment from another moment)
   director.others = building ? [] : spots.filter((x) => !x.bar && x !== s).map((x) => ({ pos: x.pos, turns: x.table.turns }));
   director.jumpTo = deepFrom; deepFrom = 0;
@@ -1265,7 +1411,9 @@ director.onNewReply = (by) => ui.toast(you.me && by === you.me ? '<b>That’s yo
 function standUp() {
   leanBack = false;
   hideLine();
-  const sp = director.spot, said = director.said;
+  const sp = director.spot, said = director.said, table = sp ?? { pos: new THREE.Vector3(0, 0, 0), radius: 0.6 } as TableSpot;
+  // (the clear side of the table as you see it now, before whoever was playing at it goes back to their own place)
+  const at = standAt(table, camera.position);
   director.stop(); setDof(false);
   if (building) { if (sp) unseatActors(sp); }
   else if (sp && !sp.bar) mixer.handBack(sp, said);
@@ -1274,23 +1422,22 @@ function standUp() {
   ui.hint('');
   // (FLOOR_TIMELINE) on your feet: the floor's line again (no table lit on it), and the floor's narration from here
   if (building && builtFloor && floorMode.clock) { sweepActors(); showFloorLine(); floorVoice.start(builtFloor, floorMode.clock, spots, Math.max(0, latest(floorMode.clock, floorMode.t))); }
-  const c = sp?.pos ?? new THREE.Vector3(0, 0, 0);
-  const p = standAt(sp ?? { pos: c, radius: 0.6 } as TableSpot, camera.position);
-  const stand = new THREE.Vector3(p.x, roomY + EYE, p.z), look = new THREE.Vector3(c.x, roomY + 1.0, c.z);
+  const { stand, look, begin, steer } = landing(at, facing(table, highTable(sp) ? 1.25 : 1.0));
   rig.pos.copy(camera.position);
-  rig.fly([camera.position.clone(), camera.position.clone().lerp(stand, 0.5).setY(roomY + EYE), stand], [rig.target.clone(), look, look.clone()], 1.3, clock, () => {
-    if (mode !== 'floor') return;
-    walk.begin(stand, Math.atan2(c.x - stand.x, c.z - stand.z));
-    ui.tableLabels(spots, roomY, walkToTable, bestSpot(false));
-    ui.showLabels(true); map.show(true);
-  });
+  // (the signs and the map as you rise, whatever becomes of the way up: they came with the landing, and a hand on the
+  // line, up over the hall instead, left you without them)
+  ui.tableLabels(spots, roomY, walkToTable, bestSpot(false)); ui.showLabels(true); map.show(true);
+  if (hearNext) { const who = hearNext; hearNext = ''; hearOnly(who); return; }     // (off to hear someone: the camera goes there, not to your feet)
+  // (up over whoever is between: they've stood closer round since you sat down)
+  moveCam([camera.position.clone(), camera.position.clone().lerp(stand, 0.5).setY(roomY + (building ? 2.15 : EYE)), stand], [rig.target.clone(), look, look], 1.3, () => { if (mode === 'floor' && !follow) begin(); }, steer);
 }
 
 /** Back out through the glass in front of you, still facing the room: the tower comes into view as you pull away,
  *  and the glass closes behind you before the room goes (frame() clears it once you're well out). */
 function leaveFloor() {
   hideLine();
-  if (building) { hideFloorLine(); floorVoice.stop(); follow = false; overhead = false; if (director.spot) unseatActors(director.spot); }
+  // (a drag in hand ends with the line, and there's no floor to go back to: it used to start the narration again, over the tower)
+  if (building) { floorVoice.stop(); hearEveryone(); hideFloorLine(); floorBefore = null; follow = false; overhead = false; if (director.spot) unseatActors(director.spot); }
   const look0 = walk.enabled ? walk.look.clone() : rig.target.clone();
   director.stop(); setDof(false); mixer.exclude = null;
   nav(location.pathname, false);
@@ -1298,6 +1445,7 @@ function leaveFloor() {
   if (activeStory >= 0) sync.unwatch(activeStory);
   activeStory = -1; activeFloor = null;
   mode = 'tower'; ui.mode('tower'); audio.setMode('tower'); awake();
+  hallSound.leave();
   walk.disable(); walk.ghost(false); ui.aim('');
   ui.floorHeader(null); ui.clearLabels(); map.show(false); ui.hint(''); ui.sitDown(null); ui.profile(null);
   subLine = null; ui.subtitle(null);
@@ -1319,7 +1467,7 @@ function leaveFloor() {
   audio.sfx('whoosh');
 }
 
-document.getElementById('back')!.onclick = () => { leanBack = false; stepOut(mode === 'table' ? 2 : 1); };
+document.getElementById('back')!.onclick = () => { if (only) { hearEveryone(); return; } leanBack = false; stepOut(mode === 'table' ? 2 : 1); };
 document.getElementById('lean')!.onclick = () => {
   audio.ensure();
   const h = sync.head;
@@ -1334,7 +1482,8 @@ document.getElementById('pause')!.onclick = (e) => { director.togglePause(); (e.
 addEventListener('keydown', (e) => {
   // (an Esc that gave the mouse back is only that: it doesn't also leave the floor)
   if (reply?.open) { if (e.key === 'Escape') reply.escape(); return; }      // typing a reply never drives the room
-  if (e.key === 'Escape') { if (walk.locked || performance.now() - walk.unlockedAt < 500) return; if (mode === 'table') stepOut(1); else if (mode === 'floor') { leanBack = false; stepOut(1); } }
+  if (e.key === 'Escape' && document.body.classList.contains('card-open')) { ui.profile(null); return; }   // one thing at a time
+  if (e.key === 'Escape') { if (walk.locked || performance.now() - walk.unlockedAt < 500) return; if (mode === 'table') stepOut(1); else if (only) hearEveryone(); else if (mode === 'floor') { leanBack = false; stepOut(1); } }
   else if (e.key === ' ' && mode === 'table') { e.preventDefault(); director.togglePause(); }
   else if (e.key === ' ' && mode === 'floor' && building && !(e.target as HTMLElement)?.closest?.('button, input, textarea')) { e.preventDefault(); floorVoice.togglePause(); }
   else if (line && mode === 'table' && /^(ArrowLeft|ArrowRight|Home|End)$/.test(e.key) && !(e.target as HTMLElement)?.closest?.('[role=slider], input, textarea')) {
@@ -1400,48 +1549,78 @@ renderer.domElement.addEventListener('pointerup', (e) => {
   if (mode !== 'table' || performance.now() - downAt > 400 || Math.hypot(e.clientX - downXY[0], e.clientY - downXY[1]) > 8) return;
   ptr.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
   ray.setFromCamera(ptr, camera);
-  const i = crowd.pick(ray);
-  if (i >= 0) showProfile(crowd.people[i].name);
-  else if (room.stage) { const a = audience.pick(ray.ray); if (a >= 0) showProfile(audience.names[a]); }
+  const who = whoUnder();
+  if (who) showProfile(who);
 });
-const floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), hitPoint = new THREE.Vector3();
+const floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), hitPoint = new THREE.Vector3(), seenHead = new THREE.Vector3(), rayFrom = new THREE.Vector3();
+/** Who's under the ray: someone, or the card with their name on it, whichever is nearer. */
+function whoUnder(): string | null {
+  const i = crowd.pick(ray), a = i < 0 && room.stage ? audience.pick(ray.ray) : -1, card = building ? cards.pick(ray.ray) : null;
+  if (i >= 0) crowd.headPos(i, seenHead); else if (a >= 0) { audience.headAt(a, seenHead); seenHead.y += roomY; }
+  if (card && ((i < 0 && a < 0) || seenHead.distanceTo(ray.ray.origin) > card.far)) return floorMode.plan!.people[card.who].name;
+  return i >= 0 ? crowd.people[i].name : a >= 0 ? audience.names[a] : null;
+}
 /** What's at a point on the screen: someone, a table, or the floor (and where). */
-function aimAt(x: number, y: number): { kind: 'person'; i: number } | { kind: 'audience'; name: string } | { kind: 'table'; spot: TableSpot } | { kind: 'floor' | null; at?: THREE.Vector3 } {
+function aimAt(x: number, y: number): { kind: 'person'; name: string } | { kind: 'table'; spot: TableSpot } | { kind: 'floor' | null; at?: THREE.Vector3 } {
   ptr.set((x / innerWidth) * 2 - 1, -(y / innerHeight) * 2 + 1);
   ray.setFromCamera(ptr, camera);
-  const i = crowd.pick(ray);
-  if (i >= 0) return { kind: 'person', i };
-  if (room.stage) { const a = audience.pick(ray.ray); if (a >= 0) return { kind: 'audience', name: audience.names[a] }; }
-  const hit = ray.intersectObject(interior.tableMesh)[0];
-  const sp = hit?.instanceId !== undefined ? spots.filter((x) => !x.bar)[hit.instanceId] : undefined;
-  if (sp && (!hit || hit.distance < 14)) return { kind: 'table', spot: sp };
+  const name = whoUnder();
+  if (name) return { kind: 'person', name };
+  if (building) {
+    const hit = floorMode.plan && tableUnder(floorMode.plan, rayFrom.copy(ray.ray.origin).setY(ray.ray.origin.y - roomY), ray.ray.direction, (t) => (t.tall ? TALL_TOP : TABLE_TOP));
+    if (hit && ui.asOf?.(spots[hit.table])) return { kind: 'table', spot: spots[hit.table] };
+  } else {
+    const hit = ray.intersectObject(interior.tableMesh)[0], sp = hit?.instanceId !== undefined ? spots.filter((x) => !x.bar)[hit.instanceId] : undefined;
+    if (sp && hit.distance < 14) return { kind: 'table', spot: sp };
+  }
   floorPlane.constant = -roomY;
   return { kind: null, at: ray.ray.intersectPlane(floorPlane, hitPoint) ? hitPoint.clone() : undefined };
 }
 /** has `name` said something at one of this room's tables (so R can answer it here)? */
 function canReply(name: string) { return replyOn() && spots.some((s) => !s.bar && s.table.turns.some((t) => t.by === name)); }
-/** whoever is at a point on the screen (at a table, or in the audience), by name */
-function nameAt(a: ReturnType<typeof aimAt>) { return a.kind === 'person' ? crowd.people[a.i].name : a.kind === 'audience' ? a.name : null; }
+/** whoever is at a point on the screen, by name */
+function nameAt(a: ReturnType<typeof aimAt>) { return a.kind === 'person' ? a.name : null; }
+/** (led, the camera is with whoever is speaking, not with whoever began the table: naming them would puzzle) */
+function offerSeat(t: TableSpot | null) {
+  seatOffered = !!t;
+  ui.sitDown(t ? { label: highTable(t) ? `Join ${t.table.turns[0]?.by}` : walk.enabled ? `Sit down with ${t.table.turns[0]?.by}` : 'Sit down here', go: () => sit(t, true), key: !touch } : null);
+}
+let seatOffered = false;
 /** the table you're standing beside (close enough to sit), if any */
 function nearTable() {
-  let best: TableSpot | null = null, bd = 1.45;
+  let best: TableSpot | null = null, bd = building ? 1.9 : 1.45;      // (a building's: anywhere in a table's lane)
   for (const s of spots) { if (s.bar) continue; const d = Math.hypot(s.pos.x - walk.pos.x, s.pos.z - walk.pos.z) - s.radius; if (d < bd) { bd = d; best = s; } }
   return best;
 }
+/** the table to sit down at from here: the one you stand beside or, led, the one the camera has come to */
+function beside() { return walk.enabled ? nearTable() : follow && !rig.busy(clock) ? followSpot : null; }
 walk.onTap = (x, y) => {
   const a = aimAt(x, y);
   if (a.kind !== 'person') { chose = ui.chosen = true; if (tapHint) { tapHint = false; ui.hint(''); } }
-  if (a.kind === 'person') { walk.release(); showProfile(crowd.people[a.i].name); return; }
-  if (a.kind === 'audience') { walk.release(); showProfile(a.name); return; }
+  if (a.kind === 'person') { walk.release(); showProfile(a.name); return; }
   if (a.kind === 'table') {
-    if (nearTable() === a.spot) sit(a.spot, true);                              // already beside it: sit down
+    if (beside() === a.spot) sit(a.spot, true);                                 // already beside it: sit down
     else walkToTable(a.spot);
     return;
   }
-  if (a.at) walk.goTo(a.at);
+  if (!a.at) return;
+  if (walk.enabled) { walk.goTo(a.at); return; }
+  floorLand(a.at, Math.atan2(a.at.x - camera.position.x, a.at.z - camera.position.z));   // (led: you're set down there, looking on)
 };
 
 // ---------------------------------------------------------------- commenters: who they are
+const portrait = new Portrait(renderer, scene, rim);
+/** a picture of someone as they are right now, if they're in the room */
+function pictureOf(name: string) {
+  const at = new THREE.Vector3(), i = crowd.index(name), p = crowd.people[i], a = room.stage ? stage.ix.get(name) ?? -1 : -1;
+  let yaw = 0;
+  if (mode === 'tower') return null;
+  if (p && !p.hidden) { crowd.headPos(i, at); yaw = p.pose.facing + p.expr.turn + Math.max(-1.1, Math.min(1.1, p.expr.yaw)); }
+  else if (a >= 0 && audience.present(a)) { audience.headAt(a, at); at.y += roomY; yaw = audience.places[a].facing + audience.headTurn(a, clock).yaw; }
+  else return null;
+  // (who is drawn, and how finely, is worked out for the lens that's looking: this one, and then ours again)
+  return portrait.take(at, yaw, (lens, clear) => { crowd.view(lens, clear, i); if (a >= 0) { audience.resort(); audience.update(lens, clock, 0, clear); audience.resort(); } });
+}
 const profiles = new Map<string, Promise<unknown>>();
 function showProfile(name: string, prefer?: number) {
   const here = spots.filter((s) => s.table.turns.some((t) => t.by === name));
@@ -1457,42 +1636,74 @@ function showProfile(name: string, prefer?: number) {
     p.then((x) => { if (!x) profiles.delete(name); });
   }
   ui.meet(name);
+  ui.picture(name, pictureOf(name));
   // the card leads somewhere: to their table (the nearest one they've spoken at), when that's not where you are
   const near = here.slice().sort((a, b) => Math.hypot(a.pos.x - walk.pos.x, a.pos.z - walk.pos.z) - Math.hypot(b.pos.x - walk.pos.x, b.pos.z - walk.pos.z))[0];
   const go = mode === 'floor' && near && nearTable() !== near ? () => walkToTable(near) : undefined;
+  const hear = building && said && only?.name !== name ? () => hearOnly(name) : undefined;
   const answer = said && replyOn() ? () => replyTo(name, prefer) : undefined;
-  ui.profile({ name, said, tables: here.length, go, reply: answer, data: null });
-  p.then((data) => ui.profile({ name, said, tables: here.length, go, reply: answer, data: (data ?? {}) as never }, true));
+  ui.profile({ name, said, tables: here.length, go, hear, reply: answer, data: null });
+  p.then((data) => ui.profile({ name, said, tables: here.length, go, hear, reply: answer, data: (data ?? {}) as never }, true));
 }
-addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); showFocus(); });
+addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); ui.resized(); showFocus(); });
 
+/** (a layer of the scene: what's being tried on, and the lights) */
+const BACKSTAGE = 31;
+/** how many things are still off stage (for checks) */
+let backstage = 0;
 /**
- * Compile the room's shaders (tables, people and their faces, the clearing glass) while the splash is up, out of
- * sight far below the city: the first flight into a floor would otherwise stall a phone right as it begins.
+ * Everything indoors (the clearing glass, the hall, its people and their faces, the names on the tables) is made ready while
+ * you're still outside: flying in, sitting down and getting up never wait for a shader. In the order it's needed, and a few
+ * at a time: asked for all at once, whatever the browser itself has to draw waits in line behind them (on a cold machine,
+ * seconds without a frame just after the door was opened). Each is then drawn once, into one pixel nobody sees: a driver
+ * leaves the last of a shader, and sending the thing it draws, until the first time it's really used.
+ *
+ * Until it's ready a thing is in the scene, but off stage: whoever is quicker than all this (a link straight to a floor, a
+ * slow machine) sees it appear a moment later. Built in the frame they first came into view, the last of them held that
+ * frame up for three seconds.
  */
 async function warmShaders() {
-  const vis = interior.group.visible;
-  interior.group.position.y = crowd.group.position.y = -400; interior.group.visible = true;
-  crowd.set([{ name: 'warm-up', pose: { pos: new THREE.Vector3(0, 0, 0), facing: 0, seated: true } }]);
-  tower.setDoor(0, 0.5); tower.update(clock, 0);
-  // (CROWD_V2: the audience and the galleries too; three skips what isn't visible)
-  const v2 = crowdV2(), aud = audience.group.visible, gal = v2 ? interior.warmGalleries() : null;
-  if (v2) { audience.group.visible = true; audience.group.position.y = -400; }
-  // (FLOOR_TIMELINE: the building's hall and its audience as well, so the first flight into a building never stalls)
-  const fl = floorOn(), hallWas = hallView.group.visible, hallAud = hallAudience.group.visible, scraps = fl ? hallView.warm() : null;
-  if (fl) {
-    hallView.group.add(scraps!); hallView.group.visible = true; hallView.group.position.y = -400;
-    hallAudience.group.visible = true; hallAudience.group.position.y = -400;
+  const hall = floorOn(), v2 = !hall && crowdV2(), gal = v2 ? interior.warmGalleries() : null, target = scenePass.renderTarget;
+  // (what shares a material shares its shader)
+  const sets = new Map<unknown, THREE.Mesh[]>();
+  for (const o of [tower.door, ...(hall ? [hallView.group, hallAudience.group] : v2 ? [interior.group, audience.group] : [interior.group]), crowd.group, walk.marker]) o.traverse((x) => {
+    if (!('material' in x)) return;
+    x.layers.disableAll();
+    const s = sets.get(x.material); if (s) s.push(x as THREE.Mesh); else sets.set(x.material, [x as THREE.Mesh]);
+  });
+  scene.traverse((o) => { if ((o as THREE.Light).isLight) o.layers.enable(BACKSTAGE); });
+  const all = [...sets.values()];
+  backstage = all.length;
+  /** `some`, and nothing else, is there to be seen for as long as `f` runs (never when a frame could show it), and drawn into
+   *  what the scene is drawn into (a shader is built for that) */
+  const on = <T>(some: THREE.Mesh[], f: () => T) => {
+    const undo: (() => void)[] = [], put = <O, K extends keyof O>(o: O, k: K, v: O[K]) => { const was = o[k]; if (was !== v) { o[k] = v; undo.push(() => { o[k] = was; }); } };
+    for (const o of some) {
+      for (let p: THREE.Object3D | null = o; p; p = p.parent) put(p, 'visible', true);
+      put(o as THREE.Object3D, 'frustumCulled', false);
+      const g = o.geometry as THREE.InstancedBufferGeometry, im = o as THREE.InstancedMesh;
+      if (g.isInstancedBufferGeometry && !g.instanceCount) put(g, 'instanceCount', 1);
+      if (im.isInstancedMesh && !im.count) put(im, 'count', 1);
+      o.layers.enable(BACKSTAGE);
+    }
+    camera.layers.set(BACKSTAGE); renderer.setRenderTarget(target);
+    try { return f(); } finally { renderer.setRenderTarget(null); camera.layers.set(0); for (const o of some) o.layers.disable(BACKSTAGE); for (const u of undo) u(); }
+  };
+  // (WebGPU builds them on threads of their own)
+  const few = (renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend ? 3 : 1;
+  while (all.length) {
+    const some = all.splice(0, few).flat();
+    try {
+      await on(some, () => renderer.compileAsync(scene, camera));
+      if (mode === 'tower') {
+        await new Promise((r) => requestAnimationFrame(r));
+        on(some, () => { target.viewport.set(0, 0, 1, 1); try { renderer.render(scene, camera); } finally { target.viewport.set(0, 0, target.width, target.height); } });
+      }
+    } catch { /* then it's built when it's first drawn */ }
+    for (const o of some) o.layers.set(0);
+    backstage = all.length;
   }
-  try { await renderer.compileAsync(scene, camera); } catch { /* then they compile on first use */ }
   gal?.removeFromParent();
-  scraps?.removeFromParent();
-  if (fl && !building) { hallView.group.visible = hallWas; hallAudience.group.visible = hallAud; }
-  if (v2 && !room.stage) { audience.group.visible = aud; }
-  if (mode === 'tower' && doorSlot < 0) {
-    crowd.set([]); interior.group.visible = vis;
-    tower.setDoor(-1); tower.update(clock, 0);
-  }
 }
 
 // ---------------------------------------------------------------- the lock screen and control centre: what's playing
@@ -1559,8 +1770,8 @@ function walkSubtitles() {
   const look = crowd.people[l.who]?.look;
   const turnsHere = fl ? fl.spot.table.turns : mixer.focus!.table.turns;
   const to = l.clip.who === l.turn.by && l.turn.replyTo ? turnsHere.find((u) => u.id === l.turn.replyTo)?.by : undefined;
-  const name = l.clip.who, turn = l.turn;
-  ui.subtitle({ name, to, text: l.clip.t, color: look ? `#${look.outfit.clone().lerp(new THREE.Color(1, 1, 1), 0.45).getHexString()}` : '#ff9a3c', emotion: l.side.emotion, stance: l.side.stance, intensity: l.side.intensity,
+  const { name, quoting } = sayer(l.clip, l.turn.by, crowd.people[l.who]?.name), turn = l.turn;
+  ui.subtitle({ name, to, quoting, text: l.clip.t, clip: l.clip, color: look ? `#${look.outfit.clone().lerp(new THREE.Color(1, 1, 1), 0.45).getHexString()}` : '#ff9a3c', emotion: l.side.emotion, stance: l.side.stance, intensity: l.side.intensity,
     you: !!you.me && name === you.me, onWho: () => showProfile(name, turn.by === name ? turn.id : undefined) });
 }
 /** Each table's lamp wears its mood: a hot line (a row, laughter) flares on its first frame and settles warm; quiet
@@ -1622,7 +1833,7 @@ function frame(dt: number, draw = true) {
   renderer.toneMappingExposure += (ev - renderer.toneMappingExposure) * Math.min(1, dt * 8);
   if (recording) audio.vclock = clock;
   tower.update(clock, dt);
-  sync.relaxed = mode === 'tower'; sync.listening = mode === 'table';
+  sync.relaxed = mode === 'tower'; sync.listening = mode === 'table' || (mode === 'floor' && floorPlaying());
   if (mode === 'tower' && (cam.enabled || !entered)) { cam.update(dt); tower.faceYaw = cam.theta; }
   else if (mode === 'floor' && walk.enabled) walk.update(dt);
   else rig.update(clock, dt);
@@ -1658,14 +1869,13 @@ function frame(dt: number, draw = true) {
       }
     }
   }
-  if (building) costed('tables', () => floorMode.frame(clock, dt));
+  if (building) costed('tables', () => floorMode.frame(clock, dt, mode === 'table' && director.spot ? director.spot.index : floorVoice.current()?.spot.index ?? only?.table ?? -1, clock - floorJumpAt < 0.1));
   // on foot beside a table: offer to sit down there
   if (mode === 'floor' && walk.enabled) {
     const here = nearTable();
     if (here && here !== lastNear) mixer.greet(here, camera.position);                     // they notice you
     lastNear = here;
-    const t = walk.walking ? null : here;
-    ui.sitDown(t ? { name: t.table.turns[0]?.by ?? '', go: () => sit(t, true), key: !touch } : null);
+    offerSeat(walk.walking ? null : here);
     if (building) { const l = floorVoice.current(); ui.signs(walk.pos, null, (s) => (l && l.spot === s ? l : null)); }
     else ui.signs(walk.pos, mixer.focus, (s) => mixer.speaking(s));
     walkSubtitles();
@@ -1673,10 +1883,10 @@ function frame(dt: number, draw = true) {
     // first person at a desk: what the dot in the middle is on, and what a click would do
     if (walk.locked && ++aimTick % 6 === 0) {
       const a = aimAt(innerWidth / 2, innerHeight / 2);
-      ui.aim(nameAt(a) ? `${nameAt(a)} · click to meet them${canReply(nameAt(a)!) ? ' · R to reply' : ''}` : a.kind === 'table' ? (nearTable() === a.spot ? 'Click or E to sit down' : 'Click to walk over') : '');
+      ui.aim(nameAt(a) ? `${nameAt(a)} · click to meet them${canReply(nameAt(a)!) ? ' · R to reply' : ''}` : a.kind === 'table' ? (nearTable() === a.spot ? `Click or E to ${highTable(a.spot) ? 'join them' : 'sit down'}` : 'Click to walk over') : '');
     }
   } else if (mode === 'floor') {
-    ui.sitDown(null);
+    offerSeat(beside());
     if (building) { walkSubtitles(); costed('map', floorMap); const l = floorVoice.current(); mapYou.set(camera.position.x, 0, camera.position.z); costed('signs', () => ui.signs(mapYou, null, (s) => (l && l.spot === s ? l : null))); }
   }
   neonTick(clock);
@@ -1687,6 +1897,8 @@ function frame(dt: number, draw = true) {
     costed('actors', floorActors);
     followFrame();
     costed('voice', () => floorVoice.update(audio.now(), dt));
+    awaiting(mode === 'floor' ? floorVoice.awaited : null);
+    costed('sound', () => hallHears(dt));
     if (!scrubber.scrubbing && !scrubber.holding && !floorBefore) {
       if (mode === 'floor' && floorVoice.playing) floorShow(floorVoice.time());
       else if (mode === 'table') seatedFrame();
@@ -1700,8 +1912,15 @@ function frame(dt: number, draw = true) {
     else if (mode === 'floor' && mixer.focus) { const l = mixer.speaking(mixer.focus); if (l && l.who >= 0) audience.focus(crowd.headPos(l.who, focusAt), clock, l.who); }
     if (building) costed('audience', () => audience.update(camera, clock, dt)); else audience.update(camera, clock, dt);
   }
+  cards.update(building ? floorMode.plan : null, camera.position, (who) => floorMode.here(who), clock, dt);
+  crowd.view(camera);
   ui.update();
-  if (dofOn) { uFocus.value = camera.position.distanceTo(rig.target); uBokeh.value = 2.4; }
+  if (dofOn) {
+    // the more of the room is in the picture, the deeper the focus: a face alone for a close-up, everyone at the table for
+    // a wide shot (how tall a slice of the room the picture holds where it's focused, squared: what a real lens does)
+    const far = camera.position.distanceTo(rig.target), tall = 2 * far * Math.tan((camera.fov * Math.PI) / 360);
+    uFocus.value = far; uSharp.value = Math.min(5, 0.34 * tall * tall); uFall.value = 0.7 + tall; uBokeh.value = 2.4;
+  }
   rim.intensity += ((mode === 'table' ? 1.1 : 0) - rim.intensity) * Math.min(1, dt * 3);
   if (rim.intensity > 0.01) {
     const away = rig.target.clone().sub(camera.position).setY(0).normalize();
@@ -1710,7 +1929,11 @@ function frame(dt: number, draw = true) {
   }
   camera.getWorldDirection(fwd);
   audio.listener(camera.position, fwd, camera.up);
-  if (draw) pipeline.render();
+  captionFrame(dt);
+  if (!draw) return;
+  // (said every time: shaders being built off the frame leave set what they're built for, and the picture went there instead)
+  renderer.setRenderTarget(null);
+  (lite ? bare : dofOn ? film : plain).render();
 }
 
 for (let a = 0; ; a++) {
@@ -1721,6 +1944,70 @@ for (let a = 0; ; a++) {
   }
 }
 ui.mode('tower');
+// the caption goes beside whoever is talking (subtitles.ts): where their head is on the screen, and the faces it mustn't
+// cover (those at the table, and anyone close to the lens; the crowd in the distance it may)
+const talker: Face = { x: 0, y: 0, r: 0 }, faces: Face[] = [], faceAt = new THREE.Vector3(), nearFaces: number[] = [];
+const onScreen = (p: THREE.Vector3, out: Face) => {
+  const far = p.distanceTo(camera.position);
+  p.project(camera);
+  if (p.z >= 1) return false;
+  out.x = (p.x * 0.5 + 0.5) * innerWidth; out.y = (0.5 - p.y * 0.5) * innerHeight; out.r = (0.19 * innerHeight) / (2 * Math.tan((camera.fov * Math.PI) / 360) * Math.max(0.3, far));
+  return true;
+};
+const picture = { x: 24, y: 0, w: 0, h: 0 };
+let cutsSeen = 0;
+function captionFrame(dt: number) {
+  const l = mode === 'table' ? director.line : mode !== 'floor' ? null : building ? floorVoice.current() : mixer.focus ? mixer.speaking(mixer.focus) : null;
+  if (l) ui.subs.said(l.clip, audio.now() - l.start);
+  const cut = rig.cuts !== cutsSeen; cutsSeen = rig.cuts;
+  if (!l || l.who < 0 || !onScreen(crowd.headPos(l.who, faceAt), talker)) { ui.subs.place(null, faces, picture, dt, cut); return; }
+  let n = 0;
+  const face = (p: THREE.Vector3) => { const q = (faces[n] ??= { x: 0, y: 0, r: 0 }); if (onScreen(p, q) && q.r > innerHeight * 0.034) n++; };
+  for (let i = 0; i < crowd.people.length; i++) if (i !== l.who && !crowd.people[i].hidden) face(crowd.headPos(i, faceAt));
+  // (everyone out in the room as far as their face is that big: further through a long lens)
+  if (room.stage) for (const i of audience.near(camera.position.x, camera.position.z, Math.min(9, 2 / Math.tan((camera.fov * Math.PI) / 360)), nearFaces)) { audience.headAt(i, faceAt); faceAt.y += roomY; face(faceAt); }
+  // (nor over the lamp of the table they're at: pale words on a bright shade can't be read)
+  const at = !building ? null : mode === 'table' ? director.spot : floorVoice.current()?.spot;
+  if (at && !floorMode.plan?.tables[at.index]?.tall) { const q = (faces[n] ??= { x: 0, y: 0, r: 0 }); if (onScreen(faceAt.set(at.pos.x, roomY + LAMP_Y, at.pos.z), q)) { q.r *= 1.7; n++; } }
+  // (the floor's plan is a face too, as far as this goes)
+  if (mode === 'floor') { const q = (faces[n++] ??= { x: 0, y: 0, r: 0 }); q.x = innerWidth - 87; q.y = 149; q.r = 84; }
+  faces.length = n;
+  const bar = innerHeight * (mode === 'table' ? 0.085 : 0.06), card = scrubber.raised;
+  // (clear of the line along the bottom, of its card while that's up, and of the button that's there when it isn't)
+  picture.y = Math.max(bar, 62) + 8; picture.w = innerWidth - 48;
+  picture.h = innerHeight - picture.y - (card ? (mode === 'table' && touch ? innerHeight * 0.0425 + 40 : innerHeight * 0.085) + card + 8 : mode === 'floor' && seatOffered ? innerHeight * 0.085 + 74 : bar + 64);
+  ui.subs.place(talker, faces, picture, dt, cut, mode === 'floor' ? ui.rects : ui.over);
+}
+
+/** (a building, on foot) three dots over whoever is being waited for, as at a table */
+let awaited: string | null = null;
+function awaiting(name: string | null) {
+  if (name === awaited) return;
+  awaited = name;
+  ui.waiting(name ? stage.headOf(name, new THREE.Vector3()) : null);
+}
+
+/** (a building, every frame) the hall as you hear it: which tables are talking round you, whether one is close enough to
+ *  lean in to, and the steps of whoever walks past */
+const hallNow = { people: 0, tables: [] as number[], near: -1, speaking: false, seated: false }, trod: number[] = [];
+function hallHears(dt: number) {
+  const seated = mode === 'table', lit = floorMode.liveliest, here = !seated && walk.enabled ? nearTable() : null;
+  const said = seated ? director.spot?.index ?? -1 : floorVoice.current()?.spot.index ?? -1;
+  hallNow.people = floorMode.people; hallNow.seated = seated; hallNow.speaking = seated ? !!director.line : said >= 0;
+  hallNow.tables.length = 0;
+  for (const k of lit) if (k !== lit[0] && k !== said && floorMode.chatting(k)) hallNow.tables.push(k);
+  hallNow.near = here && here.index !== said && floorMode.chatting(here.index) ? here.index : -1;
+  hallSound.update(clock, dt, hallNow);
+  for (let i = 0; i < crowd.people.length; i++) {
+    const p = crowd.people[i];
+    if (!p.walk) continue;
+    const n = Math.floor(p.gait[0] / Math.PI), was = trod[i], q = p.pose.pos;
+    trod[i] = n;                                         // (a foot comes down every half turn of the stride)
+    if (n === was || p.hidden || p.gait[1] < 0.05 || Math.hypot(q.x - camera.position.x, roomY - camera.position.y, q.z - camera.position.z) > 8) continue;
+    hallSound.stepAt({ x: q.x, y: roomY + 0.05, z: q.z });
+  }
+}
+
 /** Inside: the sign lights, the camera comes down to the top floor, and (first visit) how to move is shown. */
 function arrive() {
   entered = true;
@@ -1751,6 +2038,8 @@ if (params.has('debug')) (window as any).__dbg = {
   lookAt: (x: number, z: number) => { walk.yaw = Math.atan2(x - walk.pos.x, z - walk.pos.z); },
   sit: () => sit(bestSpot()),
   peeking: () => !!preview,
+  /** things indoors whose shaders aren't built yet */
+  backstage: () => backstage,
 };
 if (recording) {
   (window as any).__tohn = {
@@ -1763,7 +2052,7 @@ if (recording) {
     /** debug: call someone (or a stranger, who comes by lift) over to the k-th table */
     callOver: (name: string, k: number) => room.callOver(name, spots.filter((sp) => !sp.bar)[k], audio.now()),
     tables: () => spots.filter((sp) => !sp.bar).map((sp, k) => ({ k, x: +sp.pos.x.toFixed(2), z: +sp.pos.z.toFixed(2), people: sp.seats.map((st) => st.name) })),
-    lookAt: (x: number, z: number) => { walk.yaw = Math.atan2(x - walk.pos.x, z - walk.pos.z); },
+    lookAt: (x: number, z: number, pitch = walk.pitch) => { walk.yaw = Math.atan2(x - walk.pos.x, z - walk.pos.z); walk.pitch = pitch; },
     ensureAudio: () => audio.ensure(),
     /** what a frame costs the GPU: draw calls, triangles, and what's held */
     info: () => { const i = (renderer as unknown as { info: { render: Record<string, number>; memory: Record<string, number> } }).info; return { render: { ...i.render }, memory: { ...i.memory }, dpr: renderer.getPixelRatio(), audioRate: audio.ctx?.sampleRate ?? 0, lite }; },
@@ -1777,8 +2066,11 @@ if (recording) {
     towerDebug: () => ({ roomY, doorSlot, hidden: tower.hidden, cam: camera.position.toArray().map((v) => +v.toFixed(2)),
       slots: tower.slots.map((sl, i) => ({ i, sid: sl.sid, rank: sync.head?.tower.indexOf(sl.sid ?? -1), y: +sl.y.toFixed(2), label: (tower as unknown as { drawn: string[] }).drawn[i] })).filter((x) => x.rank !== undefined && x.rank >= 0 && x.rank < 5) }),
     standUp: () => standUp(),
-    sit: () => sit(bestSpot()),
+    sit: (k?: number) => sit(k === undefined ? bestSpot() : spots[k]),
+    goTo: (k: number) => walkToTable(spots[k]),
     profile: (name: string) => showProfile(name),
+    /** hearing one person: whom, which of their comments the narration is at, and what's left to say */
+    hearing: () => (only ? { name: only.name, said: Array.from(only.said), marks: Number(document.querySelector<SVGElement>('.tl-mark')?.dataset.marks ?? 0) } : null),
     people: () => crowd.people.map((p, i) => { const e = crowd.extent(i)!; return { i, name: p.name, x: p.pose.pos.x + e.shoveX, z: p.pose.pos.z + e.shoveZ, walking: crowd.isWalking(i), body: e.body, head: e.head, hidden: !!p.hidden }; }).filter((p) => !p.hidden),
     /** for timing the crowd's own work (record mode only) */
     crowd,
@@ -1790,6 +2082,8 @@ if (recording) {
       if (room.stage) for (let i = 0; i < audience.n; i++) if (audience.present(i)) { audience.headAt(i, v); out.push({ name: audience.names[i], x: v.x, y: v.y + roomY, z: v.z, table: false }); }
       return out;
     },
+    /** whose voice is heard now, in which comment, and whose mouth is saying it (nobody's, if they aren't there) */
+    saying: () => { const l = mode === 'table' ? director.line : building ? floorVoice.current() : null; return l ? { who: l.clip.who, by: l.turn.by, id: l.turn.id, mouth: l.who < 0 ? null : crowd.people[l.who]?.name ?? null } : null; },
     speaking: () => { const l = director.line; return l && l.who >= 0 ? { name: crowd.people[l.who]?.name ?? '', i: l.who } : null; },
     /** (TIMELINE) where the table has got to, its turns, and the comment at t seconds into the conversation */
     position: () => director.position(),
@@ -1798,7 +2092,7 @@ if (recording) {
     /** (CROWD_V2) what the audience's shaders are told: where heads turn, the last reaction (x, z, start, kind) */
     audienceState: () => ({ focus: audience.u.focusB.value.toArray(), focusAt: audience.u.focusT.value, react: audience.u.react.value.toArray(), at: audience.u.at.value }),
     /** debug: the lens anywhere (room space: y from the floor), looking at a point, with a field of view */
-    lens: (x: number, y: number, z: number, tx: number, ty: number, tz: number, fov = 50) => { rig.cut(new THREE.Vector3(x, roomY + y, z), new THREE.Vector3(tx, roomY + ty, tz), 0); rig.fovTarget = fov; },
+    lens: (x: number, y: number, z: number, tx: number, ty: number, tz: number, fov = 50) => { rig.fovTarget = fov; rig.cut(new THREE.Vector3(x, roomY + y, z), new THREE.Vector3(tx, roomY + ty, tz), 0); },
     /** a plan of the room from above (for checks): tables, the people at them, the audience on the ground, the lens */
     plan: () => ({ R, tables: spots.filter((s) => !s.bar).map((s) => [+s.pos.x.toFixed(2), +s.pos.z.toFixed(2), +s.radius.toFixed(2)]),
       crowd: crowd.people.map((p, i) => [+(p.pose.pos.x + (p.shove?.x ?? 0)).toFixed(2), +(p.pose.pos.z + (p.shove?.z ?? 0)).toFixed(2), p.pose.seated ? 1 : 0, crowd.isWalking(i) ? 1 : 0, p.hidden ? 1 : 0, +(crowd.extent(i)?.body ?? 0.2).toFixed(2)]),
@@ -1811,7 +2105,7 @@ if (recording) {
       triangles: { audience: audience.triangles(), crowd: crowd.triangles() } }),
     fov: () => camera.fov,
     /** who is acting right now (anyone the crowd is animating), and how far: stand, arms, lean, mouth */
-    acting: () => [...crowd.active].map((i) => { const p = crowd.people[i], e = p?.expr; return e ? { name: p.name, stand: +e.stand.toFixed(2), armR: +e.armR.toFixed(2), armL: +e.armL.toFixed(2), lean: +e.lean.toFixed(2), open: +e.open.toFixed(2), smile: +e.smile.toFixed(2), flush: +e.flush.toFixed(2) } : null; }).filter(Boolean),
+    acting: () => [...crowd.active].map((i) => { const p = crowd.people[i], e = p?.expr; return e ? { name: p.name, stand: +e.stand.toFixed(2), handL: +e.holdL.toFixed(2), handR: +e.holdR.toFixed(2), lean: +e.lean.toFixed(2), open: +e.open.toFixed(2), smile: +e.smile.toFixed(2), flush: +e.flush.toFixed(2) } : null; }).filter(Boolean),
     /** the table you're with (heard clearly), and what each nearby table is saying */
     plans: () => mixer.plans(),
     mix: () => ({ levels: mixer.levels(), focus: mixer.focus ? spots.filter((x) => !x.bar).indexOf(mixer.focus) : -1, speaking: spots.filter((x) => !x.bar).map((sp, k) => { const l = mixer.speaking(sp); return l ? { k, by: l.turn.by, who: l.who, emotion: l.side.emotion } : null; }).filter(Boolean) }),
@@ -1827,7 +2121,7 @@ if (recording) {
     look: (name: string, off = 0, dist = 1.2) => {
       const i = crowd.index(name); if (i < 0) return null;
       const p = crowd.people[i], h = crowd.headPos(i), a = p.pose.facing + p.expr.turn + Math.max(-1.1, Math.min(1.1, p.expr.yaw)) + off;
-      rig.cut(new THREE.Vector3(h.x + Math.sin(a) * dist, h.y, h.z + Math.cos(a) * dist), h, 0); rig.fovTarget = 31;
+      rig.fovTarget = 31; rig.cut(new THREE.Vector3(h.x + Math.sin(a) * dist, h.y, h.z + Math.cos(a) * dist), h, 0);
       return { look: p.look.style, glasses: p.look.glasses, hood: p.look.hood, expr: p.expr };
     },
     scene: () => ({
@@ -1844,6 +2138,11 @@ if (recording) {
         drawn: hallAudience.drawn(), said: k, by: c && k >= 0 ? c.comments[k].by : null, playing: floorPlaying(), mode, line: !!floorLine, band: floorLine?.band() ?? null,
         valuetext: document.querySelector('#timeline .tl-knob')?.getAttribute('aria-valuetext') ?? '', flipped: floorMode.flipped, looked: floorMode.looked };
     },
+    /** what's under the voices (hallsound.ts), and the tables talking among themselves (chatter.ts): who has the word */
+    /** the caption: where it sits, its line and the word being said (subtitles.ts) */
+    caption: () => ui.subs.state(),
+    sound: () => ({ ...hallSound.state(), now: { ...hallNow, tables: hallNow.tables.slice() } }),
+    chatter: () => floorMode.talk.map((c, k) => ({ k, who: c.who, before: c.before, listen: c.listen, talking: floorMode.chatting(k), x: spots[k]?.pos.x, z: spots[k]?.pos.z, r: spots[k]?.radius, at: hallAudience.places[c.who] ?? null })),
     /** (FLOOR_TIMELINE) what the building's own per-frame work costs, by part (ms, mean over the last 120 frames) */
     floorCost: () => Object.fromEntries(Object.entries(floorCosts).map(([k, v]) => [k, +(v.reduce((a, b) => a + b, 0) / Math.max(1, v.length)).toFixed(4)])),
     /** (FLOOR_TIMELINE) the room to moment t, as a drag would put it there */
@@ -1876,10 +2175,17 @@ if (recording) {
     /** (FLOOR_TIMELINE) the floor's comments in the order written (for tests: their moments, tables, writers) */
     floorComments: () => floorMode.clock?.comments.map((x) => ({ i: x.i, id: x.id, at: x.at, table: x.table, by: x.by })) ?? [],
     floorSpeaking: () => { const l = floorVoice.current(); return l ? { by: l.turn.by, id: l.turn.id, table: l.spot.index, seated: l.who >= 0 ? !!crowd.people[l.who]?.pose.seated : null, at: l.who >= 0 ? { x: crowd.people[l.who].pose.pos.x, z: crowd.people[l.who].pose.pos.z } : null } : null; },
+    floorHeld: () => floorVoice.held,
     /** (FLOOR_TIMELINE) the camera on foot: where it is (x, z), whether it's on its way somewhere, whether it's following */
-    floorView: () => ({ cam: [camera.position.x, camera.position.z], busy: rig.busy(clock), following: follow, misses: followMisses }),
+    floorView: () => ({ cam: [camera.position.x, camera.position.z], busy: rig.busy(clock), following: follow, misses: followMisses, cuts: rig.cuts }),
     /** where the camera would stand for `name` speaking at table k before they're in the room (x, z) */
-    floorAim: (k: number, name: string) => { const sp = spots[k], c = sp ? followAim(sp, -1, name, new THREE.Vector3()) : null; return c ? [c.x, c.z] : null; },
+    floorAim: (k: number, name: string) => { const sp = spots[k], u = sp?.table.turns.find((x) => x.by === name), c = u ? followAim(sp, -1, u, new THREE.Vector3()) : null; return c ? [c.x, c.z] : null; },
+    /** the name cards that are out: whose, at which table, where, how far up */
+    cards: () => cards.state(),
+    /** where a point of the room (y from the floor) is on the screen, px; null behind the lens */
+    project: (x: number, y: number, z: number) => { const q = { x: 0, y: 0, r: 0 }; return onScreen(new THREE.Vector3(x, roomY + y, z), q) ? q : null; },
+    /** what a click there would act on */
+    under: (x: number, y: number) => { const a = aimAt(x, y); return { kind: a.kind, on: a.kind === 'person' ? a.name : a.kind === 'table' ? a.spot.index : null }; },
     /** where the hall's lift is (world x, z) */
     floorLift: () => { const p = hallView.lift.getWorldPosition(new THREE.Vector3()); return { x: p.x, z: p.z }; },
     /** the lift's chimes so far (someone walked in as the floor played) */
@@ -1892,9 +2198,7 @@ if (recording) {
   arrive();
   (window as any).__ready = true;
 } else {
-  // Pacing: never more than 60 frames a second (a 120 Hz phone would draw everything twice), and 30 at a table on
-  // a phone (lips follow a 30 Hz track; the rest moves slowly), which halves the GPU's work for a long listen.
-  // If frames still come late, the resolution steps down a quarter at a time; with room to spare, back up.
+  // when to draw, and how sharp: pacer.ts
   // ?fps: what a real device manages, in a corner (median frames a second over the last two, and what's drawn): the
   // number to read on a phone when checking a big room by hand
   const fpsTag = params.has('fps') ? Object.assign(document.body.appendChild(document.createElement('div')), { id: 'fps' }) : null;
@@ -1909,42 +2213,38 @@ if (recording) {
     fpsAt = t;
     const s = gaps.slice().sort((a, b) => a - b), med = s[s.length >> 1] || 16.7;
     const people = room.stage ? audience.drawn().reduce((a, b) => a + b, 0) + crowd.people.filter((p) => !p.hidden).length : crowd.people.length;
-    fpsTag.textContent = `${Math.floor(1000 / med)} fps · ${people.toLocaleString('en-US')} drawn · ${Math.floor((audience.triangles() + crowd.triangles()) / 1000)}k tris`;
+    fpsTag.textContent = `${Math.round(1000 / med)} fps · ${people.toLocaleString('en-US')} drawn · ${Math.floor((audience.triangles() + crowd.triangles()) / 1000)}k tris`;
   };
-  let last = performance.now(), lastDraw = 0, slow = 0, quick = 0, settle = 3, ceil = Infinity;
-  // a pixel ratio that was too slow once isn't tried again (no flicking back and forth, no reallocating targets)
-  const to = (r: number) => { if (r < dpr) ceil = Math.min(ceil, dpr); dpr = r; renderer.setPixelRatio(dpr); slow = quick = 0; settle = 1.5; };
-  renderer.setAnimationLoop(() => {
-    const now = performance.now();
-    // a phone standing still on a floor needs no more than a table does (mouths move at 30 Hz): 60 only while moving
-    const gap = touch && (mode === 'table' || (mode === 'floor' && walk.enabled && !walk.busy)) ? 1000 / 30 : 1000 / 60;
-    if (now - lastDraw < gap - 4) return;
-    const interval = now - lastDraw;
-    lastDraw = now;
-    const dt = Math.min(0.05, (now - last) / 1000); last = now;
-    frame(dt);
-    if (fpsTag) fpsTick(interval);
-    settle -= dt;
-    if (settle > 0 || interval > 250) return;          // start-up, shader compiles, a backgrounded tab
-    if (interval > gap * 1.45) { slow += dt; quick = 0; } else if (interval < gap * 1.15) { quick += dt; slow = 0; }
-    if (slow > 2 && dpr > 1) to(Math.max(1, dpr - 0.25));
-    // still slow at 1x: the post effects go, then a little resolution
-    else if (slow > 3 && !lite) { goLite(); slow = 0; settle = 1.5; }
-    else if (slow > 3 && lite && dpr > 0.75) to(0.75);
-    else if (quick > 12 && dpr + 0.25 < ceil && dpr < (lite ? 1 : DPR_CAP)) to(Math.min(lite ? 1 : DPR_CAP, dpr + 0.25));
+  const pacer = new Pacer(beatOf(beats), DPR_CAP, touch, (p) => { goLite(p.lite); if (p.dpr !== dpr) renderer.setPixelRatio((dpr = p.dpr)); });
+  pacer.lite = pacer.tried = lite; timed = true;
+  let shown = 0;
+  // the tower first, off the frame: it comes up whole, and the door answers meanwhile. Then its first frame has both kinds of
+  // finish built (one is seen), and what's indoors follows while you're still at the door
+  let frames = 0, seen!: () => void;
+  const there = new Promise<void>((r) => { seen = r; setTimeout(r, 8000); });      // (nobody waits at the door for ever)
+  scenePass.compileAsync(renderer).catch(() => { /* then it's built as it's drawn */ }).then(() => {
+    let first = !lite;
+    renderer.setAnimationLoop((t) => {
+      const dt = pacer.tick(t, mode === 'table' || (mode === 'floor' && walk.enabled && !walk.busy));
+      if (!dt) return;
+      if (first) { first = false; frame(0, false); renderer.setRenderTarget(null); film.render(); }
+      frame(dt);
+      if (++frames === 3) seen();                          // (by the third, the first is on the screen)
+      if (fpsTag) fpsTick(t - shown);
+      shown = t;
+    });
+    pacer.building = true;
+    warmShaders().finally(() => { pacer.building = false; });
   });
-  warmShaders();
-  ui.splash(() => {
-    audio.ensure();
+  ui.splash(() => audio.ensure(), there, () => {
     arrive();
-    const story = Number(params.get('story') ?? 0);
-    if (story && sync.head?.tower.includes(story)) { deepLinked = true; after(1.2, () => enterFloor(story)); }
+    if (linked && sync.head?.tower.includes(linked)) { deepLinked = true; after(1.2, () => enterFloor(linked)); }
     else if (autopilot) after(4, () => sync.head && enterFloor(sync.head.tower[0]));
   });
   // keep the conversation going when the tab is hidden (rAF stops; a timer keeps scheduling audio)
   let bg = 0;
   document.addEventListener('visibilitychange', () => {
     if (document.hidden && (mode === 'table' || (mode === 'floor' && building && floorVoice.playing))) bg = window.setInterval(() => frame(0.25, false), 250);
-    else { clearInterval(bg); last = performance.now(); }
+    else clearInterval(bg);
   });
 }

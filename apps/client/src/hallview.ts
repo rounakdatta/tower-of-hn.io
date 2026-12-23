@@ -10,18 +10,23 @@
 // then its walls draw back to where the floor needs them, a warm line running out across the boards ahead of them,
 // and everything beyond appears as the line passes. Everything of the hall is drawn only inside that circle (uClip).
 import * as THREE from 'three/webgpu';
-import { positionWorld, vec3, fract, smoothstep, hash, floor as tfloor, mix, float, uv, sin, uniform, instancedBufferAttribute, length, vec2, abs, min } from 'three/tsl';
+import { positionWorld, vec3, fract, smoothstep, hash, floor as tfloor, mix, float, uv, sin, uniform, instancedBufferAttribute, length, vec2, abs, min, step, positionLocal, positionGeometry, normalView } from 'three/tsl';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { FLOOR_H, uTime, R as TOWER_R } from './world.ts';
 import { uLift } from './interior.ts';
+import { SHADE_Y, uBounce, uFill, bounced } from './figure.ts';
+import { SHADE_ORDER } from './people.ts';
 import type { Plan } from './building.ts';
+import { Shared } from './util.ts';
 
 /** towerd's floors have at most 60 tables */
 export const HALL_TABLES = 64;
 const HALL_CHAIRS = HALL_TABLES * 8;
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
 /** a pendant lamp hangs this high over its table */
-const LAMP_Y = FLOOR_H * 0.8;
+export const LAMP_Y = FLOOR_H * 0.8;
+/** the tops of a table and of a high one (m) */
+export const TABLE_TOP = 0.765, TALL_TOP = 1.06;
 
 /** how a table looks right now: opened (0..1, eased), its glow (0..), whether it has the floor (0..1, eased) */
 export interface TableLook { lit: number; glow: number; focus: number }
@@ -42,6 +47,8 @@ export class HallView {
   private chairs: THREE.InstancedMesh;
   private lamps: THREE.InstancedMesh;
   private pools: THREE.InstancedMesh;
+  /** the soft shadows under tables and chairs (the lamp is over the table: a chair's falls outward) */
+  private shades: THREE.InstancedMesh;
   /** per table: [lit, glow (eased, for the light), focus, -] */
   private aTable: THREE.InstancedBufferAttribute;
   /** per chair: its table's lit (a chair of a table that hasn't opened is pushed in, in the dark) */
@@ -58,6 +65,9 @@ export class HallView {
     this.lift.position.set((x / d) * r, 1.06, (z / d) * r);
     this.lift.lookAt(0, 1.06 + this.group.position.y, 0);
   }
+  /** its light, which never leaves the scene, dark while there's no hall: a material is built for whatever lights there are,
+   *  so lamps that came and went with the hall had everything in view built again, in the frame you started flying in */
+  readonly glow = new THREE.Group();
   /** the three warm lights of the room: over the liveliest tables, moving with the conversation */
   lights: THREE.PointLight[] = [];
   private fill: THREE.HemisphereLight;
@@ -68,7 +78,10 @@ export class HallView {
     const fmat = new THREE.MeshStandardNodeMaterial({ roughness: 0.55, metalness: 0.0 });
     const plank = fract(positionWorld.x.mul(2.2)), id = tfloor(positionWorld.x.mul(2.2));
     const tone = hash(id.add(tfloor(positionWorld.z.mul(0.5).add(hash(id).mul(3)))));
-    fmat.colorNode = mix(vec3(0.24, 0.14, 0.08), vec3(0.34, 0.2, 0.11), tone).mul(smoothstep(0.0, 0.04, plank).mul(0.25).add(0.75));
+    // (dimmer toward the glass, and a little moonlight on the boards under the skylight)
+    const out = uv().sub(0.5).length().mul(2);
+    fmat.colorNode = mix(vec3(0.24, 0.14, 0.08), vec3(0.34, 0.2, 0.11), tone).mul(smoothstep(0.0, 0.04, plank).mul(0.25).add(0.75)).mul(smoothstep(1.02, 0.55, out).mul(0.45).add(0.55));
+    fmat.emissiveNode = vec3(0.014, 0.02, 0.038).mul(smoothstep(0.42, 0.12, out)).mul(tone.mul(0.4).add(0.8));
     this.floorMesh = new THREE.Mesh(new THREE.CircleGeometry(1, 160), fmat);
     this.floorMesh.rotation.x = -Math.PI / 2; this.floorMesh.position.y = 0.012;
     // the ceiling: dark wood, a skylight over the middle of the hall (the night, a few stars), a ring of warm light
@@ -94,13 +107,18 @@ export class HallView {
     this.aTable = new THREE.InstancedBufferAttribute(new Float32Array(HALL_TABLES * 4), 4);
     this.aChair = new THREE.InstancedBufferAttribute(new Float32Array(HALL_CHAIRS), 1);
     const look = instancedBufferAttribute(this.aTable);
-    const lit = look.x, glow = look.y, focus = look.z;
+    const lit = look.x, glow = look.y, focus = look.z, top$ = look.w;
     const top = new THREE.CylinderGeometry(1, 1, 0.05, 48); top.translate(0, 0.74, 0);
     const stem = new THREE.CylinderGeometry(0.05, 0.05, 0.7, 12); stem.translate(0, 0.37, 0);
     const foot = new THREE.CylinderGeometry(0.28, 0.32, 0.03, 24); foot.translate(0, 0.015, 0);
-    const tmat = new THREE.MeshStandardNodeMaterial({ roughness: 0.3, metalness: 0.05 });
+    const tmat = new THREE.MeshStandardNodeMaterial({ metalness: 0.05 });
     // (a table that hasn't opened yet is the same wood, a shade darker: furniture waiting, not missing)
     tmat.colorNode = mix(vec3(0.3, 0.16, 0.09), vec3(0.42, 0.24, 0.13), smoothstep(0.6, 1.0, uv().y)).mul(mix(float(0.55), float(1), lit));
+    // (the stem and the foot are the same width under any top: undo the table's own scale for them)
+    const below = step(positionGeometry.y, 0.71), under = below.mul(float(1).sub(top$));
+    // (the top is polished; the foot isn't, or the cool light behind whoever the camera is on turns it white)
+    tmat.roughnessNode = mix(float(0.42), float(0.85), below);
+    tmat.positionNode = positionLocal.add(vec3(positionGeometry.x.mul(under), 0, positionGeometry.z.mul(under)));
     tmat.maskNode = inside;
     this.tables = new THREE.InstancedMesh(mergeGeometries([top, stem, foot]), tmat, HALL_TABLES);
     const seat = new THREE.BoxGeometry(0.36, 0.05, 0.36); seat.translate(0, 0.42, 0);
@@ -108,14 +126,19 @@ export class HallView {
     const legs = [[-0.15, -0.15], [0.15, -0.15], [-0.15, 0.15], [0.15, 0.15]].map(([x, z]) => { const g = new THREE.CylinderGeometry(0.018, 0.018, 0.42, 6); g.translate(x, 0.21, z); return g; });
     const cm = new THREE.MeshStandardNodeMaterial({ roughness: 0.6 });
     cm.colorNode = vec3(0.17, 0.13, 0.11).mul(mix(float(0.6), float(1), instancedBufferAttribute(this.aChair)));
+    cm.emissiveNode = bounced();
     cm.maskNode = inside;
     this.chairs = new THREE.InstancedMesh(mergeGeometries([seat, back, ...legs]), cm, HALL_CHAIRS);
     // the lamp: dark until the table opens; then warm, brighter with every comment, a touch brighter still with the floor
     const lmat = new THREE.MeshBasicNodeMaterial();
     // (the tower's own lamps burn at about 2.2: a quiet open table a little under that, a busy one a little over)
     const warmth = lit.mul(float(1.35).add(min(glow, float(2.0)).mul(0.45))).add(focus.mul(0.3));
-    lmat.colorNode = mix(vec3(0.05, 0.045, 0.04), vec3(1.0, 0.7, 0.4).mul(warmth.add(sin(uTime.mul(2.0)).mul(0.02))), smoothstep(0.0, 0.08, lit));
-    lmat.maskNode = inside;
+    // (paper round a bulb: white-hot low down where the bulb is, deeper and dimmer to the top and round the sides. All one
+    // brightness, it was a white triangle)
+    const up = positionGeometry.y.sub(LAMP_Y - 0.1).div(0.2).clamp(0, 1), round_ = abs(normalView.z).mul(0.45).add(0.55);
+    const paper = mix(vec3(1.0, 0.72, 0.42), vec3(0.62, 0.27, 0.09), up.pow(0.8)).mul(round_);
+    lmat.colorNode = mix(vec3(0.05, 0.045, 0.04), paper.mul(warmth.add(sin(uTime.mul(2.0)).mul(0.02))), smoothstep(0.0, 0.08, lit));
+    lmat.maskNode = inside.and(lit.greaterThan(0.01));
     const shade = new THREE.ConeGeometry(0.24, 0.2, 24, 1, true); shade.translate(0, LAMP_Y, 0);
     const bulb = new THREE.SphereGeometry(0.06, 12, 8); bulb.translate(0, LAMP_Y - 0.03, 0);
     this.lamps = new THREE.InstancedMesh(mergeGeometries([shade, bulb]), lmat, HALL_TABLES);
@@ -126,10 +149,16 @@ export class HallView {
     pmat.colorNode = vec3(1.0, 0.62, 0.3).mul(pool.mul(lit.mul(float(0.05).add(min(glow, float(2.5)).mul(0.11))).add(focus.mul(0.08))));
     pmat.maskNode = inside;
     this.pools = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), pmat, HALL_TABLES);
-    for (const im of [this.posts, this.tables, this.chairs, this.lamps, this.pools]) { im.frustumCulled = false; im.count = 0; }
-    this.pools.renderOrder = 1;
-    for (let i = 0; i < 3; i++) { const l = new THREE.PointLight(0xffc48a, 0, 9, 1.6); this.lights.push(l); this.group.add(l); }
-    this.fill = new THREE.HemisphereLight(0xffd7b0, 0x2a1c14, 0.5);
+    const smat = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false });
+    smat.colorNode = vec3(0.012, 0.01, 0.014);
+    smat.opacityNode = smoothstep(1.0, 0.4, uv().sub(0.5).length().mul(2)).mul(0.72);
+    smat.maskNode = inside;
+    this.shades = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), smat, HALL_TABLES + HALL_CHAIRS);
+    for (const im of [this.posts, this.tables, this.chairs, this.lamps, this.pools, this.shades]) im.count = 0;
+    this.pools.renderOrder = 1; this.shades.renderOrder = SHADE_ORDER;
+    for (let i = 0; i < 3; i++) this.lights.push(new THREE.PointLight(0xffd3a6, 0, 9, 1.6));
+    this.fill = new THREE.HemisphereLight(0xf3dfd0, 0x3a2a24, 0);
+    this.glow.add(...this.lights, this.fill);
     // the lift, in the glass (setLift puts it where the door is): a dark frame round a warm doorway that brightens as
     // someone comes in (uLift, as in the tower's own room), its chime the sign someone has walked in
     const frame = new THREE.Mesh(new THREE.BoxGeometry(1.25, 2.12, 0.1), new THREE.MeshStandardNodeMaterial({ color: 0x23201d, metalness: 0.7, roughness: 0.35 }));
@@ -140,7 +169,8 @@ export class HallView {
     (frame.material as THREE.MeshStandardNodeMaterial).maskNode = inside; glowMat.maskNode = inside;
     this.lift.add(frame, doorway);
     // (no cords: from above, the hall's worth of them crossed the whole picture; the lamps hang in the dark)
-    this.group.add(this.floorMesh, this.edge, this.ceil, this.posts, this.tables, this.chairs, this.lamps, this.pools, this.fill, this.lift);
+    this.group.add(this.floorMesh, this.edge, this.ceil, this.posts, this.tables, this.chairs, this.lamps, this.pools, this.shades, this.lift);
+    this.group.traverse((o) => { o.frustumCulled = false; });      // (all round you: there's nothing to gain)
     this.group.visible = false;
   }
 
@@ -155,32 +185,40 @@ export class HallView {
     // a high hall for a wide floor (a ceiling at a man's height over fifty metres of floor is a cellar), never lower
     // than the tower's own room
     this.height = Math.max(FLOOR_H * 0.93, Math.min(11, plan.R * 0.3));
-    this.group.position.y = roomY;
+    this.group.position.y = this.glow.position.y = roomY;
     this.ceil.position.y = this.height;
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
-    let chair = 0;
+    let chair = 0, shade = 0;
     const n = Math.min(HALL_TABLES, plan.tables.length);
+    const dark = (x: number, z: number, a: number, w: number, d: number) => { q.setFromAxisAngle(Y_AXIS, a); this.shades.setMatrixAt(shade++, m.compose(p.set(x, SHADE_Y - 0.002, z), q, s.set(w, 1, d))); };
     for (let k = 0; k < n; k++) {
       const t = plan.tables[k];
-      this.tables.setMatrixAt(k, m.compose(p.set(t.x, 0, t.z), q.identity(), s.set(t.r, 1, t.r)));
-      this.lamps.setMatrixAt(k, m.compose(p.set(t.x, 0, t.z), q.identity(), s.set(1, 1, 1)));
-      const pr = t.r + 2.2;
+      // (a high table stands at the elbow, with a little lamp on it instead of one over it)
+      this.tables.setMatrixAt(k, m.compose(p.set(t.x, 0, t.z), q.identity(), s.set(t.r, t.tall ? TALL_TOP / TABLE_TOP : 1, t.r)));
+      this.lamps.setMatrixAt(k, m.compose(p.set(t.x, t.tall ? TALL_TOP + 0.13 - LAMP_Y * 0.32 : 0, t.z), q.identity(), t.tall ? s.set(0.32, 0.32, 0.32) : s.set(1, 1, 1)));
+      const pr = t.tall ? 1.5 : t.r + 2.2;
       this.pools.setMatrixAt(k, m.compose(p.set(t.x, 0.025, t.z), q.identity(), s.set(pr * 2, 1, pr * 2)));
-      for (const st of t.seats) {
+      for (const st of t.tall ? [] : t.seats) {
         if (chair >= HALL_CHAIRS) break;
         q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), st.facing);
         // (the chair sits a little back from where its sitter's body is: the seat under them, the back behind)
         const bx = st.x - Math.sin(st.facing) * 0.02, bz = st.z - Math.cos(st.facing) * 0.02;
         this.chairs.setMatrixAt(chair, m.compose(p.set(bx, 0, bz), q, s.set(1, 1, 1)));
         this.chairOf[chair++] = k;
+        const away = Math.atan2(st.x - t.x, st.z - t.z);
+        dark(st.x + Math.sin(away) * 0.13, st.z + Math.cos(away) * 0.13, away, 0.62, 0.92);
       }
-      this.aTable.setXYZW(k, 0, 0, 0, 0);
+      const under = t.tall ? 0.8 : t.r * (LAMP_Y / (LAMP_Y - 0.74)) * 2;
+      dark(t.x, t.z, 0, under * 1.12, under * 1.12);
+      this.aTable.setXYZW(k, 0, 0, 0, t.r);
     }
     for (const im of [this.tables, this.lamps, this.pools]) { im.count = n; im.instanceMatrix.needsUpdate = true; }
     this.chairs.count = chair; this.chairs.instanceMatrix.needsUpdate = true;
+    this.shades.count = shade; this.shades.instanceMatrix.needsUpdate = true;
     (this.aChair.array as Float32Array).fill(0);
     this.aTable.needsUpdate = true; this.aChair.needsUpdate = true;
     this.postsAt = -1;
+    this.warm3.clear();                                  // (a new floor: the lights start dark, over nothing)
     this.group.visible = true;
   }
 
@@ -199,18 +237,22 @@ export class HallView {
     this.aChair.needsUpdate = true;
   }
 
-  /** the room's three warm lights over these tables (indices; fewer: the rest go dark), and how bright overall */
   /** how much of the room's light reaches the scene (0..1): faded in as we fly up to the glass, as the tower's room is */
   presence = 0;
-  light(plan: Plan, which: number[], k: number) {
-    k *= this.presence;
-    this.lights.forEach((l, i) => {
-      const t = plan.tables[which[i] ?? -1];
-      if (!t) { l.intensity = 0; return; }
-      l.position.set(t.x, LAMP_Y + 0.2, t.z);
-      l.intensity = 9 * k;
+  private warm3 = new Shared(3);
+  /** The room's three warm lights, over the tables that need them most (indices, the first the most). `dt` Infinity: at
+   *  once (the camera is cutting). */
+  light(plan: Plan, want: readonly number[], dt: number) {
+    this.warm3.update(want, dt * 3.5, (i, k) => {
+      const t = plan.tables[k];
+      if (!t) return;
+      // (whoever stands at a high table has their back to the glass: their light hangs on the room's side of it)
+      const r = Math.hypot(t.x, t.z), at = t.tall && r > 1 ? 1 - 0.45 / r : 1;
+      this.lights[i].position.set(t.x * at, LAMP_Y + 0.2, t.z * at);
+      uBounce[i].value.set(t.x, this.group.position.y + (t.tall ? TALL_TOP : TABLE_TOP), t.z, 0);
     });
-    this.fill.intensity = 0.42 * k + 0.08;
+    this.lights.forEach((l, i) => { const k = this.presence * this.warm3.up[i]; l.intensity = 9 * k; uBounce[i].value.w = 0.3 * k; });
+    this.fill.intensity = 0.42 * this.presence + 0.08; uFill.value = this.fill.intensity / Math.PI;
   }
 
   /** The walls draw back from the tower's glass to the hall's own, over `dur` seconds (0: at once). */
@@ -258,14 +300,6 @@ export class HallView {
     this.posts.instanceMatrix.needsUpdate = true;
   }
 
-  /** the hall's materials on scraps, for the renderer to compile at start (so the first floor doesn't stall); take it away after */
-  warm(): THREE.Object3D {
-    const g = new THREE.Group(), geo = new THREE.PlaneGeometry(0.1, 0.1);
-    for (const im of [this.tables, this.chairs, this.lamps, this.pools, this.posts]) g.add(new THREE.InstancedMesh(geo, im.material as THREE.Material, 1));
-    g.add(new THREE.Mesh(geo, this.floorMesh.material as THREE.Material), new THREE.Mesh(geo, this.ceil.material as THREE.Material), new THREE.Mesh(geo, this.edge.material as THREE.Material));
-    return g;
-  }
-
-  hide() { this.group.visible = false; this.reveal = null; }
+  hide() { this.group.visible = false; this.reveal = null; for (const l of this.lights) l.intensity = 0; for (const b of uBounce) b.value.w = 0; this.fill.intensity = uFill.value = 0; }
   get posts$() { return this.postCount; }
 }

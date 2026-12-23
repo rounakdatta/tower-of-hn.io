@@ -6,15 +6,18 @@
 // wouldn't be had we gone straight there. Everything that moves in the scene's own time (fades, a lamp warming) eases
 // toward that state and settles on it.
 import * as THREE from 'three/webgpu';
-import { floorClock, tableAt, latest, uOf, RoomAt, type FloorClock, type TableNow } from './floortime.ts';
+import { floorClock, tableAt, latest, presentAt, uOf, RoomAt, type FloorClock, type TableNow } from './floortime.ts';
 import { planFloor, type Plan } from './building.ts';
 import type { HallView, TableLook } from './hallview.ts';
 import type { Audience } from './audience.ts';
 import type { Floor } from './sync.ts';
 import type { TableSpot } from './interior.ts';
+import { chat, silence, type Chat } from './chatter.ts';
 
 /** a crowd's ripple: someone this far from their table's middle comes in this much later (s per m), up to RIPPLE_MAX */
 const RIPPLE = 0.045, RIPPLE_MAX = 0.35;
+/** a quiet table this near the one being heard listens to it (m, middle to middle); one in conversation carries on */
+const EARSHOT = 8;
 
 export interface FloorState {
   t: number;
@@ -69,7 +72,7 @@ export class FloorMode {
     for (const t of plan.tables) { const w = world(t.x, t.z); t.x = w.x; t.z = w.z; for (const st of t.seats) { const q = world(st.x, st.z); st.x = q.x; st.z = q.z; st.facing += yaw; } }
     for (const p of plan.people) { const w = world(p.x, p.z); p.x = w.x; p.z = w.z; p.facing += yaw; }
     this.spots = plan.tables.map((t) => ({ index: t.index, table: floor.tables[t.index], pos: new THREE.Vector3(t.x, 0, t.z), radius: t.r, seats: [], bar: false }));
-    this.room = new RoomAt(clock);
+    this.room = new RoomAt(clock); this.company = new Uint16Array(clock.tables.length);
     // (reduced motion: everyone at once, a fade and no ripple)
     this.delays = Float32Array.from(plan.people, (p) => {
       const t = plan.tables[p.home];
@@ -77,6 +80,9 @@ export class FloorMode {
     });
     this.now = clock.tables.map(() => ({ open: false, turns: 0, last: -1, glow: 0, talking: false }));
     this.looks = clock.tables.map(() => ({ lit: 0, glow: 0, focus: 0 }));
+    this.chats = clock.tables.map(silence); this.places = clock.tables.map(() => []); this.lookIn = 0;
+    clock.people.forEach((p, i) => this.places[p.home]?.push(i));
+    this.audience.tables(clock.tables.length);
     this.hall.build(plan, roomY);
     return this.spots;
   }
@@ -113,7 +119,7 @@ export class FloorMode {
     const forward = t > this.t;
     this.t = t;
     let flips = 0, came = 0;
-    this.looked = room.move(t, (i, on) => { this.audience.presence(i, on, now, this.delays[i]); flips++; if (on && forward) came++; });
+    this.looked = room.move(t, (i, on) => { this.audience.presence(i, on, now, this.delays[i]); this.company[c.people[i].home] += on ? 1 : -1; flips++; if (on && forward) came++; });
     this.flipped = flips; this.arrived = came;
     for (let k = 0; k < c.tables.length; k++) tableAt(c, k, t, this.now[k]);
     this.said = latest(c, t);
@@ -121,30 +127,61 @@ export class FloorMode {
 
   /** Per frame: the tables ease toward the moment's (a lamp warms with its first comment, brightens with each one,
    *  cools as the table goes quiet), the light follows the liveliest, the walls draw back if they're moving. */
-  frame(now: number, dt: number) {
+  private lit: number[] = [];
+  /** each table's own conversation, whose places are at it, and when they're next looked in on */
+  private chats: Chat[] = [];
+  private places: number[][] = [];
+  private lookIn = 0;
+  private free = (i: number) => this.here(i) && !this.audience.isAway(i);
+  /** the tables the light is on: the one being heard first, then the liveliest others */
+  get liveliest(): readonly number[] { return this.lit; }
+  /** `heard`: the table being heard: yours, or the one whoever is speaking is at, to their last word (the floor's clock
+   *  has moved on to the next comment by then). -1, nobody speaking: the one the clock is at. `cut`: the camera is
+   *  cutting, so the lights do too */
+  frame(now: number, dt: number, heard = -1, cut = false) {
     const c = this.clock, plan = this.plan;
     if (!c || !plan) return;
     this.hall.update(now);
     const fast = 1 - Math.exp(-dt * 5), slow = 1 - Math.exp(-dt * 3);
-    const focusTable = this.said >= 0 ? c.comments[this.said].table : -1;
+    const first = heard >= 0 ? heard : this.said >= 0 ? c.comments[this.said].table : -1;
     for (let k = 0; k < this.looks.length; k++) {
       const l = this.looks[k], n = this.now[k];
       l.lit += ((n.open ? 1 : 0) - l.lit) * fast;
       l.glow += (n.glow - l.glow) * slow;
-      l.focus += ((k === focusTable ? 1 : 0) - l.focus) * fast;
+      l.focus += ((k === first ? 1 : 0) - l.focus) * fast;
       if (Math.abs(l.lit - (n.open ? 1 : 0)) < 0.002) l.lit = n.open ? 1 : 0;
     }
     this.hall.setTables(this.looks);
-    // the room's three warm lights, over the three liveliest tables now (ties: the floor's order)
-    let a = -1, b = -1, d = -1;
+    // the room's three warm lights: over the table being heard, whoever speaks is never in the dark; then the two
+    // liveliest others (ties: the floor's order)
+    let a = -1, b = -1;
     for (let k = 0; k < this.now.length; k++) {
       const g = this.now[k].glow;
-      if (!this.now[k].open) continue;
-      if (a < 0 || g > this.now[a].glow) { d = b; b = a; a = k; } else if (b < 0 || g > this.now[b].glow) { d = b; b = k; } else if (d < 0 || g > this.now[d].glow) d = k;
+      if (!this.now[k].open || k === first) continue;
+      if (a < 0 || g > this.now[a].glow) { b = a; a = k; } else if (b < 0 || g > this.now[b].glow) b = k;
     }
-    this.hall.light(plan, [a, b, d].filter((k) => k >= 0), 1);
+    this.lit.length = 0;
+    for (const k of [first, a, b]) if (k >= 0) this.lit.push(k);
+    // the other tables' own conversations move on (chatter.ts): ten times a second is plenty
+    if (now >= this.lookIn || cut) {
+      this.lookIn = now + 0.1;
+      const at = plan.tables[first];
+      for (let k = 0; k < this.chats.length; k++) {
+        const t = plan.tables[k], talking = this.chatting(k), listen = k === first || (!talking && !!at && Math.hypot(t.x - at.x, t.z - at.z) < EARSHOT);
+        if (chat(this.chats[k], now, this.places[k], this.free, talking, listen)) this.audience.chat(k, this.chats[k]);
+      }
+    }
+    this.hall.light(plan, this.lit, cut ? Infinity : dt);
   }
 
+  /** how many are in the room, of those whose place is at each table */
+  private company = new Uint16Array(0);
+  /** how many are in the room */
+  get people() { return this.clock ? presentAt(this.clock, this.t) : 0; }
+  /** are people talking at table k (two or more in the room, and someone wrote there not long ago)? */
+  chatting(k: number) { return !!this.now[k]?.talking && this.company[k] > 1; }
+  /** every table's own conversation (for checks) */
+  get talk(): readonly Chat[] { return this.chats; }
   /** is person i in the room at the moment shown */
   here(i: number) { return !!this.room && this.room.here[i] === 1; }
   /** the floor at the moment shown, as the line's card and a screen reader say it */

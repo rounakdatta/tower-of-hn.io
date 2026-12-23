@@ -1,83 +1,84 @@
-// People: soft vinyl-toy characters, one per HN user, assembled from their name.
-// Faces are drawn per pixel by the shader from a few numbers (eyes, lids, brows,
-// mouth open/shape/smile), so a face costs nothing and reads at any distance.
-// Every body part is one instanced draw; per-frame CPU work only touches people
-// who are speaking or reacting.
+// The people who act: whoever is speaking, whoever is at the table with them, anyone on their way across the room. Each is
+// a list of numbers (a face, a head, two hands, how far out of their chair they are) that eases toward what the performer
+// asks for; pose.ts makes a body of them, figure.ts draws it. Everyone else in the hall is the audience (audience.ts),
+// drawn by the same shaders from the same looks. Per-frame CPU work only touches people who are doing something.
 import * as THREE from 'three/webgpu';
-import {
-  instancedBufferAttribute, normalLocal, positionLocal, vec2, vec3, float, mix, smoothstep, length, min, max, clamp,
-  step, fract, abs, sin, mx_noise_float, instanceIndex, output, dot, vec4, textureLoad, ivec2, int, varying,
-} from 'three/tsl';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { rngFor, pick, SKIN, OUTFIT, HAIR, hash32 } from './util.ts';
-import { uTime, R, ROOM } from './world.ts';
-import { faceColor } from './face.ts';
+import { attribute, int, ivec2, textureLoad, texture, float, vec3 } from 'three/tsl';
+import { hash32 } from './util.ts';
+import { R, ROOM } from './world.ts';
+import { bodyGeo, headGeo, hairGeo, shadeGeo, bodyMaterial, headMaterial, hairMaterial, shadeMaterial, lookOf, writeLook, LOOK, type Look, type N, type Person as Drawn } from './figure.ts';
+import { BONES, BONE, SEAT_LIFT, paceOf, restInto, restsOf, shifted, solve, stance } from './pose.ts';
+export { lookOf, type Look } from './figure.ts';
+/** how much of a smile someone has when nothing's going on (audience.ts says the same in the shader) */
+export const restingSmile = (phase: number) => 0.08 + phase * 0.22;
 
 export const MAX_PEOPLE = 220;
 /** past this many slots, someone stepping in takes the slot of someone who stepped back out (CROWD_V2) */
 const SLOTS_SOFT = 72;
-const HAIR_STYLES = 6;             // 0 bald (no mesh) .. 5
-
-export interface Look {
-  skin: THREE.Color; outfit: THREE.Color; hair: THREE.Color; style: number; glasses: boolean; beard: boolean;
-  height: number; width: number; eye: number; gap: number; brow: number; mouth: number; phase: number; hood: boolean;
-}
-
-export function lookOf(name: string): Look {
-  const r = rngFor(name);
-  const style = Math.floor(r() * HAIR_STYLES);
-  return {
-    skin: new THREE.Color(pick(r, SKIN)), outfit: new THREE.Color(pick(r, OUTFIT)),
-    hair: new THREE.Color(r() < 0.06 ? pick(r, ['#3a2a4f', '#2b5e63', '#7a2f3a']) : pick(r, HAIR.slice(0, 9))),
-    style, glasses: r() < 0.36, beard: r() < 0.15,
-    height: 0.93 + r() * 0.14, width: 0.9 + r() * 0.22,
-    eye: 0.86 + r() * 0.34, gap: 0.86 + r() * 0.26, brow: 0.8 + r() * 0.6, mouth: 0.85 + r() * 0.35, phase: r(),
-    hood: r() < 0.32,                // appended last: never reshuffle existing looks
-  };
-}
 
 export interface Pose {
   pos: THREE.Vector3; facing: number; seated: boolean;
 }
 
-/** Live expression of one person, eased toward targets every frame. */
-export interface Expr {
-  open: number; shape: number; brow: number; smile: number; lid: number;                // face
-  /** inner brow ends: + up (worried, sad), - down (cross); one brow raised (+ left, - right); a smirk (+ left up) */
-  browIn: number; browAsym: number; smileAsym: number;
-  /** eyes that close into smiling arcs; upper lids slanted in anger; faster blinking (nerves) */
-  happy: number; lidTilt: number; blinkRate: number;
-  /** cheeks; teeth in an open mouth (a grin, a snarl); a face going red */
-  blush: number; teeth: number; flush: number;
-  yaw: number; nod: number; tilt: number;                                                // head
-  lean: number; turn: number; stand: number; bounce: number;                             // body
-  gaze: number; gazeY: number;                                                           // eyes (-1..1)
-  armL: number; armR: number; spreadL: number; spreadR: number; aimR: number;           // arms
-}
-export const NEUTRAL: Expr = {
-  open: 0, shape: 0, brow: 0, smile: 0.15, lid: 1, browIn: 0, browAsym: 0, smileAsym: 0, happy: 0, lidTilt: 0, blinkRate: 0, blush: 0, teeth: 0, flush: 0,
-  yaw: 0, nod: 0, tilt: 0, lean: 0, turn: 0, stand: 0, bounce: 0, gaze: 0, gazeY: 0, armL: 0, armR: 0, spreadL: 0, spreadR: 0, aimR: 0,
-};
-const STAND_TALL = 2.5;           // a standing body vs a seated one (the chair hides the legs)
+/** Everything someone does, as numbers, and how each follows its target: how fast (per second), and whether it has
+ *  weight (a head, a hand: it speeds up and slows down) or just goes (an eyelid, a lip). */
+const EASE = {
+  // the mouth (say.ts already moves it as a mouth moves): how open; wide or round; lips pressed; teeth on the lip or tongue
+  // up; how far the jaw has dropped
+  open: [48, 0], wide: [42, 0], press: [48, 0], bite: [48, 0], jaw: [22, 0],
+  // the eyes: the upper lid (1 at rest), the lower one raised, the upper ones slanted in anger, closed into smiling arcs, a
+  // blink (0..1), how much more often than usual they blink, where they look (-1..1)
+  lid: [7, 0], low: [8, 0], lidTilt: [5, 0], happy: [9, 0], shut: [120, 0], blinkRate: [120, 0], gaze: [28, 0], gazeY: [28, 0],
+  // brows (both; one of them: + left; inner ends up in worry, down when cross), the corners of the mouth, one corner (+ left)
+  brow: [13, 0], browAsym: [9, 0], browIn: [6, 0], smile: [6, 0], smileAsym: [6, 0], teeth: [10, 0], blush: [3, 0], flush: [2.5, 0],
+  // the head, then the body: turned from the feet, out of the chair, shaken by a laugh, shoulders up
+  yaw: [8.5, 1], nod: [14, 1], tilt: [6.5, 1], lean: [5.5, 1], turn: [6, 1], stand: [8, 1], bounce: [9, 0], shrug: [9, 1],
+  // each hand: how much it's doing something (0: at rest), where the wrist is (from the middle of the head, the way the
+  // shoulders face), and which way the palm faces
+  holdL: [9, 1], lx: [12, 1], ly: [12, 1], lz: [12, 1], lpx: [12, 1], lpy: [12, 1], lpz: [12, 1],
+  holdR: [9, 1], rx: [12, 1], ry: [12, 1], rz: [12, 1], rpx: [12, 1], rpy: [12, 1], rpz: [12, 1],
+} as const satisfies Record<string, readonly [rate: number, weight: 0 | 1]>;
+type Field = keyof typeof EASE;
+const FIELDS = Object.keys(EASE) as Field[], NF = FIELDS.length, RATE = FIELDS.map((f) => EASE[f][0] as number), HEAVY = FIELDS.map((f) => EASE[f][1] === 1), STAND_F = FIELDS.indexOf('stand');
+/** Live expression of one person. The numbers live in one typed array (a plain object's fractions get re-boxed on every
+ *  write in V8, which made garbage every frame), with names on them. */
+export type Expr = { [K in Field]: number } & { readonly v: Float64Array };
+class Numbers { readonly v = new Float64Array(NF); }
+FIELDS.forEach((f, k) => Object.defineProperty(Numbers.prototype, f, { get(this: Numbers) { return this.v[k]; }, set(this: Numbers, x: number) { this.v[k] = x; } }));
+export const expr = (o: Partial<Record<Field, number>> = {}): Expr => Object.assign(new Numbers() as unknown as Expr, NEUTRAL_AT, o);
+const NEUTRAL_AT: Partial<Record<Field, number>> = { lid: 1, smile: 0.15 };
+export const NEUTRAL: Expr = expr();
+const HANDS = FIELDS.indexOf('holdL');
+/** Everything a person was asked to do, taken back: a calm listener, hands at rest (where a hand was stays as it is: it
+ *  goes back to its rest from there). */
+export function relax(t: Expr) { const v = t.v, n = NEUTRAL.v; for (let k = 0; k < HANDS; k++) v[k] = n[k]; t.holdL = t.holdR = 0; }
+/** both hands hanging at their sides, as a walker's do */
+const AT_SIDES = { lx: -0.215, ly: -0.765, lz: 0.02, lpx: 1, lpy: 0, lpz: 0, rx: 0.215, ry: -0.765, rz: 0.02, rpx: -1, rpy: 0, rpz: 0 };
 
 /** Someone on their way across the room: the points ahead of them, and what to do on arrival. Their numbers that
  *  change every frame live in `n` (a Float64Array: plain object fields holding fractions get re-boxed on every write
- *  in V8, which made garbage each frame): pace (eased: people speed up and slow down), stride, progress toward the
+ *  in V8, which made garbage each frame): pace (eased: people speed up and slow down), progress toward the
  *  next point (to notice a blocked way), where this frame's step started (NaN: not stepping), and which way round
  *  things they go (1: the other way, after being held up). */
 interface Walk { path: THREE.Vector3[]; speed: number; face: number; onArrive?: () => void; n: Float64Array }
-const W_V = 0, W_STRIDE = 1, W_BEST = 2, W_STUCK = 3, W_X0 = 4, W_Z0 = 5, W_SIDE = 6;
+const W_V = 0, W_BEST = 1, W_STUCK = 2, W_X0 = 3, W_Z0 = 4, W_SIDE = 5;
 interface Person {
-  name: string; look: Look; pose: Pose; parts: { hair: number; glasses: number; beard: number; hood: number }; expr: Expr; target: Expr; walk?: Walk; fade?: number;
+  name: string; look: Look; pose: Pose; expr: Expr; target: Expr; walk?: Walk;
+  /** how fast each number with weight is changing */
+  speed: Float64Array;
+  /** how far round a step they are (radians), and how long the step is (m; 0: standing still) */
+  gait: Float64Array;
+  /** the poses they rest in (pose.ts) */
+  rests: number[];
   /** a standing person stepped aside to let someone squeeze past (room space, metres); it eases back to nothing */
   shove?: { x: number; z: number };
-  /** not in the room just now (CROWD_V2: back at their place in the audience, drawn there): drawn as nothing, in nobody's
+  /** not in the room just now (CROWD_V2: back at their place in the audience, drawn there): not drawn, in nobody's
    *  way, their slot kept for when they come forward again */
   hidden?: boolean;
 }
 
 /** How far each hair style reaches from the head's centre, sideways (the head itself is 0.2 m): what a head needs. */
-const HEAD_ROOM = [0.2, 0.215, 0.216, 0.215, 0.23, 0.245];
+const HEAD_ROOM = [0.2, 0.215, 0.22, 0.215, 0.23, 0.245];
 const headRoom = (p: Person) => HEAD_ROOM[p.look.style] ?? 0.215;
 /** How much of the floor someone's body takes (a disc): their shoulders, and a chair behind them if they're seated. */
 const bodyRoom = (p: Person) => 0.215 * p.look.width + (p.pose.seated ? 0.06 : 0);
@@ -90,83 +91,30 @@ const len = (x: number, z: number) => Math.sqrt(x * x + z * z);
 const S_X = 0, S_Z = 1, S_ME = 2, S_WX = 3, S_WZ = 4, S_VX = 5, S_VZ = 6, S_EASE = 7, S_SIDE = 8;   // a walker's steering, in Crowd.sv
 const len3 = (x: number, y: number, z: number) => Math.sqrt(x * x + y * y + z * z);
 
-function headGeo() { return new THREE.SphereGeometry(0.2, 28, 18); }
-
-/**
- * Skin has a shoulder, like film: brightness above a knee rolls off instead of clipping. A face close under a
- * table lamp (someone standing up) stays a face; faces in ordinary light never reach the knee.
- */
-function skinRolloff() {
-  // measured: lit faces at a table sit at 0.25–0.5 (linear luminance); standing under a lamp doubles that
-  const c = output.rgb, l = dot(c, vec3(0.2126, 0.7152, 0.0722)).max(1e-4);
-  const over = l.sub(0.45).max(0);
-  const rolled = over.div(over.mul(3).add(1)).add(min(l, 0.45));
-  return vec4(c.mul(rolled.div(l)), output.a);
-}
-
-function hairGeos(): THREE.BufferGeometry[] {
-  const cap = (r: number, theta: number) => new THREE.SphereGeometry(r, 24, 12, 0, Math.PI * 2, 0, theta);
-  const short = cap(0.213, 1.12);
-  const long = mergeGeometries([cap(0.214, 1.3), (() => { const g = new THREE.CylinderGeometry(0.2, 0.17, 0.3, 24, 1, true, Math.PI * 0.62, Math.PI * 0.76); g.translate(0, -0.12, 0); return g; })()]);
-  const bun = mergeGeometries([cap(0.213, 1.12), (() => { const g = new THREE.SphereGeometry(0.085, 12, 8); g.translate(0, 0.17, -0.12); return g; })()]);
-  const beanie = mergeGeometries([cap(0.222, 1.05), (() => { const g = new THREE.TorusGeometry(0.2, 0.028, 8, 24); g.rotateX(Math.PI / 2); g.translate(0, 0.095, 0); return g; })(),
-    (() => { const g = new THREE.SphereGeometry(0.045, 8, 6); g.translate(0, 0.235, 0); return g; })()]);
-  // curly: a closed, round volume set up and back, so its front edge sits above the brows (eyes always show)
-  const curly = (() => { const g = new THREE.SphereGeometry(0.25, 22, 14); g.translate(0, 0.095, -0.07); return g; })();
-  const placeholder = new THREE.BoxGeometry(0.001, 0.001, 0.001);
-  return [placeholder, short, long, bun, beanie, curly];
-}
-
-function glassesGeo() {
-  const ring = (x: number) => { const g = new THREE.TorusGeometry(0.052, 0.009, 6, 16); g.translate(x, 0.035, 0.192); return g; };
-  const bridge = new THREE.CylinderGeometry(0.006, 0.006, 0.05, 6); bridge.rotateZ(Math.PI / 2); bridge.translate(0, 0.045, 0.2);
-  return mergeGeometries([ring(-0.062), ring(0.062), bridge]);
-}
-
-function beardGeo() {
-  const g = new THREE.SphereGeometry(0.207, 24, 12, Math.PI * 0.05, Math.PI * 0.9, Math.PI * 0.52, Math.PI * 0.4);
-  g.rotateY(-Math.PI / 2 + Math.PI * 0.5);
-  return g;
-}
-
-function torsoGeo() {
-  const pts = [[0, 0], [0.15, 0], [0.205, 0.07], [0.215, 0.2], [0.205, 0.34], [0.18, 0.44], [0.12, 0.51], [0.05, 0.535], [0, 0.54]]
-    .map(([x, y]) => new THREE.Vector2(x, y));
-  return new THREE.LatheGeometry(pts, 24);
-}
-
-function armGeo() {
-  const g = new THREE.CapsuleGeometry(0.046, 0.22, 4, 10);
-  g.translate(0, -0.155, 0);        // pivot at the shoulder
-  return g;
-}
+/** a row of the actors' texture: every bone (two texels each), where they stand and which way they face, the face (five) */
+const T_PLACE = BONES * 2, T_FACE = T_PLACE + 1, TEXELS = T_FACE + 5;
+/** radians of nod for 1 of `nod` */
+const NOD = 0.35;
+/** closer than this someone is drawn in full (m) */
+const NEAR = 5;
+/** shadows on the floor go down after the floor and its pools of light, before anything else see-through */
+export const SHADE_ORDER = 2;
+const blank = () => new THREE.DataTexture(new Float32Array(4), 1, 1, THREE.RGBAFormat, THREE.FloatType);
 
 export class Crowd {
   group = new THREE.Group();
   people: Person[] = [];
-  private bodies: THREE.InstancedMesh;
-  private heads: THREE.InstancedMesh;
-  private arms: THREE.InstancedMesh;
-  private hair: THREE.InstancedMesh[] = [];
-  private glasses: THREE.InstancedMesh;
-  private beards: THREE.InstancedMesh;
-  private hands: THREE.InstancedMesh;
-  private hoods: THREE.InstancedMesh;
-  // what a face is doing, a row of four RGBA texels per person, read by instance index: as many channels as a face
-  // needs, without spending WebGPU's eight vertex buffers (see writeExpr for the layout)
-  private exprData = new Float32Array(MAX_PEOPLE * 16);
-  private exprTex = new THREE.DataTexture(this.exprData, 4, MAX_PEOPLE, THREE.RGBAFormat, THREE.FloatType);
-  /** static: eye size, eye gap, brow thickness, mouth width */
-  private aFace = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PEOPLE * 4), 4);
-  // packed to stay under WebGPU's 8 vertex buffers: skin rgb, hair rgb + phase (+2 if bearded)
-  private aSkinL = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PEOPLE * 4), 4);
-  private aHairP = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PEOPLE * 4), 4);
-  private m = new THREE.Matrix4();
-  private q = new THREE.Quaternion();
-  private e = new THREE.Euler();
+  /** prefers-reduced-motion: nobody shifts about for the sake of it */
+  calm = false;
+  /** what's drawn, a row per person: the pose and the face (TEXELS), and the look (LOOK) */
+  private act = new Float32Array(0);
+  private who = new Float32Array(0);
+  private rows = 0;
+  private readonly u = { act: texture(blank()), who: texture(blank()) };
+  /** per level of detail: a body, a head, a head of hair, and which rows they're drawn for */
+  private lods: { meshes: THREE.Mesh[]; pid: THREE.InstancedBufferAttribute; tris: number }[] = [];
+  private s = stance();
   private v = new THREE.Vector3();
-  private s = new THREE.Vector3();
-  private hand = new THREE.Vector3();
   active = new Set<number>();          // people whose transforms update every frame
   /** standing people stepped aside for a passer-by, easing back (placed every frame until they're home) */
   private shoved = new Set<number>();
@@ -215,205 +163,150 @@ export class Crowd {
   }
 
   constructor() {
-    // bodies: a soft lathe torso, outfit-coloured, gently breathing
-    const bgeo = torsoGeo();
-    const bmat = new THREE.MeshStandardNodeMaterial({ roughness: 0.62, metalness: 0.0 });
-    const breathe = sin(uTime.mul(1.6).add(fract(instancedBufferAttribute(this.aHairP).w).mul(6.28))).mul(0.008);
-    bmat.positionNode = positionLocal.mul(vec3(float(1).add(breathe), float(1).add(breathe.mul(0.6)), float(1).add(breathe)));
-    bmat.colorNode = mix(vec3(1).mul(0.72), vec3(1), smoothstep(0.0, 0.3, positionLocal.y));   // multiplied by instance colour
-    this.bodies = new THREE.InstancedMesh(bgeo, bmat, MAX_PEOPLE);
-    this.bodies.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PEOPLE * 3), 3);
+    const person = () => this.drawn(), body = bodyMaterial(person), head = headMaterial(person), hair = hairMaterial(person), shade = shadeMaterial(person);
+    for (const lod of [0, 1] as const) {
+      const pid = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PEOPLE), 1).setUsage(THREE.DynamicDrawUsage) as THREE.InstancedBufferAttribute;
+      const meshes = ([[bodyGeo(lod), body], [headGeo(lod), head], [hairGeo(lod), hair], [shadeGeo(), shade]] as const).map(([g, m]) => {
+        const ig = new THREE.InstancedBufferGeometry().copy(g as THREE.InstancedBufferGeometry), o = new THREE.Mesh(ig, m);
+        ig.setAttribute('pid', pid); ig.instanceCount = 0;
+        o.frustumCulled = false; o.renderOrder = m === shade ? SHADE_ORDER : 0; this.group.add(o);
+        return o;
+      });
+      this.lods.push({ meshes, pid, tris: meshes.reduce((n, m) => n + m.geometry.index!.count / 3, 0) });
+    }
+    this.grow(32);
+  }
 
-    // heads: the face lives here
-    const hgeo = headGeo();
-    const hmat = new THREE.MeshStandardNodeMaterial({ roughness: 0.6, metalness: 0.0 });   // satin vinyl: a soft sheen, never a white blowout under a lamp
-    hmat.colorNode = this.faceNode();
-    hmat.outputNode = skinRolloff();
-    this.heads = new THREE.InstancedMesh(hgeo, hmat, MAX_PEOPLE);
-
-    const amat = new THREE.MeshStandardNodeMaterial({ roughness: 0.65 });
-    this.arms = new THREE.InstancedMesh(armGeo(), amat, MAX_PEOPLE * 2);
-    this.arms.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PEOPLE * 6), 3);
-
-    const hairMat = new THREE.MeshStandardNodeMaterial({ roughness: 0.75 });
-    hairMat.positionNode = positionLocal.add(normalLocal.mul(mx_noise_float(positionLocal.mul(17).add(float(instanceIndex).mul(3.7))).mul(0.016)));
-    hairGeos().forEach((g) => {
-      const im = new THREE.InstancedMesh(g, hairMat, MAX_PEOPLE);
-      im.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PEOPLE * 3), 3);
-      im.count = 0;
-      this.hair.push(im);
-    });
-    this.glasses = new THREE.InstancedMesh(glassesGeo(), new THREE.MeshStandardNodeMaterial({ color: 0x14161c, roughness: 0.3, metalness: 0.6 }), MAX_PEOPLE);
-    this.beards = new THREE.InstancedMesh(beardGeo(), hairMat, MAX_PEOPLE);
-    this.beards.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PEOPLE * 3), 3);
-    const handMat = new THREE.MeshStandardNodeMaterial({ roughness: 0.5 });
-    handMat.outputNode = skinRolloff();
-    this.hands = new THREE.InstancedMesh(new THREE.SphereGeometry(0.052, 10, 7), handMat, MAX_PEOPLE * 2);
-    this.hands.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PEOPLE * 6), 3);
-    const hoodGeo = new THREE.TorusGeometry(0.135, 0.055, 8, 18, Math.PI);
-    hoodGeo.rotateX(-Math.PI / 2);
-    this.hoods = new THREE.InstancedMesh(hoodGeo, new THREE.MeshStandardNodeMaterial({ roughness: 0.75 }), MAX_PEOPLE);
-    this.hoods.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PEOPLE * 3), 3);
-    for (const im of [this.bodies, this.heads, this.arms, this.glasses, this.beards, this.hands, this.hoods, ...this.hair]) {
-      im.frustumCulled = false;
-      im.count = 0;
-      this.group.add(im);
+  /** Room in the textures for this many people (they grow by half again, and never shrink) */
+  private grow(n: number) {
+    if (n <= this.rows) return;
+    this.rows = Math.min(MAX_PEOPLE, Math.max(n, Math.ceil(this.rows * 1.5)));
+    const act = new Float32Array(this.rows * TEXELS * 4), who = new Float32Array(this.rows * LOOK * 4);
+    act.set(this.act); who.set(this.who);
+    this.act = act; this.who = who;
+    for (const [node, data, w] of [[this.u.act, act, TEXELS], [this.u.who, who, LOOK]] as const) {
+      const old = node.value, t = new THREE.DataTexture(data, w, this.rows, THREE.RGBAFormat, THREE.FloatType);
+      t.needsUpdate = true; node.value = t; old.dispose();
     }
   }
 
-  /**
-   * The face, per pixel: skin, cheeks, eyes with a highlight that blink, squint into smiling arcs or narrow under
-   * slanted lids; brows that rise, knit, worry or arch one at a time; a mouth that forms vowels, smiles, smirks
-   * and shows its teeth; and a flush when someone gets heated. Faces are small on a toy's round head, so every
-   * shape is drawn bold enough to read from across the table.
-   */
-  private faceNode() {
-    const hairP = instancedBufferAttribute(this.aHairP);
-    const row = (k: number) => varying(textureLoad(this.exprTex, ivec2(int(k), int(instanceIndex))));
-    return faceColor({ n: normalLocal, face: instancedBufferAttribute(this.aFace), skin: instancedBufferAttribute(this.aSkinL).xyz, hair: hairP.xyz,
-      phase: fract(hairP.w), beard: step(1.5, hairP.w), e0: row(0), e1: row(1), e2: row(2), e3: row(3) });
+  /** what the shaders draw someone from: their row of each texture */
+  private drawn(): Drawn {
+    const pid = int(attribute('pid', 'float')), at = (k: N): N => textureLoad(this.u.act, ivec2(k, pid)), look = (k: number): N => textureLoad(this.u.who, ivec2(int(k), pid));
+    const place = at(int(T_PLACE)), ca = place.w.cos(), sa = place.w.sin(), width = look(2).w;
+    const bone = (k: N) => { const p = at(k.mul(2)) as N; return { p: p.xyz, w: p.w, q: at(k.mul(2).add(1)) }; };
+    const spin = (v: N): N => vec3(v.x.mul(ca).add(v.z.mul(sa)), v.y, v.z.mul(ca).sub(v.x.mul(sa))), face = [0, 1, 2, 3, 4].map((k) => at(int(T_FACE + k)));
+    return { look, bone, head: bone(int(BONE.head)), at: (p, wide = true) => spin(wide ? p.mul(vec3(width, 1, width)) : p).add(place.xyz), way: spin, see: float(1), face, jaw: face[4].z };
   }
+
+  private newcomer(name: string, pose: Pose): Person {
+    const look = lookOf(name);
+    return { name, look, pose, expr: expr(), target: expr(), speed: new Float64Array(NF), gait: new Float64Array(2), rests: restsOf(look.phase) };
+  }
+  /** person i's look, into their row */
+  private dress(i: number) { writeLook(this.who, i * LOOK * 4, this.people[i].look); this.u.who.value.needsUpdate = true; }
 
   /** Replace everyone on the floor. */
   set(people: { name: string; pose: Pose }[]) {
-    this.people = [];
-    this.active.clear();
-    const hairCount = new Array(HAIR_STYLES).fill(0);
-    let g = 0, bd = 0, hd = 0;
-    const n = Math.min(people.length, MAX_PEOPLE);
-    for (let i = 0; i < n; i++) {
-      const { name, pose } = people[i];
-      const look = lookOf(name);
-      const neutral: Expr = { ...NEUTRAL };
-      const parts = { hair: look.style > 0 ? hairCount[look.style]++ : -1, glasses: look.glasses ? g++ : -1, beard: -1, hood: look.hood ? hd++ : -1 };
-      this.people.push({ name, look, pose, parts, expr: { ...neutral }, target: { ...neutral } });
-      this.shoved.delete(i);
-      (this.bodies.instanceColor!.array as Float32Array).set([look.outfit.r, look.outfit.g, look.outfit.b], i * 3);
-      for (const k of [0, 1]) {
-        (this.arms.instanceColor!.array as Float32Array).set([look.outfit.r * 0.9, look.outfit.g * 0.9, look.outfit.b * 0.9], (i * 2 + k) * 3);
-        (this.hands.instanceColor!.array as Float32Array).set([look.skin.r, look.skin.g, look.skin.b], (i * 2 + k) * 3);
-      }
-      if (parts.hood >= 0) (this.hoods.instanceColor!.array as Float32Array).set([look.outfit.r * 0.82, look.outfit.g * 0.82, look.outfit.b * 0.82], parts.hood * 3);
-      (this.aSkinL.array as Float32Array).set([look.skin.r, look.skin.g, look.skin.b, 1], i * 4);
-      (this.aHairP.array as Float32Array).set([look.hair.r, look.hair.g, look.hair.b, look.phase + (look.beard ? 2 : 0)], i * 4);
-      (this.aFace.array as Float32Array).set([look.eye, look.gap, look.brow, look.mouth], i * 4);
-      if (parts.hair >= 0) (this.hair[look.style].instanceColor!.array as Float32Array).set([look.hair.r, look.hair.g, look.hair.b], parts.hair * 3);
-      if (parts.beard >= 0) (this.beards.instanceColor!.array as Float32Array).set([look.hair.r, look.hair.g, look.hair.b], parts.beard * 3);
-      this.writeExpr(i);
-      this.place(i);
-    }
+    this.active.clear(); this.shoved.clear();
+    this.people = people.slice(0, MAX_PEOPLE).map(({ name, pose }) => this.newcomer(name, pose));
+    this.grow(this.people.length);
     this.byName = new Map(this.people.map((p, k) => [p.name, k]));
-    this.bodies.count = this.heads.count = n;
-    this.arms.count = n * 2;
-    this.hair.forEach((im, s) => (im.count = hairCount[s]));
-    this.glasses.count = g; this.beards.count = bd; this.hoods.count = hd; this.hands.count = n * 2;
-    for (const a of [this.aSkinL, this.aHairP, this.aFace]) a.needsUpdate = true;
-    this.exprTex.needsUpdate = true;
-    for (const im of [this.bodies, this.arms, this.beards, this.hands, this.hoods, ...this.hair]) im.instanceColor!.needsUpdate = true;
+    for (let i = 0; i < this.people.length; i++) { this.dress(i); this.place(i); }
     this.flush();
   }
 
-  /** Everyone who was performing goes back to a neutral, listening face (no frozen open mouths). */
-  /** Everyone (or just `only`) back to neutral, at once: walkers keep going. */
+  /** Everyone (or just `only`) back to a neutral, listening face, at once (no frozen open mouths): walkers keep going. */
   settle(only?: number[]) {
     const set = only ? new Set(only.filter((i) => this.active.has(i))) : this.active;
     for (const i of set) {
       const p = this.people[i];
       if (!p || p.walk) continue;                         // someone on their way somewhere keeps going
-      for (const x of [p.expr, p.target]) Object.assign(x, NEUTRAL);
-      this.writeExpr(i);
+      this.calmDown(p);
       this.place(i);
     }
-    this.exprTex.needsUpdate = true;
     this.flush();
     if (only) { for (const i of set) if (!this.people[i]?.walk) this.active.delete(i); }
     else this.active = new Set([...this.active].filter((i) => this.people[i]?.walk));
   }
+  private calmDown(p: Person) { p.expr.v.set(NEUTRAL.v); p.target.v.set(NEUTRAL.v); p.speed.fill(0); p.gait.fill(0); }
 
   private byName = new Map<string, number>();
   index(name: string) { const i = this.byName.get(name); return i === undefined || this.people[i].hidden ? -1 : i; }
 
   /** Someone steps into the room (CROWD_V2): their old slot if they had one, else a new one, else the slot of someone
-   *  long gone (hidden). Their index, or -1 if the room's crowd is full of people who are all here. */
-  show(name: string, pose: Pose): number {
+   *  long gone (hidden). Their index, or -1 if the room's crowd is full of people who are all here. `turned`: where their
+   *  head was turned as one of the audience (they take over from there). */
+  show(name: string, pose: Pose, turned?: { yaw: number; down: number }): number {
     let i = this.byName.get(name) ?? -1;
     if (i >= 0 && !this.people[i].hidden) return i;
-    if (i >= 0) {
-      const p = this.people[i];
-      p.hidden = false; p.pose = { ...pose, pos: pose.pos.clone() }; p.walk = undefined; p.shove = undefined;
-      Object.assign(p.expr, NEUTRAL); Object.assign(p.target, NEUTRAL);
-      this.writeExpr(i); this.place(i); this.exprTex.needsUpdate = true; this.flush();
-      return i;
+    if (i < 0) {
+      // a slot someone left (back in the audience) is reused before the crowd grows: the crowd stays the size of who is
+      // here, not of everyone who has ever spoken (an hour at a big table had grown it to 135 slots for 55 people)
+      if (this.people.length >= SLOTS_SOFT || this.people.length >= MAX_PEOPLE) i = this.people.findIndex((p) => p.hidden);
+      if (i < 0 && this.people.length >= MAX_PEOPLE) return -1;
+      if (i < 0) { i = this.people.length; this.grow(i + 1); this.active.add(i); } else this.byName.delete(this.people[i].name);
+      this.people[i] = this.newcomer(name, pose);
+      this.byName.set(name, i);
+      this.dress(i);
     }
-    // a slot someone left (back in the audience) is reused before the crowd grows: every slot is drawn, hidden or
-    // not (a hidden one as nothing, but its vertices still run), so the crowd stays the size of who is here, not
-    // of everyone who has ever spoken (an hour at a big table had grown it to 135 slots for 55 people)
-    i = this.people.length >= SLOTS_SOFT || this.people.length >= MAX_PEOPLE ? this.people.findIndex((p) => p.hidden) : -1;
-    if (i < 0 && this.people.length < MAX_PEOPLE) return this.add(name, { ...pose, pos: pose.pos.clone() });
-    if (i < 0) return -1;
-    this.recast(i, name);
-    // (recast brings them in where the slot's last owner was: hidden again, so the call below places them at `pose`)
-    this.people[i].hidden = true;
-    return this.show(name, pose);
+    const p = this.people[i];
+    p.hidden = false; p.pose = { ...pose, pos: pose.pos.clone() }; p.walk = undefined; p.shove = undefined;
+    this.calmDown(p);
+    if (turned) { p.expr.yaw = p.target.yaw = turned.yaw; p.expr.nod = p.target.nod = turned.down / NOD; p.expr.smile = restingSmile(p.look.phase); }
+    this.place(i); this.flush();
+    return i;
   }
-  /** Person i leaves the room for their place in the audience (drawn as nothing; their slot is kept). */
+  /** Person i leaves the room for their place in the audience (not drawn; their slot is kept). */
   hide(i: number) {
     const p = this.people[i];
     if (!p || p.hidden) return;
     p.hidden = true; p.walk = undefined; p.shove = undefined;
     this.active.delete(i); this.shoved.delete(i);
-    this.place(i); this.flush();
   }
   isHidden(i: number) { return !!this.people[i]?.hidden; }
   /** does `name` have a slot (here, or hidden: back in the audience)? */
   hasSlot(name: string) { return this.byName.has(name); }
-  /** triangles the crowd sends the GPU this frame (for checks) */
-  triangles() {
-    const tris = (m: THREE.InstancedMesh) => ((m.geometry.index ? m.geometry.index.count : m.geometry.attributes.position.count) / 3) * m.count;
-    return [this.bodies, this.heads, this.arms, this.glasses, this.beards, this.hands, this.hoods, ...this.hair].reduce((n, m) => n + tris(m), 0);
-  }
-  /**
-   * Someone new takes person i's place (a newcomer to a long conversation): every look is rebuilt (hair, glasses
-   * and hoods are shared instanced meshes), everyone else keeps their pose and expression.
-   */
+
+  /** Someone new takes person i's place (a newcomer to a long conversation), half-standing: they sit down into it (the
+   *  chair tucks in with them). Everyone else keeps their pose and expression. */
   recast(i: number, name: string) {
-    if (!this.people[i] || this.people[i].name === name) return;
-    const keep = this.people.map((p) => ({ name: p.name, pose: p.pose, expr: { ...p.expr }, target: { ...p.target }, shove: p.shove, hidden: p.hidden, walk: p.walk }));
-    // a newcomer to a seat arrives half-standing and sits down into it (the chair tucks in with them)
-    keep[i] = { name, pose: keep[i].pose, expr: { ...NEUTRAL, stand: keep[i].pose.seated ? 0.65 : 0 }, target: { ...NEUTRAL }, shove: undefined, hidden: false, walk: undefined };
-    const active = new Set(this.active), shoved = new Set(this.shoved);
-    this.set(keep.map(({ name, pose }) => ({ name, pose })));
-    this.people.forEach((p, k) => { Object.assign(p.expr, keep[k].expr); Object.assign(p.target, keep[k].target); p.shove = keep[k].shove; p.hidden = keep[k].hidden; p.walk = keep[k].walk; this.writeExpr(k); this.place(k); });
-    this.shoved = shoved;
-    this.active = active;
-    for (const a of [this.aSkinL, this.aHairP, this.aFace]) a.needsUpdate = true;
-    this.exprTex.needsUpdate = true;
-    this.flush();
+    const was = this.people[i];
+    if (!was || was.name === name) return;
+    const p = (this.people[i] = this.newcomer(name, was.pose));
+    if (was.pose.seated) p.expr.stand = 0.65;
+    this.byName.delete(was.name); this.byName.set(name, i);
+    this.dress(i); this.place(i); this.flush();
   }
 
   /** One more person on the floor (someone who just came in): everyone else keeps their place, pose, face and walk. */
   add(name: string, pose: Pose): number {
-    if (this.people.length >= MAX_PEOPLE) return -1;
-    const keep = this.people.map((p) => ({ expr: { ...p.expr }, target: { ...p.target }, walk: p.walk, shove: p.shove, hidden: p.hidden }));
-    const active = new Set(this.active), shoved = new Set(this.shoved);
-    this.set([...this.people.map((p) => ({ name: p.name, pose: p.pose })), { name, pose }]);
-    this.people.forEach((p, k) => {
-      if (k >= keep.length) return;
-      Object.assign(p.expr, keep[k].expr); Object.assign(p.target, keep[k].target); p.walk = keep[k].walk; p.shove = keep[k].shove; p.hidden = keep[k].hidden;
-      this.writeExpr(k); this.place(k);
-    });
-    this.active = active; this.shoved = shoved;
-    const i = this.people.length - 1;
-    this.active.add(i);
-    this.exprTex.needsUpdate = true;
-    this.flush();
+    const i = this.people.length;
+    if (i >= MAX_PEOPLE) return -1;
+    this.grow(i + 1);
+    this.people.push(this.newcomer(name, pose));
+    this.byName.set(name, i); this.active.add(i);
+    this.dress(i); this.place(i); this.flush();
     return i;
   }
 
-  /** the person under a ray (their head or body), or -1 */
+  /** The person under a ray (their head or body), or -1. */
   pick(ray: THREE.Raycaster) {
-    const hit = ray.intersectObjects([this.heads, this.bodies], false)[0];
-    return hit?.instanceId ?? -1;
+    const { origin: o, direction: d } = ray.ray, h = this.v2, y0 = this.group.position.y;
+    let best = -1, bestT = Infinity;
+    this.people.forEach((p, i) => {
+      if (p.hidden) return;
+      this.headPos(i, h);
+      // two balls, a head and a chest, and the rest of them down to the floor as an upright post
+      for (const [y, r] of [[h.y, 0.22], [h.y - 0.42, 0.24]] as const) {
+        const t = (h.x - o.x) * d.x + (y - o.y) * d.y + (h.z - o.z) * d.z;
+        if (t > 0 && t < bestT && Math.hypot(o.x + d.x * t - h.x, o.y + d.y * t - y, o.z + d.z * t - h.z) < r) { bestT = t; best = i; }
+      }
+      const px = p.pose.pos.x + (p.shove?.x ?? 0), pz = p.pose.pos.z + (p.shove?.z ?? 0), dd = d.x * d.x + d.z * d.z;
+      const t = dd > 1e-6 ? ((px - o.x) * d.x + (pz - o.z) * d.z) / dd : -1, y = o.y + d.y * t;
+      if (t > 0 && t < bestT && y > y0 && y < h.y - 0.3 && Math.hypot(o.x + d.x * t - px, o.z + d.z * t - pz) < 0.18) { bestT = t; best = i; }
+    });
+    return best;
   }
 
   /** stop updating someone every frame (they've eased back to rest) */
@@ -422,8 +315,7 @@ export class Crowd {
    *  and a standing one are usually far enough apart in height that their sideways positions never need working out. */
   private headY(i: number) {
     const p = this.people[i], st = p.pose.seated ? p.expr.stand : 1;
-    const lift = p.pose.seated ? 0.42 * (1 - st) : 0, tall = 1 + (STAND_TALL - 1) * st;
-    return this.group.position.y + p.pose.pos.y + lift + 0.54 * p.look.height * tall * Math.cos(p.expr.lean * 0.25) + 0.17;
+    return this.group.position.y + p.pose.pos.y + SEAT_LIFT * (1 - st) + 0.54 * p.look.height * (1 + 1.5 * st) * Math.cos(p.expr.lean * 0.25) + 0.17;
   }
 
   headPos(i: number, out = new THREE.Vector3()) {
@@ -431,12 +323,11 @@ export class Crowd {
     if (!p) return out.set(0, 0, 0);
     // seated people can stand: the chair steps back and the body rises (inlined, no garbage: this is asked a few
     // thousand times a frame while people walk and lean)
-    const st = p.pose.seated ? p.expr.stand : 1;
-    const lift = p.pose.seated ? 0.42 * (1 - st) : 0, tall = 1 + (STAND_TALL - 1) * st, back = p.pose.seated ? 0.06 * st : 0;
-    const yb = p.pose.facing + p.expr.turn, bodyH = 0.54 * p.look.height * tall, pitch = p.expr.lean * 0.25;
+    const st = p.pose.seated ? p.expr.stand : 1, back = p.pose.seated ? 0.06 * st : 0;
+    const yb = p.pose.facing + p.expr.turn, bodyH = 0.54 * p.look.height * (1 + 1.5 * st), pitch = p.expr.lean * 0.25;
     const off = Math.sin(pitch) * bodyH;
     return out.set(p.pose.pos.x + (p.shove?.x ?? 0) - Math.sin(p.pose.facing) * back + Math.sin(yb) * off,
-      this.group.position.y + p.pose.pos.y + lift + bodyH * Math.cos(pitch) + 0.17,
+      this.group.position.y + p.pose.pos.y + SEAT_LIFT * (1 - st) + bodyH * Math.cos(pitch) + 0.17,
       p.pose.pos.z + (p.shove?.z ?? 0) - Math.cos(p.pose.facing) * back + Math.cos(yb) * off);
   }
 
@@ -444,7 +335,7 @@ export class Crowd {
   pitchTo(i: number, t: THREE.Vector3) {
     const h = this.headPos(i, this.v2);
     const up = Math.atan2(t.y - h.y, len(t.x - h.x, t.z - h.z));
-    return Math.max(-1.3, Math.min(1.3, -up / 0.35));
+    return Math.max(-1.3, Math.min(1.3, -up / NOD));
   }
   private v2 = new THREE.Vector3();
 
@@ -457,70 +348,46 @@ export class Crowd {
 
   target(i: number) { return this.people[i]?.target; }
 
-  /** Place person i: body (turned, leaning, maybe standing), head, hair, glasses, arms and hands. */
+  /** Person i's row: every bone from where their head is and what their hands and feet are doing, and their face. */
   private place(i: number) {
-    const p = this.people[i], { pose, look, expr } = p;
-    if (p.hidden) { this.placeNowhere(i); return; }
-    const st = p.pose.seated ? expr.stand : 1;           // standing up out of the chair (as in headPos)
-    const lift = p.pose.seated ? 0.42 * (1 - st) : 0, tall = 1 + (STAND_TALL - 1) * st, back = p.pose.seated ? 0.06 * st : 0;
-    const t = uTimeValue();
-    const yb = pose.facing + expr.turn;
-    const stride = p.walk ? p.walk.n[W_STRIDE] : 0;
-    const bob = expr.bounce * Math.abs(Math.sin(t * 13 + look.phase * 5)) * 0.035 + (p.walk ? Math.abs(Math.sin(stride)) * 0.028 : 0);   // laughter; footsteps
-    const bx = pose.pos.x + (p.shove?.x ?? 0) - Math.sin(pose.facing) * back, bz = pose.pos.z + (p.shove?.z ?? 0) - Math.cos(pose.facing) * back;
-    const bodyH = 0.54 * look.height * tall, pitch = expr.lean * 0.25;
-    this.e.set(pitch, yb, 0, 'YXZ'); this.q.setFromEuler(this.e);
-    this.v.set(bx, pose.pos.y + lift + bob, bz);
-    this.bodies.setMatrixAt(i, this.m.compose(this.v, this.q, this.s.set(look.width, look.height * tall, look.width)));
-    if (p.parts.hood >= 0) {
-      this.e.set(0.15 + pitch, yb, 0, 'YXZ'); this.q.setFromEuler(this.e);
-      this.v.set(bx - Math.sin(yb) * 0.03, pose.pos.y + lift + bob + bodyH * 0.93, bz - Math.cos(yb) * 0.03);
-      this.hoods.setMatrixAt(p.parts.hood, this.m.compose(this.v, this.q, this.s.set(look.width, 1, look.width)));
-    }
-    // head: follows the lean, turns further than the torso, tilts, tips back when laughing
-    const off = Math.sin(pitch) * bodyH;
-    this.e.set(expr.nod * 0.35 + expr.lean * 0.1 - expr.bounce * 0.22, yb + clampYaw(expr.yaw), expr.tilt * 0.32 + Math.sin(t * 0.7 + look.phase * 9) * 0.03, 'YXZ');
-    this.q.setFromEuler(this.e);
-    this.v.set(bx + Math.sin(yb) * off, pose.pos.y + lift + bodyH * Math.cos(pitch) + 0.17 + bob * 1.3, bz + Math.cos(yb) * off);
-    this.m.compose(this.v, this.q, this.s.set(1, 1, 1));
-    this.heads.setMatrixAt(i, this.m);
-    if (p.parts.hair >= 0) this.hair[look.style].setMatrixAt(p.parts.hair, this.m);
-    if (p.parts.glasses >= 0) this.glasses.setMatrixAt(p.parts.glasses, this.m);
-    if (p.parts.beard >= 0) this.beards.setMatrixAt(p.parts.beard, this.m);
-    // arms: lift forward, spread out (or across), and the right one can aim at someone
-    const armY = 1 + 0.3 * st;
-    for (let side = -1; side <= 1; side += 2) {
-      const lift_ = side < 0 ? expr.armL : expr.armR, spread = side < 0 ? expr.spreadL : expr.spreadR, aim = side > 0 ? expr.aimR : 0;
-      this.e.set(-0.25 - lift_ * 1.1 + pitch, yb + aim, side * (0.18 + spread * 0.9), 'YXZ'); this.q.setFromEuler(this.e);
-      const sx = side * 0.19 * look.width;
-      this.v.set(bx + Math.cos(yb) * sx + Math.sin(yb) * off * 0.8, pose.pos.y + lift + bob + bodyH * 0.82, bz - Math.sin(yb) * sx + Math.cos(yb) * off * 0.8);
-      this.arms.setMatrixAt(i * 2 + (side < 0 ? 0 : 1), this.m.compose(this.v, this.q, this.s.set(1, armY, 1)));
-      const hand = this.hand.set(0, -0.335 * armY, 0).applyQuaternion(this.q).add(this.v);
-      this.hands.setMatrixAt(i * 2 + (side < 0 ? 0 : 1), this.m.compose(hand, this.q, this.s.set(1, 1, 1)));
-    }
-  }
-
-  /** every part of person i at zero size (not in the room) */
-  private placeNowhere(i: number) {
     const p = this.people[i];
-    this.m.makeScale(0, 0, 0);
-    this.bodies.setMatrixAt(i, this.m); this.heads.setMatrixAt(i, this.m);
-    this.arms.setMatrixAt(i * 2, this.m); this.arms.setMatrixAt(i * 2 + 1, this.m);
-    this.hands.setMatrixAt(i * 2, this.m); this.hands.setMatrixAt(i * 2 + 1, this.m);
-    if (p.parts.hair >= 0) this.hair[p.look.style].setMatrixAt(p.parts.hair, this.m);
-    if (p.parts.glasses >= 0) this.glasses.setMatrixAt(p.parts.glasses, this.m);
-    if (p.parts.beard >= 0) this.beards.setMatrixAt(p.parts.beard, this.m);
-    if (p.parts.hood >= 0) this.hoods.setMatrixAt(p.parts.hood, this.m);
+    if (p.hidden) return;
+    const { pose, look, expr: e } = p, s = this.s, t = _t, st = pose.seated ? e.stand : 1, back = pose.seated ? 0.06 * st : 0;
+    const bodyH = 0.54 * look.height * (1 + 1.5 * st), pitch = e.lean * 0.25, off = Math.sin(pitch) * bodyH;
+    const stride = p.gait[0], going = Math.min(1, p.gait[1] / 0.26), laugh = e.bounce * Math.abs(Math.sin(t * 13 + look.phase * 5)) * 0.03;
+    // the head, exactly where headPos says it is (and the small bobs of a laugh or a footstep)
+    s.stand = st; s.height = look.height; s.width = look.width; s.turn = e.turn;
+    s.hx = Math.sin(e.turn) * off; s.hz = Math.cos(e.turn) * off;
+    s.hy = SEAT_LIFT * (1 - st) + bodyH * Math.cos(pitch) + 0.17 + laugh - 0.034 * going * Math.cos(stride) ** 2;
+    s.hp = e.nod * NOD + e.lean * 0.1 - e.bounce * 0.22; s.hw = e.turn + clampYaw(e.yaw); s.hr = e.tilt * 0.32 + Math.sin(t * 0.7 + look.phase * 9) * 0.03;
+    s.shrug = e.shrug * 0.045 + laugh * 0.8 + Math.sin(t * 1.6 + look.phase * 6.28) * 0.0025;
+    s.stride = stride; s.reach = p.gait[1];
+    const mug = restInto(s, p.rests, this.calm ? 0 : shifted(look.phase, t));
+    // hands: at rest, or wherever they've been asked to be. What's up by the face goes with the head, the rest with the chest
+    const ct = Math.cos(e.turn), sn = Math.sin(e.turn), swing = going * Math.cos(stride) * 0.15;
+    for (let n = 0; n < 2; n++) {
+      const h = n ? s.r : s.l, k = n ? F_RX : F_LX, w = e.v[k - 1], v = e.v;
+      if (w > 0.002) {
+        const f = 0.55 + 0.45 * Math.max(0, Math.min(1, (v[k + 1] + 0.38) / 0.2));
+        const x = s.hx * f + v[k] * ct + v[k + 2] * sn, y = s.hy + v[k + 1], z = s.hz * f + v[k + 2] * ct - v[k] * sn;
+        h[0] += (x - h[0]) * w; h[1] += (y - h[1]) * w; h[2] += (z - h[2]) * w;
+        h[3] += (v[k + 3] * ct + v[k + 5] * sn - h[3]) * w; h[4] += (v[k + 4] - h[4]) * w; h[5] += (v[k + 5] * ct - v[k + 3] * sn - h[5]) * w;
+      }
+      h[2] += n ? swing : -swing; h[1] += Math.abs(swing) * 0.22;
+    }
+    const o = i * TEXELS * 4, a = this.act;
+    solve(a, o, s);
+    a[o + BONE.handR * 8 + 3] = mug * Math.max(0, 1 - e.holdR * 1.5);
+    const q = o + T_PLACE * 4;
+    a[q] = pose.pos.x + (p.shove?.x ?? 0) - Math.sin(pose.facing) * back; a[q + 1] = pose.pos.y; a[q + 2] = pose.pos.z + (p.shove?.z ?? 0) - Math.cos(pose.facing) * back; a[q + 3] = pose.facing;
+    // the face: five rows (face.ts)
+    a[q + 4] = e.open; a[q + 5] = e.wide; a[q + 6] = e.press; a[q + 7] = e.bite;
+    a[q + 8] = e.lid * (1 - e.shut); a[q + 9] = e.low; a[q + 10] = e.lidTilt; a[q + 11] = e.happy;
+    a[q + 12] = e.brow + Math.max(0, e.browAsym) * 0.9; a[q + 13] = e.brow + Math.max(0, -e.browAsym) * 0.9; a[q + 14] = e.browIn; a[q + 15] = e.smile;
+    a[q + 16] = e.smileAsym; a[q + 17] = e.teeth; a[q + 18] = e.blush; a[q + 19] = e.flush;
+    a[q + 20] = Math.max(-1, Math.min(1, e.gaze)); a[q + 21] = Math.max(-1, Math.min(1, e.gazeY)); a[q + 22] = e.jaw; a[q + 23] = e.blinkRate;
   }
 
-  /** row i: [open shape brow smile] [lid browIn browAsym smileAsym] [happy lidTilt blush teeth] [gaze gazeY flush blinkRate] */
-  private writeExpr(i: number) {
-    const x = this.people[i].expr, c = (v: number) => Math.max(-1, Math.min(1, v));
-    this.exprData.set([x.open, x.shape, x.brow, x.smile, x.lid, x.browIn, x.browAsym, x.smileAsym,
-      x.happy, x.lidTilt, x.blush, x.teeth, c(x.gaze), c(x.gazeY), x.flush, x.blinkRate], i * 16);
-  }
-
-  /** Ease active people toward their targets and upload what changed. */
   /**
    * Walk person i along `path` (room space, on the floor). Someone seated gets up first; on arrival they stand,
    * facing `face`. Walkers stay active (updated every frame) until they arrive.
@@ -529,7 +396,7 @@ export class Crowd {
     const p = this.people[i];
     if (!p || !path.length) return;
     if (p.shove) { p.pose.pos.x += p.shove.x; p.pose.pos.z += p.shove.z; p.shove.x = p.shove.z = 0; }   // set off from where they stand
-    const n = new Float64Array(7);
+    const n = new Float64Array(6);
     n[W_V] = p.walk ? p.walk.n[W_V] : 0; n[W_BEST] = Infinity; n[W_X0] = n[W_Z0] = NaN;
     p.walk = { path: path.map((v) => v.clone()), speed, face, onArrive, n };
     this.active.add(i);
@@ -601,9 +468,12 @@ export class Crowd {
         p.pose.facing += da * Math.min(1, dt * 7);
       }
       wn[W_X0] = NaN;
-      wn[W_STRIDE] += moved * 4.6;                        // about two steps a metre
-      p.target.armL = Math.max(0, Math.sin(wn[W_STRIDE])) * 0.22; p.target.armR = Math.max(0, -Math.sin(wn[W_STRIDE])) * 0.22;
-      p.target.lean = 0.12; p.target.turn = 0; p.target.yaw = 0;
+      // steps as long as their pace, so a foot on the floor stays where it is
+      const want = 0.09 + 0.18 * Math.min(1, wn[W_V] / 1.15), g = p.gait;
+      g[1] += (want - g[1]) * Math.min(1, dt * 6);
+      g[0] += moved / paceOf(Math.max(0.05, g[1]));
+      Object.assign(p.target, AT_SIDES);
+      p.target.holdL = p.target.holdR = 1; p.target.lean = 0.1; p.target.turn = 0; p.target.yaw = 0;
       // a detour round a table is passed within a step or so (people cut corners); their place at the table, exactly.
       // A way that stays blocked (no 10 cm gained in 2.5 s: someone stood in it): on to the next point, or, near their
       // place, stop where they are (a second is enough to see it's taken)
@@ -615,7 +485,7 @@ export class Crowd {
         w.path.shift(); wn[W_BEST] = Infinity; wn[W_STUCK] = 0; wn[W_SIDE] = 0;
         if (!w.path.length) {
           p.walk = undefined;
-          p.target.armL = p.target.armR = 0; p.target.lean = 0.05;
+          p.target.holdL = p.target.holdR = 0; p.target.lean = 0.05;
           // turn to the table smoothly: the body keeps its heading and eases round (turn decays to the new facing)
           const prev = p.pose.facing;
           p.pose.facing = w.face;
@@ -758,7 +628,7 @@ export class Crowd {
       }
       if (worst <= 0) return;
       // the lean moves the head forward by about sin(0.25 * lean) * body height: give back that much, and a little
-      const tall = 1 + (STAND_TALL - 1) * (p.pose.seated ? e.stand : 1), body = 0.54 * p.look.height * tall;
+      const body = 0.54 * p.look.height * (1 + 1.5 * (p.pose.seated ? e.stand : 1));
       const reach = Math.sin(e.lean * 0.25) * body, keep = Math.max(0, reach - worst - 0.01);
       e.lean = keep > 0 ? Math.asin(Math.min(1, keep / body)) / 0.25 : 0;
     }
@@ -785,43 +655,62 @@ export class Crowd {
     this.clearNow = this.keepClear();
     this.stepWalkers(dt);
     this.settleShoves(dt);
+    for (let k = 0; k < NF; k++) DECAY[k] = Math.exp(-RATE[k] * dt);
+    const sit = Math.exp(-4.2 * dt), stop = Math.exp(-9 * dt);
     for (const i of this.active) {
       const p = this.people[i];
-      if (!p) continue;
-      const k = 1 - Math.exp(-dt * 14), kSlow = 1 - Math.exp(-dt * 5);
-      const e = p.expr, t = p.target;
-      e.open += (t.open - e.open) * Math.min(1, k * 1.6);
-      e.shape += (t.shape - e.shape) * k;
-      e.brow += (t.brow - e.brow) * kSlow; e.smile += (t.smile - e.smile) * kSlow; e.lid += (t.lid - e.lid) * kSlow;
-      const kFace = 1 - Math.exp(-dt * 9);                                 // brows flash, eyes crinkle: quicker
-      e.browIn += (t.browIn - e.browIn) * kSlow; e.browAsym += (t.browAsym - e.browAsym) * kFace; e.smileAsym += (t.smileAsym - e.smileAsym) * kSlow;
-      e.happy += (t.happy - e.happy) * kFace; e.lidTilt += (t.lidTilt - e.lidTilt) * kSlow; e.blinkRate = t.blinkRate;
-      e.blush += (t.blush - e.blush) * kSlow * 0.6; e.teeth += (t.teeth - e.teeth) * kFace; e.flush += (t.flush - e.flush) * kSlow * 0.5;
-      const kTurn = 1 - Math.exp(-dt * 4), kStand = 1 - Math.exp(-dt * (t.stand > e.stand ? 9 : 3.4)), kArm = k * 0.55;
-      e.yaw += (t.yaw - e.yaw) * kSlow; e.nod += (t.nod - e.nod) * k; e.lean += (t.lean - e.lean) * kSlow;
-      e.tilt += (t.tilt - e.tilt) * kSlow; e.turn += (t.turn - e.turn) * kTurn; e.stand += (t.stand - e.stand) * kStand;
-      e.bounce += (t.bounce - e.bounce) * k * 0.6;
-      const kEye = 1 - Math.exp(-dt * 22);                                // eyes are quick
-      e.gaze += (t.gaze - e.gaze) * kEye; e.gazeY += (t.gazeY - e.gazeY) * kEye;
-      e.armL += (t.armL - e.armL) * kArm; e.armR += (t.armR - e.armR) * kArm;
-      e.spreadL += (t.spreadL - e.spreadL) * kArm; e.spreadR += (t.spreadR - e.spreadR) * kArm; e.aimR += (t.aimR - e.aimR) * kSlow;
-      if (e.lean > 0.02 && !p.walk) this.roomToLean(i);
-      this.writeExpr(i);
+      if (!p || p.hidden) continue;
+      const e = p.expr.v, t = p.target.v, sp = p.speed;
+      // a hand that was at rest starts from there toward whatever it's asked for (not from the last thing it did)
+      for (let k = HANDS; k < NF; k += 7) if (e[k] < 0.02) for (let j = 1; j < 7; j++) { e[k + j] = t[k + j]; sp[k + j] = 0; }
+      for (let k = 0; k < NF; k++) {
+        const x = e[k] - t[k];
+        if (!HEAVY[k]) { e[k] = t[k] + x * DECAY[k]; continue; }
+        // a spring, exactly damped: it speeds up, slows down, never overshoots (sitting down is slower than getting up)
+        const down = k === STAND_F && x > 0, w = down ? 4.2 : RATE[k], z = down ? sit : DECAY[k], c = sp[k] + w * x;
+        e[k] = t[k] + (x + c * dt) * z; sp[k] = (sp[k] - c * w * dt) * z;
+      }
+      if (!p.walk && p.gait[1] > 0) p.gait[1] = p.gait[1] < 0.004 ? 0 : p.gait[1] * stop;   // the last step closes up
+      if (p.expr.lean > 0.02 && !p.walk) this.roomToLean(i);
       this.place(i);
     }
-    this.exprTex.needsUpdate = true;
     this.flush();
   }
 
-  private flush() {
-    for (const im of [this.bodies, this.heads, this.arms, this.glasses, this.beards, this.hands, this.hoods, ...this.hair]) im.instanceMatrix.needsUpdate = true;
+  /** Once a frame, after the camera has moved: who is in view, and who is close enough to be drawn in full. Nobody nearer
+   *  the camera than `clear` is drawn, but for `but`: whose picture it is. (Leaning back, or pushed back by someone
+   *  squeezing past, they could be left out of it themselves.) */
+  view(camera: THREE.PerspectiveCamera, clear = 0, but = -1) {
+    camera.updateMatrixWorld();
+    this.frustum.setFromProjectionMatrix(this.m.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    const c = camera.position, y = this.group.position.y + 0.9, counts = [0, 0];
+    this.people.forEach((p, i) => {
+      if (p.hidden) return;
+      const at = this.ball.center.set(p.pose.pos.x + (p.shove?.x ?? 0), y + p.pose.pos.y, p.pose.pos.z + (p.shove?.z ?? 0));
+      if (!this.frustum.intersectsSphere(this.ball) || (i !== but && Math.hypot(at.x - c.x, at.z - c.z) < clear)) return;
+      const l = at.distanceToSquared(c) < NEAR * NEAR ? 0 : 1;
+      this.lods[l].pid.array[counts[l]++] = i;
+    });
+    this.lods.forEach((d, l) => {
+      const n = counts[l];
+      if (n) { d.pid.clearUpdateRanges(); d.pid.addUpdateRange(0, n); d.pid.needsUpdate = true; }
+      for (const m of d.meshes) { (m.geometry as THREE.InstancedBufferGeometry).instanceCount = n; m.visible = n > 0; }
+    });
   }
+  private frustum = new THREE.Frustum();
+  private m = new THREE.Matrix4();
+  private ball = new THREE.Sphere(new THREE.Vector3(), 1.2);
+  /** how many are drawn in full, and simply; and the triangles they send the GPU (for checks) */
+  drawnNow() { return this.lods.map((d) => (d.meshes[0].geometry as THREE.InstancedBufferGeometry).instanceCount); }
+  triangles() { return this.drawnNow().reduce((n, c, l) => n + c * this.lods[l].tris, 0); }
+
+  private flush() { this.u.act.value.needsUpdate = true; }
 
   /** Stable per-person randomness for gestures and reactions. */
   seed(i: number, salt: number) { return (hash32(this.people[i]?.name ?? '', salt) % 1000) / 1000; }
 }
 
+const DECAY = new Float64Array(NF), F_LX = FIELDS.indexOf('lx'), F_RX = FIELDS.indexOf('rx');
 const clampYaw = (y: number) => Math.max(-1.1, Math.min(1.1, y));
 let _t = 0;
 export function setTimeValue(t: number) { _t = t; }
-function uTimeValue() { return _t; }

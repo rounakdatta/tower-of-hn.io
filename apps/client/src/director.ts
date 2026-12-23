@@ -4,7 +4,9 @@ import * as THREE from 'three/webgpu';
 import type { LiveSync, Floor, Sidecar, Clip, Turn } from './sync.ts';
 import { emoGain, type AudioEngine } from './audio.ts';
 import type { Crowd } from './people.ts';
-import { FACE, tone, RISE_LEAD, Performer, type Plan } from './performer.ts';
+import { FACE, Stirs, tone, RISE_LEAD, Performer, type Plan, type Stir } from './performer.ts';
+import { BEAT, BREATH, HUSH, MORE, goOn, lineEnd, pause, talking } from './pace.ts';
+import { sayer } from './caption.ts';
 export { FACE };
 import type { TableSpot } from './interior.ts';
 import type { Rig } from './rig.ts';
@@ -75,6 +77,8 @@ export class Director {
   /** what the camera is doing, for vibe tests */
   shot = '';
   pushChair: (chair: number, k: number) => void = () => {};
+  /** the head of someone who isn't acting (performer.ts) */
+  where: (name: string, out: THREE.Vector3) => THREE.Vector3 | null = () => null;
   playing = false;
   /** play the opener, then jump to this comment (deep links) */
   jumpTo = 0;
@@ -124,10 +128,11 @@ export class Director {
     this.floor = floor; this.spot = spot; this.roomY = roomY;
     // a table starts unpaused: if a pause had suspended the sound (Space, then N), it comes back with it
     if (this.paused && this.audio.ctx?.state === 'suspended') this.audio.ctx.resume().catch(() => {});
+    this.sync.coming = true;            // (the people you sit down with are worth one wait, whatever came of the last)
     this.turnIdx = Math.max(0, Math.min(from, spot.table.turns.length)); this.playing = true; this.paused = false; this.clipsDone = 0; this.waitSince = 0; this.callingSince = 0; this.breaking = [];
     this.perf?.reset();
-    this.perf = new Performer(this.crowd, spot, (n) => this.ix(n), (c, k) => this.pushChair(c, k));
-    this.heroAt = 0; this.staged.clear();
+    this.perf = new Performer(this.crowd, spot, (n) => this.ix(n), (c, k) => this.pushChair(c, k), (n, v) => this.where(n, v));
+    this.heroAt = 0; this.staged.clear(); this.stirs.again();
     // let the establishing shot breathe (quick: the first voice comes in under the shot, so sitting down is answered at once)
     this.cursor = this.audio.now() + (this.sync.play('quick') ? 0.6 : 1.6);
     for (const s of spot.seats) { const i = this.ix(s.name); if (i >= 0) this.crowd.active.add(i); }
@@ -300,13 +305,21 @@ export class Director {
         if (this.cursor < at) {             // we've run dry: show who we're waiting for
           const i = this.ix(turn.by);
           this.ui.waiting(i >= 0 ? this.crowd.headPos(i) : null);
-          // a line still being voiced: after a few seconds the table moves on without it (never mid-comment)
           if (!this.waitSince) this.waitSince = now;
-          else if (!this.clipsDone && now - this.waitSince > ((this.sync.head?.load ?? 0) > 12 ? 2 : 4) && turns.slice(this.turnIdx + 1, this.turnIdx + 4).some((u) => this.ready.has(u.id))) {
-            this.turnIdx++; this.waitSince = 0; this.ui.waiting(null);
-            continue;
-          } else if (this.clipsDone && now - this.waitSince > 30) {   // the rest of a comment never came: move on
-            this.clipsDone = 0; this.turnIdx++; this.waitSince = 0; this.ui.waiting(null);
+          const quiet = now - this.waitSince, on = this.turnIdx + 1, n = turns.length;
+          let to = -1;
+          // the rest of a comment never came; its words are slow to arrive, and somebody else's are here (or won't arrive);
+          // or it has no voice yet, and somebody further on has. If nobody has, each is waited for: the first for as long as
+          // a voice can take, and once none came, a beat (the table used to be silent for ever)
+          if (this.clipsDone) { if (quiet > MORE) to = on; }
+          else if (turn.v) { if (quiet > MORE || (quiet > 4 && turns.slice(on, on + 3).some((u) => this.ready.has(u.id)))) to = on; }
+          else {
+            to = goOn(this.turnIdx, n, quiet, this.sync.coming, (i) => i + 1, (i) => !!turns[i].v && !this.skipIds.has(turns[i].id));
+            if (to === n) to = quiet > (this.sync.coming ? MORE : BEAT) ? on : -1;
+          }
+          if (to >= 0) {
+            if (quiet > HUSH) this.sync.coming = false;
+            this.turnIdx = to; this.clipsDone = 0; this.waitSince = 0; this.ui.waiting(null);
             continue;
           }
         }
@@ -340,18 +353,19 @@ export class Director {
           this.callingSince = 0;
         }
       }
-      let t = fresh ? Math.max(this.cursor + (this.sched.length ? this.gapFor(turn, r.side) : 0), at + 0.08) : Math.max(this.cursor + 0.06, at + 0.08);
+      let t = fresh ? Math.max(this.cursor + (this.sched.length ? this.gapFor(turn, r.side) : 0), at + 0.08) : Math.max(this.cursor + BREATH, at + 0.08);
       if (fresh) this.turnStart.set(turn.id, t);
       r.side.clips.forEach((clip, k) => {
         if (k < this.clipsDone) return;
         const who = this.personFor(clip.who, turn.by);
         const pos = who >= 0 ? this.crowd.headPos(who) : new THREE.Vector3(this.spot!.pos.x, this.roomY + 1.1, this.spot!.pos.z);
         const src = this.audio.voice(r.bufs[k], t, pos, this.sync.url(clip.u), emoGain(r.side.emotion, r.side.intensity));
-        this.sched.push({ clip, side: r.side, turn, start: t, end: t + clip.d, who, src });
-        t += clip.d + (k < r.side.clips.length - 1 ? 0.06 : 0);
+        this.sched.push({ clip, side: r.side, turn, start: t, end: lineEnd(t, clip.d, k, r.side.clips.length, !!r.side.partial), who, src });
+        t += clip.d + (k < r.side.clips.length - 1 ? BREATH : 0);
       });
-      this.cursor = t;
-      if (this.room) { const sp = this.ix(turn.by); if (sp >= 0) this.room.speaking(sp, t); }   // nobody calls them away mid-sentence
+      this.cursor = Math.max(this.cursor, t);
+      // nobody calls them away mid-sentence (nor sends them home as they get here, if they began on the way over)
+      if (this.room) { const sp = this.room.who(turn.by); if (sp >= 0 && (this.ix(turn.by) >= 0 || this.room.callOver(turn.by, this.spot, at) === 'coming')) this.room.speaking(sp, t); }
       // cue: whoever speaks next comes over now, while this is said, not when their turn has come
       if (fresh && this.room && !this.spot.bar && this.sync.play('cue')) {
         let until = t;
@@ -404,13 +418,16 @@ export class Director {
     if (!this.paused && !this.ambient) this.murmur(this.audio.now());
     const at = this.audio.now();
     this.sched = this.sched.filter((s) => s.end > at - 0.5);
+    this.join(at);
     this.stage(at, now);
-    const cur = this.sched.find((s) => at >= s.start && at < s.end) ?? null;
+    const cur = talking(this.sched, at);
     if (cur !== this.current) {
       this.current = cur;
       if (cur) this.onClip(cur, now);
       else this.ui.subtitle(null);
     }
+    const stirred = cur && this.audience ? this.stirs.due(cur.turn.id, this.perf!.plan(cur, this.sched), at) : null;
+    if (stirred) this.onStir(stirred, this.spot);
     // whoever speaks in the next few turns, and how: if they're about to push back, they already doubt it
     const upcoming = new Map<number, string>();
     for (let k = this.turnIdx; k < Math.min(this.turnIdx + 3, this.spot.table.turns.length); k++) {
@@ -446,16 +463,20 @@ export class Director {
     }
   }
 
-  /** Silence before a turn: a heated reply cuts straight in, a joke gets its laugh, a question its quick answer. */
+  /** Someone still on their way when their words were lined up says them from the moment they're here */
+  private join(at: number) {
+    const s = this.sched.find((x) => x.who < 0 && x.end > at);
+    if (!s || !this.room || this.spot!.bar || this.room.callOver(s.turn.by, this.spot!, at) !== 'here') return;
+    let end = at;
+    for (const x of this.sched) if (x.turn.id === s.turn.id) { if (x.who < 0) x.who = this.personFor(x.clip.who, x.turn.by); end = Math.max(end, x.end); }
+    this.room.speaking(this.room.who(s.turn.by), end);
+    this.plans.delete(s.turn.id);                        // (made with nobody in it)
+  }
+
+  /** The quiet before a turn, or how far they come in over the last word (pace.ts) */
   private gapFor(turn: Turn, side: Sidecar) {
-    const base = turn.gapMs / 1000, me = tone(side);
-    const prevId = this.spot!.table.turns[this.turnIdx - 1]?.id, prev = prevId !== undefined ? this.ready.get(prevId) : undefined;
-    const before = prev ? tone(prev.side) : null;
-    if ((me.E === 'angry' && me.I >= 0.45) || (me.I >= 0.82 && (me.ST === 'disagree' || me.ST === 'correct'))) return Math.min(base, 0.04);
-    if (me.ST === 'retort') return Math.min(base, 0.12);                 // a comeback doesn't wait its turn
-    if (before && (before.ST === 'joke' || before.C.includes('joke'))) return base + 0.5;
-    if (before && (before.ST === 'question' || before.C.includes('question')) && turn.replyTo === prevId) return base * 0.6;
-    return base;
+    const before = this.sched[this.sched.length - 1];
+    return pause(tone(side), tone(before.side), { base: turn.gapMs / 1000, answers: turn.replyTo === before.turn.id, same: turn.by === before.turn.by, last: before.clip, mine: side.clips[0]?.d, id: turn.id });
   }
 
   /** A heated reply is coming: be on a two-shot before they rise, so the stand-up is seen; then the hero angle. */
@@ -491,11 +512,11 @@ export class Director {
 
 
   private onClip(s: Scheduled, now: number) {
-    const name = s.clip.who;
+    const { name, quoting } = sayer(s.clip, s.turn.by, this.crowd.people[s.who]?.name);
     const look = this.crowd.people[s.who]?.look;
     const to = s.clip.who === s.turn.by && s.turn.replyTo ? this.spot?.table.turns.find((u) => u.id === s.turn.replyTo)?.by : undefined;
     const turn = s.turn;
-    this.ui.subtitle({ name, to, text: s.clip.t, color: look ? `#${look.outfit.clone().lerp(new THREE.Color(1, 1, 1), 0.45).getHexString()}` : '#ff9a3c', emotion: s.side.emotion, stance: s.side.stance, intensity: s.side.intensity,
+    this.ui.subtitle({ name, to, quoting, text: s.clip.t, clip: s.clip, color: look ? `#${look.outfit.clone().lerp(new THREE.Color(1, 1, 1), 0.45).getHexString()}` : '#ff9a3c', emotion: s.side.emotion, stance: s.side.stance, intensity: s.side.intensity,
       you: this.isMe(name), onWho: () => this.onWho(name, turn.by === name ? turn.id : undefined) });
     // a link said where it stood rides on its sentence's clip (shown as written, with the link's text in it); one standing
     // alone has a clip of its own, shown as its URL
@@ -505,7 +526,7 @@ export class Director {
     // pick a shot
     const first = s.side.clips[0] === s.clip;
     const plan = this.perf!.plan(s, this.sched);
-    if (this.audience) this.crowdHears(s, plan, first, now);
+    if (this.audience) this.crowdHears(s, now);
     if (first && plan.stand) {
       if (!this.heroAt) {                       // staged too late (audio arrived just in time): stage it now
         this.riseShot(plan.S, plan.A);
@@ -537,18 +558,14 @@ export class Director {
     this.reactionAt = s.end - s.start > 7 ? now + (s.end - s.start) * 0.55 : 0;
   }
 
-  /** The audience hears it too: heads turn to whoever speaks, and how it's said ripples out from the table (a gasp at a
-   *  heated line, nods when someone agrees, leaning in at a question, a laugh at the end of a joke). */
-  private crowdHears(s: Scheduled, plan: ReturnType<Performer['plan']>, first: boolean, now: number) {
+  /** what's being said stirs the room (performer.ts: Stirs): it ripples out from the table */
+  onStir: (what: Stir, spot: TableSpot) => void = () => {};
+  private stirs = new Stirs();
+  /** The audience hears it too: heads turn to whoever speaks. */
+  private crowdHears(s: Scheduled, now: number) {
     const a = this.audience!, sp = this.spot!;
     if (s.who >= 0) a.focus(this.crowd.headPos(s.who, this.tmp), now, s.who);
     else a.focus(this.tmp.set(sp.pos.x, this.roomY + 1.1, sp.pos.z), now);
-    if (!first) return;
-    const at = this.audio.now(), x = sp.pos.x, z = sp.pos.z;
-    if (plan.stand || plan.ST === 'retort' || plan.C.includes('insult') || (plan.E === 'angry' && plan.I >= 0.45)) a.react('gasp', x, z, now + 0.35, Math.min(1, 0.6 + plan.I * 0.5));
-    else if (plan.laughEnd) a.react('laugh', x, z, now + Math.max(0, plan.end - at - 1.0), 0.9);
-    else if (plan.ST === 'question' || plan.C.includes('question')) a.react('lean', x, z, now + 0.6, 0.8);
-    else if (plan.ST === 'agree' || plan.ST === 'praise') a.react('nod', x, z, now + 0.9, 0.8);
   }
 
   // ---------------------------------------------------------------- performance: blocking, gestures, reactions
@@ -572,10 +589,12 @@ export class Director {
   // ---------------------------------------------------------------- shots: a small virtual cinematographer
   private center() { return new THREE.Vector3(this.spot!.pos.x, this.roomY, this.spot!.pos.z); }
 
-  /** Where person i's face is about to point (body turn plus head yaw), flat. */
+  /** Where person i's face is about to point (body turn plus head yaw), flat. Whoever has the floor, or is about to: at the
+   *  one they're answering (this very moment they may be glancing at somebody else, and would turn away from the shot). */
   private faceDir(i: number) {
-    const p = this.crowd.people[i], t = p.target;
-    const a = p.pose.facing + t.turn + Math.max(-1.1, Math.min(1.1, t.yaw));
+    const p = this.crowd.people[i], t = p.target, soon = this.audio.now() + 1.1;
+    const line = this.sched.find((x) => x.who === i && x.start < soon), plan = line && this.plans.get(line.turn.id);
+    const a = p.pose.facing + ((plan?.S === i ? this.perf!.toward(plan) : null) ?? t.turn + Math.max(-1.1, Math.min(1.1, t.yaw)));
     return new THREE.Vector3(Math.sin(a), 0, Math.cos(a));
   }
 
@@ -908,7 +927,7 @@ export class Director {
     this.glances = []; this.events = []; this.breaking = []; this.turnStart.clear();
     this.perf?.reset();
     this.turnIdx = k; this.clipsDone = 0; this.waitSince = 0; this.callingSince = 0; this.jumpTo = 0;
-    this.heroAt = 0; this.staged.clear(); this.reactionAt = 0; this.shotUntil = 0;
+    this.heroAt = 0; this.staged.clear(); this.stirs.again(); this.reactionAt = 0; this.shotUntil = 0;
     const play = this.held ? this.resumeAfter : !this.paused;
     this.playing = true; this.held = false;
     if (this.paused && play) { this.paused = false; this.audio.ctx?.resume().catch(() => {}); }
@@ -916,7 +935,10 @@ export class Director {
       // paused, it stays paused, but on the comment you chose: its words are there to read, ready for Play
       this.paused = true;
       const r = this.ready.get(turns[k].id), c = r?.side.clips[0];
-      if (c) this.ui.subtitle({ name: c.who, text: c.t, color: '#e8dccb', emotion: r!.side.emotion, stance: r!.side.stance, intensity: r!.side.intensity, you: this.isMe(c.who), onWho: () => this.onWho(c.who) });
+      if (c) {
+        const by = turns[k].by, { name, quoting } = sayer(c, by, this.crowd.people[this.personFor(c.who, by)]?.name);
+        this.ui.subtitle({ name, quoting, text: c.t, color: '#e8dccb', emotion: r!.side.emotion, stance: r!.side.stance, intensity: r!.side.intensity, you: this.isMe(name), onWho: () => this.onWho(name) });
+      }
     }
     this.cursor = this.audio.now() + 0.03;
     this.seeking = now;
