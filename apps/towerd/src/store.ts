@@ -50,3 +50,19 @@ export function sweep(versions: Version[], o: { now: number; grace: number; maxB
 export function liveLines(lines: string[], alive: (path: string) => boolean): string[] {
   return lines.filter((l) => { try { const p = JSON.parse(l).path; return typeof p === 'string' && alive(p); } catch { return false; } });
 }
+
+/**
+ * What a line of voiced.jsonl makes of its comment's voice, given what its floor links now (`held`) and the version its
+ * words call for today (`want`): the whole of it, a piece (a long one arrives clip by clip, the rest is on its way), or
+ * an old version (edited on HN since, or VOICE_VERSION moved on), which plays until the new one lands. Null: no change.
+ *
+ * The log has a comment's pieces before its whole. After a restart the first line of an old version used to win: the
+ * floor linked one clip of it, and the page sat in silence for a rest that was never coming (on 23 Dec 2026, 68
+ * comments). So an old version counts only whole, and the latest of them.
+ */
+export function voiceOf(line: { path: string; dur: number; partial?: boolean }, held: { path: string; dur: number; piece: boolean } | undefined, want?: string): 'whole' | 'piece' | 'old' | null {
+  const rev = (path: string) => path.split('.')[1], got = rev(line.path), has = held && rev(held.path);
+  if (want && got !== want) return line.partial || has === want ? null : 'old';
+  if (!line.partial) return 'whole';
+  return has === got && (!held!.piece || line.dur <= held!.dur) ? null : 'piece';
+}

@@ -30,7 +30,7 @@ import { Live, type Item, type FloorSnapshot } from '../../../packages/core/src/
 import { speakable } from '../../../packages/core/src/speakable.ts';
 import { VoiceQueue, band, type Entry } from './queue.ts';
 import { tagPrompt, parseTags, type Tag } from './tags.ts';
-import { versionOf, sweep, liveLines, type Version } from './store.ts';
+import { versionOf, sweep, liveLines, voiceOf, type Version } from './store.ts';
 import { readSupport, supportSite, missingMarks } from './support.ts';
 import { playFlags } from './play.ts';
 
@@ -139,7 +139,7 @@ const crowdPrio = (d: { prio: number; who: Map<string, number> }) => {
 /** listener-driven voicing still waiting (head.load): clients stop waiting on unvoiced lines when it runs long */
 let backlog = 0;
 /** how much of the tower a listener would find voiced (/status), measured each time the queue is planned: whole turns
- *  in the current voice, openings (first clips only), stale (an older VOICE_VERSION's, playing until re-voiced) */
+ *  in the current voice, openings (first clips only), stale (an old version's, playing until re-voiced) */
 const cover = { turns: 0, voiced: 0, openings: 0, stale: 0 };
 type Job = NonNullable<ReturnType<typeof jobFor>>;
 /** what runners may claim (in memory: towerd plans it every couple of seconds; runners hold leases) */
@@ -147,7 +147,7 @@ const vq = new VoiceQueue<Job>();
 if (VOICE_AHEAD === 'all') vq.standbyBelow = 2000;   // the standby: listeners and first words only, never the whole tower
 console.log(JSON.stringify({ voicing: { ahead: VOICE_AHEAD, asked: process.env.VOICE_AHEAD ?? null, hn: process.env.HN_API ? 'stand-in' : 'hacker-news' } }));
 if (VOICE_AHEAD === 'all' && AUDIO_POLICY === 'age') console.warn(JSON.stringify({ voicing: { warn: 'VOICE_AHEAD=all keeps the whole tower voiced: with AUDIO_POLICY=age that is ~0.3 GB a day kept RETENTION_DAYS; tower keeps ~0.5 GB in all' } }));
-const stale = new Set<number>();                     // voiced with an older VOICE_VERSION: re-voice in the background
+const stale = new Set<number>();                     // its voice is an old version's (see outdated): re-voice in the background
 const partial = new Set<number>();                   // playable, but the worker is still voicing the rest of it
 /** clips voiced so far of a partial comment (a whole one counts as all of them): openings are measured in clips */
 const clipsOf = new Map<number, number>();
@@ -182,26 +182,43 @@ function readVoiced() {
       const hushed = (by && live.optOut.has(by)) || (v.voices ?? []).some((w: string) => live.optOut.has(w));
       if ((it && (it.dead || it.deleted)) || hushed) { unvoice(v.id); continue; }
       const prev = live.voiced.get(v.id);
-      const want = revOf(v.id), got = String(v.path).split('.')[1];
-      if (want && got !== want) {                   // an older version: use it until the new one lands
-        if (!prev) live.markVoiced(v.id, v.path, v.dur, v.e, v.i);
-        stale.add(v.id);
+      const what = voiceOf(v, prev && { path: prev[0], dur: prev[1], piece: partial.has(v.id) }, revOf(v.id));
+      if (!what) continue;
+      live.markVoiced(v.id, v.path, v.dur, v.e, v.i);
+      if (what === 'piece') {                       // playable already; its job is still running: keep it queued
+        partial.add(v.id);
+        clipsOf.set(v.id, Math.max(clipsOf.get(v.id) ?? 0, Number(/\.p(\d+)\.json$/.exec(v.path)?.[1] ?? 1)));
         continue;
       }
-      if (v.partial) {                              // a long comment arriving clip by clip: playable already
-        const done = prev && !partial.has(v.id) && String(prev[0]).split('.')[1] === got;
-        if (!done && (!prev || !partial.has(v.id) || v.dur > prev[1])) {
-          live.markVoiced(v.id, v.path, v.dur, v.e, v.i); partial.add(v.id);
-          clipsOf.set(v.id, Math.max(clipsOf.get(v.id) ?? 0, Number(/\.p(\d+)\.json$/.exec(v.path)?.[1] ?? 1)));
-        }
-        continue;                                   // the job is still running: keep it queued
-      }
-      live.markVoiced(v.id, v.path, v.dur, v.e, v.i);
-      partial.delete(v.id); clipsOf.set(v.id, Infinity);
+      partial.delete(v.id);
+      if (what === 'old') { outdated(v.id); continue; }
+      clipsOf.set(v.id, Infinity);
       stale.delete(v.id);
       for (const u of [0, 1, 2]) demand.delete(`${v.id}/${u}`);
     } catch { /* partial line */ }
   }
+}
+
+/** Its words changed on HN since it was voiced (or VOICE_VERSION moved on): voiced again in the background, the old voice
+ *  playing until then. Performed as it was: an edit rarely changes the mood, so the model isn't asked about it twice. */
+function outdated(id: number) {
+  stale.add(id); clipsOf.delete(id);
+  try {
+    const was = JSON.parse(readFileSync(join(LIVE, live.voiced.get(id)![0]), 'utf8'));
+    const tag = parseTags(JSON.stringify({ [id]: { e: was.emotion, s: was.stance, i: was.intensity, c: was.cues } })).get(id);
+    if (tag) keepTag(`${id}.${revOf(id)}`, tag);
+  } catch { /* its sidecar is gone: the model is asked */ }
+}
+
+/** HN's latest word on an item. An edited comment used to keep its old voice until the next restart. */
+function heard(it: Item) {
+  live.upsert(it);
+  const path = live.voiced.get(it.id)?.[0], want = revOf(it.id);
+  if (!path || !want) return;
+  if (path.split('.')[1] === want) stale.delete(it.id);
+  // edited while it was being voiced: the rest of those words isn't coming, so nobody is sent to wait for it
+  else if (partial.has(it.id)) { live.voiced.delete(it.id); partial.delete(it.id); clipsOf.delete(it.id); }
+  else outdated(it.id);
 }
 
 // ---------------------------------------------------------------- voicing queue
@@ -1225,9 +1242,9 @@ for (;;) {
       const fresh = await many(Array.from({ length: Math.min(200, mx - maxitem) }, (_, i) => maxitem + 1 + i));
       // only replies inside threads we follow (new stories come in through topstories): the rest of HN is
       // ~13k items a day that would otherwise pile up in memory
-      for (const it of fresh) if (it.parent !== undefined && live.items.has(it.parent)) live.upsert(it);
+      for (const it of fresh) if (it.parent !== undefined && live.items.has(it.parent)) heard(it);
       const parents = [...new Set(fresh.map((it) => it.parent).filter((p): p is number => !!p && live.items.has(p)))];
-      for (const it of await many(parents)) live.upsert(it);
+      for (const it of await many(parents)) heard(it);
       maxitem = mx;
     }
     const upd = await get<{ items: number[] }>('updates');
@@ -1235,7 +1252,7 @@ for (;;) {
     if (key !== lastUpdates) {
       lastUpdates = key;
       for (const it of await many((upd.items ?? []).filter((id) => live.items.has(id)))) {
-        live.upsert(it);
+        heard(it);
         if (it.dead || it.deleted) unvoice(it.id);                  // HN took it down: so do we
       }
     }
@@ -1248,7 +1265,7 @@ for (;;) {
         for (const k of it.kids ?? []) if (!live.items.has(k) && (tries.get(k) ?? 0) < 3) { fr.push(k); tries.set(k, (tries.get(k) ?? 0) + 1); }
       }
       if (fr.length > order.length) console.log(JSON.stringify({ repair: fr.length }));
-      while (fr.length) { const its = await many(fr); its.forEach((it) => live.upsert(it)); fr = its.flatMap((it) => it.kids ?? []); }
+      while (fr.length) { const its = await many(fr); its.forEach((it) => heard(it)); fr = its.flatMap((it) => it.kids ?? []); }
       live.setTower(order);
       lastTop = Date.now();
     }

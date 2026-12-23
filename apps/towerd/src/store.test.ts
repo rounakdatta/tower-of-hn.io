@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { versionOf, sweep, liveLines, type Version } from './store.ts';
+import { versionOf, sweep, liveLines, voiceOf, type Version } from './store.ts';
 
 const H = 3_600_000, now = 100 * 24 * H, grace = 24 * H;
 const v = (stem: string, reach: number, bytes = 100, tower = false, mtime = 0): Version => ({ stem, files: [`${stem.slice(2)}.0.ogg`], bytes, mtime, reach, tower });
@@ -59,4 +59,40 @@ test('the voiced log keeps its live lines in order, however they were written, a
   const alive = new Set(['c/1.aaaaaaaa.json', 'c/3.cccccccc.json', 'c/4.dddddddd.json']);
   assert.deepEqual(liveLines(log, (p) => alive.has(p)), [line('c/1.aaaaaaaa.json'), spaced]);
   assert.deepEqual(liveLines([], () => true), []);
+});
+
+/** the log read from the top, as after a restart: what the comment's floor links in the end */
+type Held = { path: string; dur: number; piece: boolean; as: string };
+const replay = (want: string | undefined, ...log: [path: string, dur: number][]) => log.reduce<Held | undefined>((held, [path, dur]) => {
+  const partial = /\.p\d+\.json$/.test(path), as = voiceOf({ path, dur, ...(partial ? { partial } : {}) }, held, want);
+  return as ? { path, dur, piece: as === 'piece', as } : held;
+}, undefined);
+const said = (h: Held | undefined) => h && `${h.as} ${h.path}`;
+
+test('after a restart, a comment edited since it was voiced plays its whole old voice, not the first piece of it', () => {
+  const old: [string, number][] = [['c/7.aaaaaaaa.p1.json', 8], ['c/7.aaaaaaaa.p2.json', 15], ['c/7.aaaaaaaa.json', 40]];
+  assert.equal(said(replay('bbbbbbbb', ...old)), 'old c/7.aaaaaaaa.json');
+  // edited twice: the later of the two
+  assert.equal(said(replay('cccccccc', ...old, ['c/7.bbbbbbbb.p1.json', 9], ['c/7.bbbbbbbb.json', 30])), 'old c/7.bbbbbbbb.json');
+  // the edit came while it was being voiced: a floor on its first piece would wait for the rest for ever
+  assert.equal(said(replay('bbbbbbbb', ...old.slice(0, 2))), undefined);
+});
+
+test('the new version takes over from its first piece, and an old one landing late never takes it back', () => {
+  const old: [string, number] = ['c/7.aaaaaaaa.json', 40];
+  assert.equal(said(replay('bbbbbbbb', old, ['c/7.bbbbbbbb.p1.json', 8])), 'piece c/7.bbbbbbbb.p1.json');
+  assert.equal(said(replay('bbbbbbbb', old, ['c/7.bbbbbbbb.p1.json', 8], ['c/7.bbbbbbbb.json', 42])), 'whole c/7.bbbbbbbb.json');
+  assert.equal(said(replay('bbbbbbbb', ['c/7.bbbbbbbb.json', 42], old)), 'whole c/7.bbbbbbbb.json');
+  assert.equal(said(replay('bbbbbbbb', ['c/7.bbbbbbbb.p1.json', 8], old)), 'piece c/7.bbbbbbbb.p1.json');
+  // a piece of the old one, held since before the edit, gives way however long it is
+  assert.equal(voiceOf({ path: 'c/7.bbbbbbbb.p1.json', dur: 8, partial: true }, { path: 'c/7.aaaaaaaa.p3.json', dur: 22, piece: true }, 'bbbbbbbb'), 'piece');
+});
+
+test('a long comment grows piece by piece, and never shrinks', () => {
+  const v = 'c/7.aaaaaaaa';
+  assert.equal(said(replay('aaaaaaaa', [`${v}.p1.json`, 8], [`${v}.p2.json`, 15])), `piece ${v}.p2.json`);
+  assert.equal(said(replay('aaaaaaaa', [`${v}.p2.json`, 15], [`${v}.p1.json`, 8])), `piece ${v}.p2.json`);
+  assert.equal(said(replay('aaaaaaaa', [`${v}.json`, 40], [`${v}.p1.json`, 8])), `whole ${v}.json`);
+  // (its text not known here, say its story left the tower: whatever was voiced last)
+  assert.equal(said(replay(undefined, ['c/7.bbbbbbbb.json', 30], [`${v}.json`, 40])), `whole ${v}.json`);
 });
