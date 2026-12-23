@@ -22,8 +22,8 @@ export const damp = (a: number, b: number, rate: number, dt: number) => lerp(a, 
 
 /** A critically damped spring: smooth, never overshoots, never "floats". */
 export class Spring {
-  v = 0;
-  constructor(public x = 0, public stiffness = 60) {}
+  v = 0; x: number; stiffness: number;
+  constructor(x = 0, stiffness = 60) { this.x = x; this.stiffness = stiffness; }
   step(target: number, dt: number) {
     const w = Math.sqrt(this.stiffness), x0 = this.x - target, e = Math.exp(-w * dt);
     const c = this.v + w * x0;
