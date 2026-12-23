@@ -1976,7 +1976,7 @@ function captionFrame(dt: number) {
   // (clear of the line along the bottom, of its card while that's up, and of the button that's there when it isn't)
   picture.y = Math.max(bar, 62) + 8; picture.w = innerWidth - 48;
   picture.h = innerHeight - picture.y - (card ? (mode === 'table' && touch ? innerHeight * 0.0425 + 40 : innerHeight * 0.085) + card + 8 : mode === 'floor' && seatOffered ? innerHeight * 0.085 + 74 : bar + 64);
-  ui.subs.place(talker, faces, picture, dt, cut, mode === 'floor' ? ui.rects : undefined);
+  ui.subs.place(talker, faces, picture, dt, cut, mode === 'floor' ? ui.rects : ui.over);
 }
 
 /** (a building, on foot) three dots over whoever is being waited for, as at a table */

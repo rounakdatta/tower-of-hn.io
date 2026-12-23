@@ -633,15 +633,18 @@ test('a quote: the name by a face is the name of whoever has that face; on foot 
   expect(quoted.filter((r) => (r.here ? r.name !== r.who || r.also : r.name !== r.by || r.also !== `quoting ${r.who}`)), 'paused').toEqual([]);
 });
 
-test('a link someone brings up floats over their hair, not across their face, however close the lens is', async ({ page }) => {
-  // (everyone brings one up as they start)
+test('a link someone brings up floats over their hair, not across their face, however close the lens is; written out in what they say, it stays in its place too', async ({ page }) => {
+  // (everyone starts with one, written out: a word wider than any caption, with nowhere a browser would break it)
+  const url = 'https://example.github.io/somewhere/thatgoes/onandonfor/longerthanacaptioniswide.html';
   await page.route((u) => /^\/fx\/onepassword\/live\/c\//.test(u.pathname), async (r) => {
-    await r.fulfill({ json: { ...(await (await r.fetch()).json()), links: [{ url: 'https://example.com/a-thing', domain: 'example.com', text: 'point 1 of' }] } });
+    const side = await (await r.fetch()).json();
+    await r.fulfill({ json: { ...side, links: [{ url, domain: 'example.com', text: url }], clips: side.clips.map((c: object, i: number) => (i ? c : { ...c, t: `Look at ${url} for this` })) } });
   });
   await enter(page, 'onepassword', '&narrate&t=1h');
   await call(page, 'sit');
   const got = await page.evaluate(async () => {
-    const t = (window as unknown as { __tohn: T }).__tohn, link = document.getElementById('placard')!, bar = document.getElementById('floorbar')!, rows: { near: number; close: boolean; under: boolean }[] = [];
+    const t = (window as unknown as { __tohn: T }).__tohn, $ = (id: string) => document.getElementById(id)!, link = $('placard'), bar = $('floorbar'), subs = $('subs');
+    const rows: { near: number; close: boolean; under: boolean }[] = [], over: number[] = []; let hidden = 0, longest = 0;
     for (let n = 0; n < 60 * 30; n++) {
       t.frame(1 / 30, false);
       if (n % 10 === 0) await new Promise((r) => setTimeout(r, 4));
@@ -650,13 +653,22 @@ test('a link someone brings up floats over their hair, not across their face, ho
       if (!q) continue;
       const b = link.getBoundingClientRect();
       rows.push({ near: Math.hypot(Math.max(b.left - q.x, 0, q.x - b.right), Math.max(b.top - q.y, 0, q.y - b.bottom)) / q.r, close: q.r > innerHeight * 0.09, under: b.top < bar.getBoundingClientRect().bottom });
+      // the words themselves, not only the box they're in
+      if (n % 5) continue;
+      const words = document.createRange(), box = subs.getBoundingClientRect(); words.selectNodeContents(subs);
+      const lines = [...words.getClientRects()].filter((w) => w.width);
+      over.push(...lines.map((w) => Math.max(box.left - w.left, w.right - box.right)));
+      hidden = lines.some((w) => w.left < b.right && w.right > b.left && w.top < b.bottom && w.bottom > b.top) ? hidden + 5 / 30 : 0; longest = Math.max(longest, hidden);
     }
-    return rows;
+    return { rows, over, longest };
   });
-  expect(got.filter((r) => r.close).length, 'seen close').toBeGreaterThan(60);
-  expect(got.filter((r) => r.near < 0.8).length, 'frames of it across a face').toBe(0);
-  expect(got.filter((r) => r.near > 3.5).length, 'or away from whoever brought it up').toBe(0);
-  expect(got.filter((r) => r.under).length, 'or up under the title').toBe(0);
+  const { rows, over, longest } = got;
+  expect(rows.filter((r) => r.close).length, 'seen close').toBeGreaterThan(60);
+  expect(rows.filter((r) => r.near < 0.8).length, 'frames of it across a face').toBe(0);
+  expect(rows.filter((r) => r.near > 3.5).length, 'or away from whoever brought it up').toBe(0);
+  expect(rows.filter((r) => r.under).length, 'or up under the title').toBe(0);
+  expect(over.length).toBeGreaterThan(50); expect(Math.max(...over), 'px of words outside the caption').toBeLessThan(2);
+  expect(longest, 'seconds of words under the link itself (it may go past them)').toBeLessThan(0.7);
 });
 
 test('a note has its place to itself: no table\'s sign shows through it', async ({ page }) => {
