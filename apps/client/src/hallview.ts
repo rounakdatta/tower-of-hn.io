@@ -25,8 +25,8 @@ const HALL_CHAIRS = HALL_TABLES * 8;
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
 /** a pendant lamp hangs this high over its table */
 export const LAMP_Y = FLOOR_H * 0.8;
-/** a high table's top (m) */
-const TALL_TOP = 1.06;
+/** the tops of a table and of a high one (m) */
+export const TABLE_TOP = 0.765, TALL_TOP = 1.06;
 
 /** how a table looks right now: opened (0..1, eased), its glow (0..), whether it has the floor (0..1, eased) */
 export interface TableLook { lit: number; glow: number; focus: number }
@@ -184,7 +184,7 @@ export class HallView {
     for (let k = 0; k < n; k++) {
       const t = plan.tables[k];
       // (a high table stands at the elbow, with a little lamp on it instead of one over it)
-      this.tables.setMatrixAt(k, m.compose(p.set(t.x, 0, t.z), q.identity(), s.set(t.r, t.tall ? TALL_TOP / 0.765 : 1, t.r)));
+      this.tables.setMatrixAt(k, m.compose(p.set(t.x, 0, t.z), q.identity(), s.set(t.r, t.tall ? TALL_TOP / TABLE_TOP : 1, t.r)));
       this.lamps.setMatrixAt(k, m.compose(p.set(t.x, t.tall ? TALL_TOP + 0.13 - LAMP_Y * 0.32 : 0, t.z), q.identity(), t.tall ? s.set(0.32, 0.32, 0.32) : s.set(1, 1, 1)));
       const pr = t.tall ? 1.5 : t.r + 2.2;
       this.pools.setMatrixAt(k, m.compose(p.set(t.x, 0.025, t.z), q.identity(), s.set(pr * 2, 1, pr * 2)));

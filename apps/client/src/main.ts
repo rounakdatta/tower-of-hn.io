@@ -22,8 +22,10 @@ import { Stage } from './stage.ts';
 import { lineOf, turnAt, stepFrom, parseT, formatT, type Line } from './timeline.ts';
 import { Scrubber, lineModel } from './scrubber.ts';
 import { Director } from './director.ts';
-import { HallView, LAMP_Y } from './hallview.ts';
+import { HallView, LAMP_Y, TABLE_TOP, TALL_TOP } from './hallview.ts';
+import { tableUnder } from './building.ts';
 import { clearest, hidden, reach, turnsTo, COMPANY } from './view.ts';
+import { PlaceCards } from './placecards.ts';
 import { FloorMode } from './floormode.ts';
 import { FloorVoice } from './floorvoice.ts';
 import { HallSound } from './hallsound.ts';
@@ -148,6 +150,8 @@ const hallStage = new Stage(crowd, hallAudience, interior, room);
 hallStage.clock = () => clock;
 const floorMode = new FloorMode(hallView, hallAudience);
 floorMode.ripple = !reducedMotion;
+// names on the tables, in front of whoever sits there (a phone's picture is small: so is their canvas)
+const cards = new PlaceCards(hallView, matchMedia('(hover: none)').matches ? 0.75 : 1, reducedMotion);
 // the hall as you hear it round the voices: its echo, people talking at other tables, a laugh, a mug, steps (hallsound.ts)
 const hallSound = new HallSound(audio, (k) => { const s = spots[k]; return s ? { x: s.pos.x, y: roomY + 1.25, z: s.pos.z } : null; });
 const floorVoice = new FloorVoice(sync, audio, crowd, room, () => stage);
@@ -1503,28 +1507,37 @@ renderer.domElement.addEventListener('pointerup', (e) => {
   if (mode !== 'table' || performance.now() - downAt > 400 || Math.hypot(e.clientX - downXY[0], e.clientY - downXY[1]) > 8) return;
   ptr.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
   ray.setFromCamera(ptr, camera);
-  const i = crowd.pick(ray);
-  if (i >= 0) showProfile(crowd.people[i].name);
-  else if (room.stage) { const a = audience.pick(ray.ray); if (a >= 0) showProfile(audience.names[a]); }
+  const who = whoUnder();
+  if (who) showProfile(who);
 });
-const floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), hitPoint = new THREE.Vector3();
+const floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), hitPoint = new THREE.Vector3(), seenHead = new THREE.Vector3(), rayFrom = new THREE.Vector3();
+/** Who's under the ray: someone, or the card with their name on it, whichever is nearer. */
+function whoUnder(): string | null {
+  const i = crowd.pick(ray), a = i < 0 && room.stage ? audience.pick(ray.ray) : -1, card = building ? cards.pick(ray.ray) : null;
+  if (i >= 0) crowd.headPos(i, seenHead); else if (a >= 0) { audience.headAt(a, seenHead); seenHead.y += roomY; }
+  if (card && ((i < 0 && a < 0) || seenHead.distanceTo(ray.ray.origin) > card.far)) return floorMode.plan!.people[card.who].name;
+  return i >= 0 ? crowd.people[i].name : a >= 0 ? audience.names[a] : null;
+}
 /** What's at a point on the screen: someone, a table, or the floor (and where). */
-function aimAt(x: number, y: number): { kind: 'person'; i: number } | { kind: 'audience'; name: string } | { kind: 'table'; spot: TableSpot } | { kind: 'floor' | null; at?: THREE.Vector3 } {
+function aimAt(x: number, y: number): { kind: 'person'; name: string } | { kind: 'table'; spot: TableSpot } | { kind: 'floor' | null; at?: THREE.Vector3 } {
   ptr.set((x / innerWidth) * 2 - 1, -(y / innerHeight) * 2 + 1);
   ray.setFromCamera(ptr, camera);
-  const i = crowd.pick(ray);
-  if (i >= 0) return { kind: 'person', i };
-  if (room.stage) { const a = audience.pick(ray.ray); if (a >= 0) return { kind: 'audience', name: audience.names[a] }; }
-  const hit = ray.intersectObject(interior.tableMesh)[0];
-  const sp = hit?.instanceId !== undefined ? spots.filter((x) => !x.bar)[hit.instanceId] : undefined;
-  if (sp && (!hit || hit.distance < 14)) return { kind: 'table', spot: sp };
+  const name = whoUnder();
+  if (name) return { kind: 'person', name };
+  if (building) {
+    const hit = floorMode.plan && tableUnder(floorMode.plan, rayFrom.copy(ray.ray.origin).setY(ray.ray.origin.y - roomY), ray.ray.direction, (t) => (t.tall ? TALL_TOP : TABLE_TOP));
+    if (hit && ui.asOf?.(spots[hit.table])) return { kind: 'table', spot: spots[hit.table] };
+  } else {
+    const hit = ray.intersectObject(interior.tableMesh)[0], sp = hit?.instanceId !== undefined ? spots.filter((x) => !x.bar)[hit.instanceId] : undefined;
+    if (sp && hit.distance < 14) return { kind: 'table', spot: sp };
+  }
   floorPlane.constant = -roomY;
   return { kind: null, at: ray.ray.intersectPlane(floorPlane, hitPoint) ? hitPoint.clone() : undefined };
 }
 /** has `name` said something at one of this room's tables (so R can answer it here)? */
 function canReply(name: string) { return replyOn() && spots.some((s) => !s.bar && s.table.turns.some((t) => t.by === name)); }
-/** whoever is at a point on the screen (at a table, or in the audience), by name */
-function nameAt(a: ReturnType<typeof aimAt>) { return a.kind === 'person' ? crowd.people[a.i].name : a.kind === 'audience' ? a.name : null; }
+/** whoever is at a point on the screen, by name */
+function nameAt(a: ReturnType<typeof aimAt>) { return a.kind === 'person' ? a.name : null; }
 /** the table you're standing beside (close enough to sit), if any */
 function nearTable() {
   let best: TableSpot | null = null, bd = 1.45;
@@ -1534,8 +1547,7 @@ function nearTable() {
 walk.onTap = (x, y) => {
   const a = aimAt(x, y);
   if (a.kind !== 'person') { chose = ui.chosen = true; if (tapHint) { tapHint = false; ui.hint(''); } }
-  if (a.kind === 'person') { walk.release(); showProfile(crowd.people[a.i].name); return; }
-  if (a.kind === 'audience') { walk.release(); showProfile(a.name); return; }
+  if (a.kind === 'person') { walk.release(); showProfile(a.name); return; }
   if (a.kind === 'table') {
     if (nearTable() === a.spot) sit(a.spot, true);                              // already beside it: sit down
     else walkToTable(a.spot);
@@ -1588,9 +1600,9 @@ async function warmShaders() {
     hallView.group.add(scraps!); hallView.group.visible = true; hallView.group.position.y = -400;
     hallAudience.group.visible = true; hallAudience.group.position.y = -400;
   }
-  crowd.warm(true); if (v2) audience.warm(true); if (fl) hallAudience.warm(true);
+  crowd.warm(true); if (v2) audience.warm(true); if (fl) { hallAudience.warm(true); cards.warm(true); }
   try { await renderer.compileAsync(scene, camera); } catch { /* then they compile on first use */ }
-  crowd.warm(false); if (v2) audience.warm(false); if (fl) hallAudience.warm(false);
+  crowd.warm(false); if (v2) audience.warm(false); if (fl) { hallAudience.warm(false); cards.warm(false); }
   gal?.removeFromParent();
   scraps?.removeFromParent();
   if (fl && !building) { hallView.group.visible = hallWas; hallAudience.group.visible = hallAud; }
@@ -1807,6 +1819,7 @@ function frame(dt: number, draw = true) {
     else if (mode === 'floor' && mixer.focus) { const l = mixer.speaking(mixer.focus); if (l && l.who >= 0) audience.focus(crowd.headPos(l.who, focusAt), clock, l.who); }
     if (building) costed('audience', () => audience.update(camera, clock, dt)); else audience.update(camera, clock, dt);
   }
+  cards.update(building ? floorMode.plan : null, camera.position, (who) => floorMode.here(who), clock, dt);
   crowd.view(camera);
   ui.update();
   if (dofOn) {
@@ -1855,7 +1868,8 @@ function captionFrame(dt: number) {
   let n = 0;
   const face = (p: THREE.Vector3) => { const q = (faces[n] ??= { x: 0, y: 0, r: 0 }); if (onScreen(p, q) && q.r > innerHeight * 0.034) n++; };
   for (let i = 0; i < crowd.people.length; i++) if (i !== l.who && !crowd.people[i].hidden) face(crowd.headPos(i, faceAt));
-  if (room.stage) for (const i of audience.near(camera.position.x, camera.position.z, 4, nearFaces)) { audience.headAt(i, faceAt); faceAt.y += roomY; face(faceAt); }
+  // (everyone out in the room as far as their face is that big: further through a long lens)
+  if (room.stage) for (const i of audience.near(camera.position.x, camera.position.z, Math.min(9, 2 / Math.tan((camera.fov * Math.PI) / 360)), nearFaces)) { audience.headAt(i, faceAt); faceAt.y += roomY; face(faceAt); }
   // (nor over the lamp of the table they're at: pale words on a bright shade can't be read)
   const at = !building ? null : mode === 'table' ? director.spot : floorVoice.current()?.spot;
   if (at && !floorMode.plan?.tables[at.index]?.tall) { const q = (faces[n] ??= { x: 0, y: 0, r: 0 }); if (onScreen(faceAt.set(at.pos.x, roomY + LAMP_Y, at.pos.z), q)) { q.r *= 1.7; n++; } }
@@ -2056,6 +2070,8 @@ if (recording) {
     floorView: () => ({ cam: [camera.position.x, camera.position.z], busy: rig.busy(clock), following: follow, misses: followMisses }),
     /** where the camera would stand for `name` speaking at table k before they're in the room (x, z) */
     floorAim: (k: number, name: string) => { const sp = spots[k], u = sp?.table.turns.find((x) => x.by === name), c = u ? followAim(sp, -1, u, new THREE.Vector3()) : null; return c ? [c.x, c.z] : null; },
+    /** the name cards that are out: whose, at which table, where, how far up */
+    cards: () => cards.state(),
     /** where the hall's lift is (world x, z) */
     floorLift: () => { const p = hallView.lift.getWorldPosition(new THREE.Vector3()); return { x: p.x, z: p.z }; },
     /** the lift's chimes so far (someone walked in as the floor played) */

@@ -292,6 +292,35 @@ export function frontOf(t: PlanTable): Spot[] {
   return out;
 }
 
+/** how far in from the table's edge a place card stands: past the hands resting there, before the middle */
+const CARD_IN = 0.27;
+/** Where the place card of whoever has seat s stands (facing: toward them; it has their name on both sides). A high table's
+ *  is on the room's side of its lamp. */
+export function cardOf(t: PlanTable, s: Spot): Spot {
+  const x = s.x - t.x, z = s.z - t.z, d = Math.hypot(x, z) || 1, r = t.tall ? -t.r * 0.58 : Math.max(0.16, t.r - CARD_IN);
+  return { x: t.x + (x / d) * r, z: t.z + (z / d) * r, facing: Math.atan2(x, z) };
+}
+/**
+ * Whose cards are out, for a lens at (x, z): those with a place at the tables within `near` m of it, the nearest table's
+ * first, `most` at the most. A table whose cards are out (`out`) keeps them for a metre more: the lens drifts, and a card
+ * doesn't bob up and down with it. Indices into plan.people, and the table and seat each is at.
+ */
+export function cardsNear(plan: Plan, x: number, z: number, near: number, most: number, here: (who: number) => boolean, out: (table: number) => boolean): { who: number; table: number; seat: number }[] {
+  const close = plan.tables.map((t) => ({ t, d: Math.hypot(t.x - x, t.z - z) })).filter((c) => c.d < near + (out(c.t.index) ? 1 : 0)).sort((a, b) => a.d - b.d);
+  const list: { who: number; table: number; seat: number }[] = [];
+  for (const { t } of close) for (let k = 0; k < t.seats.length && list.length < most; k++) if (t.seats[k].who >= 0 && here(t.seats[k].who)) list.push({ who: t.seats[k].who, table: t.index, seat: k });
+  return list;
+}
+/** The table whose top a ray meets first (origin o, direction d, room space), and how far along; null: none. */
+export function tableUnder(plan: Plan, o: { x: number; y: number; z: number }, d: { x: number; y: number; z: number }, top: (t: PlanTable) => number): { table: number; far: number } | null {
+  let best: { table: number; far: number } | null = null;
+  for (const t of plan.tables) {
+    const far = d.y ? (top(t) - o.y) / d.y : -1;
+    if (far > 0 && (!best || far < best.far) && Math.hypot(o.x + d.x * far - t.x, o.z + d.z * far - t.z) < t.r) best = { table: t.index, far };
+  }
+  return best;
+}
+
 /** What could break, measured: the closest two people (and who), anyone inside another table's lane, anyone
  *  outside the glass. For tests and for ?plan checks in the browser. */
 export function audit(plan: Plan) {

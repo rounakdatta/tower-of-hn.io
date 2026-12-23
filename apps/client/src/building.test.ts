@@ -5,7 +5,7 @@
 // way in. Run with: node --test apps/client/src/building.test.ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { planFloor, audit, frontOf, PLAN, type PlanIn } from './building.ts';
+import { planFloor, audit, frontOf, cardOf, cardsNear, tableUnder, PLAN, type PlanIn } from './building.ts';
 import { floorClock } from './floortime.ts';
 import { hnFloor } from './floorgen.ts';
 
@@ -146,4 +146,53 @@ test('58 tables and 5,000 people are planned in well under a second', () => {
   planFloor(c);
   const ms = performance.now() - t0;
   assert.ok(ms < 900, `${ms.toFixed(0)} ms`);
+});
+
+test('a place card stands on its own table in front of whoever sits there, past their hands, and touches no other card', () => {
+  for (const [people, tables] of [[1, 1], [2, 1], [5, 2], [50, 9], [356, 58], [3000, 58]] as const) {
+    for (const t of planOf(people, tables).plan.tables) {
+      const cards = t.seats.map((s) => cardOf(t, s));
+      cards.forEach((c, i) => {
+        const s = t.seats[i], out = Math.hypot(c.x - t.x, c.z - t.z);
+        // all of it on the table: its far corners too (0.15 m either side of its middle)
+        assert.ok(Math.hypot(out, 0.15) < t.r - 0.02, `a card ${out.toFixed(2)} m out on a top of ${t.r}`);
+        if (t.tall) return;
+        assert.ok(Math.hypot(s.x - c.x, s.z - c.z) > 0.5, 'past the hands in front of its person');
+        // turned to its person: straight along the line from the card to the chair
+        assert.ok((s.x - c.x) * Math.sin(c.facing) + (s.z - c.z) * Math.cos(c.facing) > Math.hypot(s.x - c.x, s.z - c.z) - 1e-6);
+        // two cards never cross: neighbours' middles are further apart than a card is wide
+        for (const o of cards.slice(i + 1)) assert.ok(Math.hypot(o.x - c.x, o.z - c.z) > 0.31, `${t.seats.length} chairs: cards ${Math.hypot(o.x - c.x, o.z - c.z).toFixed(2)} m apart`);
+      });
+    }
+  }
+});
+
+test('the cards that are out are those of the people in the room at the nearest tables, and never flutter at the edge', () => {
+  const { plan } = planOf(356, 58), all = () => true, none = () => false, t = plan.tables.find((x) => x.seats.length === 8)!;
+  const near = cardsNear(plan, t.x, t.z, 7, 32, all, none);
+  assert.deepEqual(near.slice(0, 8).map((c) => c.table), Array(8).fill(t.index), 'the nearest table\'s first');
+  assert.ok(near.length <= 32 && near.every((c) => Math.hypot(plan.tables[c.table].x - t.x, plan.tables[c.table].z - t.z) < 7));
+  assert.ok(near.every((c) => plan.tables[c.table].seats[c.seat].who === c.who && plan.people[c.who].home === c.table), 'each at its own person\'s place');
+  assert.equal(cardsNear(plan, t.x, t.z, 7, 5, all, none).length, 5, 'no more than there are');
+  // someone who isn't in the room has no card
+  const gone = t.seats[2].who;
+  assert.ok(!cardsNear(plan, t.x, t.z, 7, 32, (w) => w !== gone, none).some((c) => c.who === gone));
+  assert.equal(cardsNear(plan, t.x, t.z, 7, 32, none, none).length, 0);
+  // at the edge: out only when nearer than that, and then kept for a metre more
+  const edge = (d: number, out: boolean) => cardsNear({ ...plan, tables: [t] }, t.x + d, t.z, 7, 32, all, () => out).length > 0;
+  assert.deepEqual([edge(6.9, false), edge(7.1, false), edge(7.1, true), edge(8.1, true)], [true, false, true, false]);
+});
+
+test('pointing at a table top finds that table and no other, from wherever you look', () => {
+  const { plan } = planOf(356, 58), top = (t: { tall: boolean }) => (t.tall ? 1.06 : 0.765), eye = { x: 0, y: 1.62, z: plan.R - 1.7 };
+  const at = (x: number, y: number, z: number) => ({ x: x - eye.x, y: y - eye.y, z: z - eye.z });
+  for (const t of plan.tables) {
+    const hit = tableUnder(plan, eye, at(t.x + t.r * 0.5, top(t), t.z), top);
+    assert.ok(hit, `table ${t.index}`);
+    // (a nearer table may stand in the way; nothing further is ever chosen)
+    if (hit!.table !== t.index) assert.ok(hit!.far < 1);
+  }
+  assert.ok(plan.tables.filter((t) => tableUnder(plan, eye, at(t.x, top(t), t.z), top)!.table === t.index).length > plan.tables.length * 0.8, 'nearly all can be pointed at from the door');
+  assert.equal(tableUnder(plan, eye, { x: 0, y: 1, z: -1 }, top), null, 'the ceiling is no table');
+  assert.equal(tableUnder(plan, eye, { x: 0, y: 0, z: -1 }, top), null, 'nor is the far wall');
 });
