@@ -25,6 +25,7 @@ import { Director } from './director.ts';
 import { HallView, LAMP_Y, TABLE_TOP, TALL_TOP } from './hallview.ts';
 import { tableUnder } from './building.ts';
 import { clearest, hidden, reach, turnsTo, COMPANY } from './view.ts';
+import { Portrait } from './portrait.ts';
 import { Pacer, beatOf } from './pacer.ts';
 import { PlaceCards } from './placecards.ts';
 import { FloorMode } from './floormode.ts';
@@ -1562,6 +1563,18 @@ walk.onTap = (x, y) => {
 };
 
 // ---------------------------------------------------------------- commenters: who they are
+const portrait = new Portrait(renderer, scene, rim);
+/** a picture of someone as they are right now, if they're in the room */
+function pictureOf(name: string) {
+  const at = new THREE.Vector3(), i = crowd.index(name), p = crowd.people[i], a = room.stage ? stage.ix.get(name) ?? -1 : -1;
+  let yaw = 0;
+  if (mode === 'tower') return null;
+  if (p && !p.hidden) { crowd.headPos(i, at); yaw = p.pose.facing + p.expr.turn + Math.max(-1.1, Math.min(1.1, p.expr.yaw)); }
+  else if (a >= 0 && audience.present(a)) { audience.headAt(a, at); at.y += roomY; yaw = audience.places[a].facing + audience.headTurn(a, clock).yaw; }
+  else return null;
+  // (who is drawn, and how finely, is worked out for the lens that's looking: this one, and then ours again)
+  return portrait.take(at, yaw, (lens) => { crowd.view(lens); if (a >= 0) { audience.resort(); audience.update(lens, clock, 0); audience.resort(); } });
+}
 const profiles = new Map<string, Promise<unknown>>();
 function showProfile(name: string, prefer?: number) {
   const here = spots.filter((s) => s.table.turns.some((t) => t.by === name));
@@ -1577,6 +1590,7 @@ function showProfile(name: string, prefer?: number) {
     p.then((x) => { if (!x) profiles.delete(name); });
   }
   ui.meet(name);
+  ui.picture(name, pictureOf(name));
   // the card leads somewhere: to their table (the nearest one they've spoken at), when that's not where you are
   const near = here.slice().sort((a, b) => Math.hypot(a.pos.x - walk.pos.x, a.pos.z - walk.pos.z) - Math.hypot(b.pos.x - walk.pos.x, b.pos.z - walk.pos.z))[0];
   const go = mode === 'floor' && near && nearTable() !== near ? () => walkToTable(near) : undefined;

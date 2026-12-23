@@ -154,8 +154,9 @@ export class UI {
       ? `<p class="brief">${esc(d.brief)}</p>${d.interests?.length ? `<div class="chips">${d.interests.slice(0, 6).map((t) => `<span>${esc(t)}</span>`).join('')}</div>` : ''}<p class="ai">Summarised by AI from their public comments</p>`
       : d ? '' : '<p class="brief wait">Reading their comments…</p>';
     const about = d?.about ? `<blockquote>${esc(d.about)}</blockquote>` : '';
+    const shot = this.shot?.name === p.name ? this.shot : null;
     el.innerHTML = `<button class="x" type="button" aria-label="Close">×</button>
-      <div class="who">${avatar(p.name)}<div><h2>${esc(p.name)}</h2>${d?.role ? `<div class="role">${esc(d.role)}</div>` : ''}<div class="meta">${esc(meta)}</div></div></div>
+      <div class="who">${shot ? '<span class="ava" aria-hidden="true"></span>' : avatar(p.name)}<div><h2>${esc(p.name)}</h2>${d?.role ? `<div class="role">${esc(d.role)}</div>` : ''}<div class="meta">${esc(meta)}</div></div></div>
       ${brief}${about}
       <div class="foot">${p.hear ? `<button class="hear" type="button">${p.said === 1 ? 'Hear their comment' : `Hear all ${p.said} comments`} →</button>` : p.go ? `<button class="hear" type="button">Hear them at their table →</button>` : `<span class="here">${esc(here)}</span>`}<span class="acts">${p.reply ? `<button class="answer" type="button">Reply</button>` : ''}<a href="https://news.ycombinator.com/user?id=${encodeURIComponent(p.name)}" target="_blank" rel="noopener">On Hacker News ↗</a></span></div>`;
     const answer = el.querySelector('.answer') as HTMLElement | null;
@@ -163,7 +164,22 @@ export class UI {
     const hear = el.querySelector('.hear') as HTMLElement | null;
     if (hear && (p.hear || p.go)) { const go = (p.hear ?? p.go)!; hear.onclick = (e) => { e.stopPropagation(); this.profile(null); go(); }; }
     (el.querySelector('.x') as HTMLElement).onclick = () => this.profile(null);
+    if (shot?.done) el.querySelector('.ava')!.append(shot.done);
     el.classList.add('show');
+  }
+
+  private shot: { name: string; done: HTMLCanvasElement | null } | null = null;
+  /** Someone's picture for the card about to open (portrait.ts), still being taken; null: they aren't there to be seen, and
+   *  their card has a drawing of them. */
+  picture(name: string, taking: Promise<HTMLCanvasElement> | null) {
+    const shot = (this.shot = taking && { name, done: null as HTMLCanvasElement | null });
+    taking?.then((c) => {
+      shot!.done = c;
+      if (this.shot !== shot || $('profile').dataset.name !== name) return;
+      c.classList.add('new');                              // (it develops; put back when the card is written again, it's just there)
+      $('profile').querySelector('.ava')?.append(c);
+      setTimeout(() => c.classList.remove('new'), 400);
+    }, () => { if (this.shot === shot) { this.shot = null; const el = $('profile').querySelector('.ava'); if (el && $('profile').dataset.name === name) el.outerHTML = avatar(name); } });
   }
 
   private header: { rank: number; title: string; id: number; url?: string } | null = null;
