@@ -96,7 +96,7 @@ export class HallSound {
     if (now > this.mugAt && o.tables.length) {
       this.mugAt = now + 6 + (Math.random() * 16) / (0.4 + full);
       const p = this.at(o.tables[Math.floor(Math.random() * o.tables.length)]);
-      if (p) this.play('mug', p, 0.22 + Math.random() * 0.12, 5000);
+      if (p) this.play('mug', p, 0.4 + Math.random() * 0.2, 5000);
     }
   }
 
@@ -107,10 +107,11 @@ export class HallSound {
   }
   /** Something was said that stops the talk round it. */
   hush(now: number, secs = 1.8) { this.hushed = Math.max(this.hushed, now + secs); this.next = 0; }
-  /** Your own foot on the boards (under you, so nowhere in particular); `hard`: 0 strolling, 1 hurrying */
-  step(hard = 0) { this.play('step', null, 0.05 + 0.05 * hard, 1500 + 900 * hard); }
+  /** Your own foot on the boards (under you, so nowhere in particular); `hard`: 0 strolling, 1 hurrying. (Measured: about
+   *  6 dB over the murmur of thirty people, 14 under a voice. At half that it was there and nobody could have heard it.) */
+  step(hard = 0) { this.play('step', null, 0.11 + 0.07 * hard, 1500 + 900 * hard); }
   /** Someone else's, over there */
-  stepAt(p: V3) { this.play('step', p, 0.13, 2600); }
+  stepAt(p: V3) { this.play('step', p, 0.24, 2600); }
 
   private play(what: 'laugh' | 'step' | 'mug', p: V3 | null, gain: number, hz: number, after = 0) {
     const ctx = this.audio.ctx, buf = this.kit;
