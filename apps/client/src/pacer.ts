@@ -9,9 +9,12 @@
 
 /** a frame is up for at most this long: smooth (58 a second or more), or steady (29 or more), in ms */
 const SMOOTH = 1000 / 58, STEADY = 1000 / 29;
-/** too slow: more than this share of the frames late, lately (LATELY s of them); room to spare: hardly any for ROOM s;
- *  what was too slow is tried once more after AGAIN s of that */
-const LATE = 0.16, LATELY = 1.2, ROOM = 12, AGAIN = 60;
+/** too slow: more than this share of the frames late, lately (LATELY s of them); room to spare: hardly any for ROOM s */
+const LATE = 0.16, LATELY = 1.2, ROOM = 12;
+/** what can be seen to go (the glow, a picture softer than the screen) goes only for a machine that's late for a WHILE (s):
+ *  one rough second, a floor arriving on a cold machine, took the glow off a desktop for the rest of the visit. And it's
+ *  tried once more after AGAIN s with FEW late */
+const WHILE = 4, AGAIN = 60, FEW = 0.05;
 
 export interface Picture {
   /** pixels per CSS pixel, and no glow or soft focus */
@@ -27,10 +30,13 @@ export class Pacer implements Picture {
   lite = false;
   /** beats a frame is up for now */
   beats = 1;
-  /** the share of frames late, lately */
+  /** the share of frames late, lately, and over a while */
   late = 0;
+  private slow = 0;
   private drawn = -1;
+  /** how long hardly any have been late, and few (s) */
   private fine = 0;
+  private good = 0;
   /** nothing is judged for a while (s): at the start, and after a change (shaders compile, buffers are made) */
   private settle = 3;
   /** shaders are being built off the frame: frames come late for that, on any machine, the first time it's here */
@@ -64,14 +70,15 @@ export class Pacer implements Picture {
     if (this.settle > 0) return dt;
     // (a display may slow its own beat for a still finger, 90 a second to 60: 50 frames a second are never late. A share of
     // the frames, however long each was up: counted by their length, four hiccups in a row were a machine that can't keep up)
-    this.late += ((gap > Math.max((n + 0.5) * this.beat, 20) ? 1 : 0) - this.late) * Math.min(1, (n * this.beat) / 1000 / LATELY);
+    const miss = gap > Math.max((n + 0.5) * this.beat, 20) ? 1 : 0, each = (n * this.beat) / 1000;
+    this.late += (miss - this.late) * Math.min(1, each / LATELY);
+    this.slow += (miss - this.slow) * Math.min(1, each / WHILE);
     this.fine = this.late < 0.02 ? this.fine + dt : 0;
+    this.good = this.slow < FEW ? this.good + dt : 0;
+    if (this.fine > ROOM) this.before = null;              // (it's proved itself)
     if (this.late > LATE) this.ease(t, calm && !resting);
-    else if (this.fine > ROOM) {
-      this.before = null;                                  // (it's proved itself)
-      if (this.dpr < this.most && this.dpr + 0.25 < this.never) this.better(this.dpr + 0.25, this.lite);
-      else if (this.fine > AGAIN && !this.tried && (this.lite || this.dpr < this.cap)) { this.tried = true; this.never = Infinity; this.better(this.dpr + (this.lite ? 0 : 0.25), false); }
-    }
+    else if (this.fine > ROOM && this.dpr < this.most && this.dpr + 0.25 < this.never) this.better(this.dpr + 0.25, this.lite);
+    else if (this.good > AGAIN && !this.tried && (this.lite || this.dpr < this.cap)) { this.tried = true; this.never = Infinity; this.better(this.dpr + (this.lite ? 0 : 0.25), false); }
     return dt;
   }
   private get most() { return this.lite ? 1 : this.cap; }
@@ -82,6 +89,7 @@ export class Pacer implements Picture {
     if (this.before) this.to(this.before.dpr, this.before.lite);
     else if (calm && this.phone && this.fit(STEADY) > this.beats) { this.restTill = t + this.rest * 1000; this.rest = Math.min(960, this.rest * 2); this.again(); }
     else if (this.dpr > 1) this.to(Math.max(1, this.dpr - 0.25), this.lite);
+    else if (this.slow < LATE) return;
     else if (!this.lite) this.to(this.dpr, true);
     else if (this.dpr > 0.75) this.to(0.75, true);
     else this.again();                                     // (nothing left to give up)
@@ -92,7 +100,7 @@ export class Pacer implements Picture {
     this.again();
     this.change(this);
   }
-  private again() { this.late = 0; this.fine = 0; this.settle = 1.5; }
+  private again() { this.late = this.slow = 0; this.fine = this.good = 0; this.settle = 1.5; }
 }
 
 /**

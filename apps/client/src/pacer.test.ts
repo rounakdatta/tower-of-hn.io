@@ -106,6 +106,36 @@ test('a glow given up in a bad minute comes back', () => {
   assert.deepEqual([p.dpr, p.lite, p.tried], [1, false, true], JSON.stringify(changes));
 });
 
+/** frames by hand, on a desk with nothing sharper to give up than the glow: `gaps` (ms) after one another */
+function desk() {
+  const p = new Pacer(1000 / 60, 1, false, () => {});
+  let t = 0, most = 0;
+  return { p, most: () => most, run(...gaps: number[]) { for (const g of gaps) { p.tick(t += g, false); most = Math.max(most, p.late); } } };
+}
+const smooth = (secs: number) => Array<number>(Math.round(secs * 60)).fill(1000 / 60);
+/** twenty frames late out of thirty: a floor arriving on a Mac with three slow cores, the first time ever */
+const ROUGH = Array.from({ length: 30 }, (_, k) => (k % 3 ? 33 + (k % 4) * 16 : 1000 / 60));
+
+test('a rough second now and then takes nothing away that you\'d see', () => {
+  const m = desk();
+  m.run(...smooth(10));
+  for (let n = 0; n < 4; n++) m.run(...ROUGH, ...smooth(4));
+  assert.ok(m.most() > 0.2, `rough: ${m.most().toFixed(2)} of its frames late`);
+  assert.equal(m.p.lite, false);
+  // (four seconds of it on end is another matter)
+  m.run(...ROUGH, ...ROUGH, ...ROUGH, ...ROUGH);
+  assert.equal(m.p.lite, true);
+});
+
+test('the glow comes back to a machine that has the odd hiccup and is fine otherwise', () => {
+  const m = desk();
+  m.run(...smooth(10), ...ROUGH, ...ROUGH, ...ROUGH, ...ROUGH);
+  assert.equal(m.p.lite, true);
+  // (two late in every hundred or so, never all at once: how a cold Mac went on, a minute into its visit)
+  for (let k = 0; k < 80 * 60; k += 100) m.run(...smooth(40 / 60), 34, ...smooth(6 / 60), 51, ...smooth(52 / 60));
+  assert.equal(m.p.lite, false);
+});
+
 test('a machine drawing without a GPU, a few frames a second, gives up what it can too', () => {
   const r = run({ hz: 60, cost: byPixels(350), phone: false, cap: 2 }, 120, () => false);
   assert.deepEqual([look(r).dpr, look(r).lite], [0.75, true]);
