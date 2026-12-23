@@ -33,7 +33,7 @@ Written 20 Nov 2026. Prices were read on the day; sources are listed at the end.
   - Sound plays with the iPhone's silent switch on.
   - The lock screen shows what's playing.
   - It can be installed to the home screen (full screen).
-  - Tables render at 30 fps on phones, and resolution adapts to load.
+  - Phones render at 60 fps, at tables too; one that can't keep it falls back to an even 30, and resolution adapts to load.
 - **Smaller payloads.** gzip and brotli: the script drops from 964 KB to 238 KB, a floor from 75 KB to 17 KB.
 
 ## The short answer
