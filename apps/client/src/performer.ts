@@ -9,6 +9,7 @@ import type { Sidecar, Clip, Turn } from './sync.ts';
 import { relax, type Crowd, type Expr } from './people.ts';
 import type { TableSpot } from './interior.ts';
 import { speech, mouth, pulse, shut, phraseAt, type Speech } from './say.ts';
+import { heated } from './pace.ts';
 import { BODY } from './pose.ts';
 
 export const FACE: Record<string, Partial<Expr>> = {
@@ -146,16 +147,16 @@ export class Performer {
     }
     const { E, I, ST, C } = tone(s.side);
     // a comeback that really stings gets them out of their chair, as a heated line does
-    const heated = (E === 'angry' && I >= 0.45) || (I >= 0.82 && (ST === 'disagree' || ST === 'correct')) || (ST === 'retort' && I >= 0.62);
+    const hot = heated({ E, I, ST, C }) || (ST === 'retort' && I >= 0.62);
     let gesture: Gesture | null = null, len = 2.4;
-    if (heated || ST === 'retort' || ((ST === 'disagree' || ST === 'correct') && I >= 0.5)) gesture = 'point';
+    if (hot || ST === 'retort' || ((ST === 'disagree' || ST === 'correct') && I >= 0.5)) gesture = 'point';
     else if (C.includes('uncertain')) gesture = 'shrug';
     else if (C.includes('question') || ST === 'question') gesture = 'palms';
     else if (E === 'excited' && I >= 0.45) { gesture = 'arms-up'; len = 1.4; }
     else if (C.includes('frustrated') || E === 'sad') { gesture = 'facepalm'; len = 1.8; }
     else if (E === 'contemplative') { gesture = 'chin'; len = Math.max(1.6, Math.min(2.6, end - start - 0.4)); }
     else if (ST === 'agree' || ST === 'praise') gesture = 'palms';
-    p = { S, A, to, start, end, stand: heated && S >= 0 && !!this.crowd.people[S]?.pose.seated, gesture, gestureLen: len,
+    p = { S, A, to, start, end, stand: hot && S >= 0 && !!this.crowd.people[S]?.pose.seated, gesture, gestureLen: len,
       laughEnd: ST === 'joke' || C.includes('joke'), E, I, ST, C };
     this.plans.set(s.turn.id, p);
     return p;
@@ -193,7 +194,8 @@ export class Performer {
     // what the voice is doing (a head and a hand take a tenth of a second to get anywhere: they're told early)
     const sp = live ? speech(live.clip) : null, ct = live ? at - live.start : 0;
     if (sp) pulse(sp, ct + 0.11, BEATS); else BEATS.fill(0);
-    if (cur) mouth(sp!, ct, LIPS_AT); else LIPS_AT.fill(0);
+    // someone still on their last word as the next one comes in over them
+    const under = cur ? lines.find((x) => x !== cur && x.start <= at && x.end > at && x.who >= 0 && x.who !== speaking) ?? null : null;
     if (cur && sp) for (const p of sp.phrases) if (p.e <= ct && cur.start + p.e > this.breath + 0.2) { this.breath = cur.start + p.e; this.breaths++; }
     // a heated reply about to start: its speaker is already getting up while the other one finishes
     const nextUp = lines.find((x) => x.start > at && x.start - at < RISE_LEAD + 0.1 && x.side.clips[0] === x.clip && x.turn.id !== live?.turn.id);
@@ -222,6 +224,7 @@ export class Performer {
         t.brow = -0.2; t.browIn = -0.95; t.lidTilt = 0.75; t.lid = 0.9; t.smile = -0.3; t.flush = 0.45; t.teeth = 0.4;
       } else if (i !== speaking) this.listen(i, t, plan, inTurn, at, upcoming, toHead);
       if (i === speaking) this.voice(i, t, cur!, plan, sp!, at, ct, performing);
+      else if (i === under?.who) { this.wear(t, FACE[tone(under.side).E] ?? FACE.mundane, 0.6); this.lips(t, speech(under.clip), at - under.start); }
       // someone looking at a point (you walking up, or answering them): it wins over whatever else they were doing
       const lk = this.looks.get(i);
       if (lk && at < lk.until) { this.look(i, t, this.hTmp.set(lk.x, lk.y, lk.z), 0.55); away = 0; } else if (lk) this.looks.delete(i);
@@ -297,12 +300,17 @@ export class Performer {
     t.smile += ((em.smile ?? 0.15) - t.smile) * w; t.lid += ((em.lid ?? 1) - t.lid) * w;
   }
 
+  private lips(t: Expr, sp: Speech, ct: number) {
+    mouth(sp, ct, LIPS_AT);
+    t.open = LIPS_AT[0]; t.wide = LIPS_AT[1] + Math.max(0, t.smile) * 0.25; t.press = LIPS_AT[2]; t.bite = LIPS_AT[3]; t.jaw = t.open * 0.9;
+    t.shut = Math.max(t.shut, shut(sp, ct));
+  }
+
   /** Whoever's voice it is: the mouth, and the face round it. (A quoted line is said by whoever is quoted.) */
   private voice(i: number, t: Expr, cur: Line, plan: Plan | null, sp: Speech, at: number, ct: number, performing: boolean) {
-    const em = FACE[tone(cur.side).E] ?? FACE.mundane, open = LIPS_AT[0], flip = this.crowd.seed(i, 5) > 0.5 ? 1 : -1;
-    this.wear(t, em, 1);
-    t.open = open; t.wide = LIPS_AT[1] + Math.max(0, t.smile) * 0.25; t.press = LIPS_AT[2]; t.bite = LIPS_AT[3]; t.jaw = open * 0.9;
-    t.shut = Math.max(t.shut, shut(sp, ct));
+    const em = FACE[tone(cur.side).E] ?? FACE.mundane, flip = this.crowd.seed(i, 5) > 0.5 ? 1 : -1;
+    this.wear(t, em, 1); this.lips(t, sp, ct);
+    const open = t.open;
     t.blinkRate = em.blinkRate ?? -0.95;                 // (they blink in the breaths: say.ts)
     t.brow += BEATS[1] * (0.28 + (plan?.I ?? 0.4) * 0.3);
     t.flush *= 0.5 + (plan?.I ?? 0.5) * 0.7;

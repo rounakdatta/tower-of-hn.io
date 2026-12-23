@@ -528,11 +528,11 @@ function seatActors(s: TableSpot) {
   if (!plan) return;
   for (const st of plan.tables[s.index]?.seats ?? []) {
     if (st.who < 0 || !floorMode.here(st.who)) continue;
-    const name = plan.people[st.who].name, i = crowd.show(name, { pos: new THREE.Vector3(st.x, 0, st.z), facing: st.facing, seated: true }, hallAudience.headTurn(st.who, clock));
+    const { name, seated } = plan.people[st.who], i = crowd.show(name, { pos: new THREE.Vector3(st.x, 0, st.z), facing: st.facing, seated }, hallAudience.headTurn(st.who, clock));
     if (i < 0) continue;
     room.forget(i);
     hallAudience.away(st.who, true, clock, false);
-    s.seats.push({ name, pos: crowd.people[i].pose.pos, facing: st.facing, seated: true });
+    s.seats.push({ name, pos: crowd.people[i].pose.pos, facing: st.facing, seated });
   }
 }
 /** ...and back: the table's actors are the audience again, where they were (in the room or not, as the floor has it) */

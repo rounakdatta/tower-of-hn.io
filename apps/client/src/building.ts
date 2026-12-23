@@ -1,9 +1,10 @@
 // The building (FLOOR_TIMELINE): one hall that holds a floor's whole conversation, every table and every person on it,
 // at places that never move however the floor is scrubbed. A table seats the first few who spoke there (whose first
-// comment on the floor was there); everyone else who started at that table stands round it, ring behind ring, beyond a
-// clear lane (where whoever has the floor stands, and the camera works). Tables go down in the order they opened,
-// each at the free spot nearest the middle: the first conversation in the centre, the later ones further out, so a
-// floor lights up from the middle outward as its thread ages. The hall is as big as that takes: a floor of five
+// comment on the floor was there); everyone else who started at that table stands round it in twos, threes and fours, row
+// behind row, beyond a clear lane (where whoever has the floor stands, and the camera works). Tables go down in the order
+// they opened, each at the free spot nearest the middle: the first conversation in the centre, the later ones further
+// out, so a floor lights up from the middle outward as its thread ages. A comment nobody has answered isn't a
+// conversation: whoever wrote it stands at a small high table along the glass, as people do at the edge of any party. The hall is as big as that takes: a floor of five
 // people is the tower's own room; the 1Password thread's 58 tables and 356 people need a hall several times as wide.
 //
 // The plan is a pure function of the floor's structure (who spoke first where, in what order the tables opened):
@@ -24,12 +25,18 @@ export const PLAN = {
   LANE: 0.8,
   /** the standing rings round a table: the first just past the lane, then a row apart, people a SPACING apart */
   RING0: 0.3,
-  ROW: 0.58,
+  ROW: 0.66,
   SPACING: 0.6,
   /** between two tables' outermost people: room to walk */
   AISLE: 1.0,
   /** from the outermost table to the glass */
   GLASS: 1.6,
+  /** a high table: its top, how far from its edge its person stands, how far its middle is from the glass, and from the
+   *  next one along it */
+  TALL: 0.3,
+  STAND: 0.34,
+  WINDOW: 1.2,
+  APART: 2.1,
   /** candidates for a table's spot: rings this far apart, points this far apart on each */
   STEP: 0.3,
 } as const;
@@ -50,8 +57,10 @@ export interface PlanTable {
   r: number;
   /** the radius everything of this table's stays inside (its people, its lane) */
   foot: number;
+  /** a high table, no chairs: one person stands at it */
+  tall: boolean;
   /** its chairs, and who sits in each (an index into people; every chair has someone: a table has as many chairs as
-   *  people who start there, up to eight) */
+   *  people who start there, up to eight); a high table's one place */
   seats: (Spot & { who: number })[];
   /** standing rings used */
   rings: number;
@@ -59,9 +68,11 @@ export interface PlanTable {
 export interface PlanPerson {
   name: string;
   home: number;
-  /** where they are when they're in the room: a chair at their table, or a place in a ring round it */
+  /** where they are when they're in the room: a chair at their table (or a place at a high one), or among those round it */
   x: number; z: number; facing: number;
   seated: boolean;
+  /** their place is at the table itself: they say their piece from it */
+  own: boolean;
 }
 export interface Plan {
   /** the glass */
@@ -83,20 +94,38 @@ function spread(n: number): Int32Array {
   return out;
 }
 
-/** ring j round a table of top radius r: its radius and how many people it holds */
+/** the same number for the same thing, 0..1 */
+const dice = (n: number) => { const x = Math.sin(n * 12.9898) * 43758.5453; return x - Math.floor(x); };
+
+/** row j round a table of top radius r: how far out it is */
 const ringR = (r: number, j: number) => r + PLAN.FRONT + PLAN.LANE + PLAN.RING0 + j * PLAN.ROW;
-const ringN = (r: number, j: number) => Math.floor((TAU * ringR(r, j)) / PLAN.SPACING);
+/** ...and its places in the order they fill. People don't stand at even steps like a guard of honour: they stand in small
+ *  groups with a gap between, a little in and out of line, turned a little toward whoever they came with. */
+interface Stand { a: number; dr: number; lean: number }
+const GROUPS = [3, 2, 4, 3, 2, 3, 4];
+function ringPlaces(r: number, j: number): Stand[] {
+  const n = Math.floor((TAU * ringR(r, j)) / PLAN.SPACING), groups: Stand[][] = [];
+  for (let s = 0, g = j * 3; s < n; g++) {
+    const k = Math.min(GROUPS[g % GROUPS.length], n - s - 1);
+    if (k < 1) break;
+    groups.push(Array.from({ length: k }, (_, m) => ({ a: ((s + m) / n) * TAU, dr: m % 2 ? 0.05 : -0.05, lean: ((k - 1) / 2 - m) * 0.2 + (dice(s + m + j * 41) - 0.5) * 0.3 })));
+    s += k + 1;
+  }
+  const order = spread(groups.length);
+  return Array.from(order, (g) => groups[g]).flat();
+}
 
 /** how many standing rings `standing` people need round a table of top radius r */
 function ringsFor(r: number, standing: number) {
   let j = 0, room = 0;
-  while (room < standing) room += ringN(r, j++);
+  while (room < standing) room += ringPlaces(r, j++).length;
   return j;
 }
 
 /** the radius a table's things stay inside: its outermost ring and a person's half-width, or (nobody standing round
  *  it) whoever stands at its front */
-const footOf = (r: number, rings: number) => (rings ? ringR(r, rings - 1) + 0.3 : r + PLAN.FRONT + 0.35);
+const footOf = (r: number, rings: number) => (rings ? ringR(r, rings - 1) + 0.35 : r + PLAN.FRONT + 0.35);
+const TALL_FOOT = PLAN.TALL + PLAN.STAND + 0.31;
 
 /**
  * Where the tables go: each at the free candidate nearest the middle (in the order given), never closer to another
@@ -162,9 +191,21 @@ class Packer {
   }
 }
 
+/** The places along the glass for high tables, an aisle from the conversations, clear of the lift (at -x) and, in a small
+ *  room, of where we land (+z): in the order they're taken, each in the widest gap. */
+function alongGlass(R: number, tables: readonly PlanTable[]): { x: number; z: number }[] {
+  const rr = R - PLAN.WINDOW, n = Math.floor((TAU * rr) / PLAN.APART), all: { x: number; z: number }[] = [];
+  for (let k = 0; k < n; k++) {
+    const a = ((k + 0.5) / n) * TAU, x = Math.sin(a) * rr, z = Math.cos(a) * rr;
+    if (Math.hypot(x + rr, z) < 1.9 || (R < 9 && Math.hypot(x, z - rr) < 1.7)) continue;
+    if (tables.every((t) => Math.hypot(t.x - x, t.z - z) >= t.foot + TALL_FOOT + PLAN.AISLE)) all.push({ x, z });
+  }
+  return Array.from(spread(all.length), (k) => all[k]);
+}
+
 /** The building for a floor: every table and every person placed, and the hall round them. */
 export function planFloor(f: PlanIn): Plan {
-  const plan: Plan = { R: PLAN.MIN_R, tables: [], people: f.people.map((p) => ({ name: p.name, home: p.home, x: 0, z: 0, facing: 0, seated: false })) };
+  const plan: Plan = { R: PLAN.MIN_R, tables: [], people: f.people.map((p) => ({ name: p.name, home: p.home, x: 0, z: 0, facing: 0, seated: false, own: false })) };
   // the tables in the order they opened (ties: the floor's own order)
   const order = f.tables.map((t, k) => k).sort((a, b) => (f.tables[a].open - f.tables[b].open) || a - b);
   // each table's own people: those whose first comment on the floor was there, in the order they first spoke there
@@ -173,53 +214,70 @@ export function planFloor(f: PlanIn): Plan {
   // (someone whose home table doesn't list them: theirs anyway, at the end)
   f.people.forEach((p, i) => { if (p.home >= 0 && p.home < own.length && !own[p.home].includes(i)) own[p.home].push(i); });
   const tables: PlanTable[] = new Array(f.tables.length);
-  const shape = own.map((people) => {
+  const shape = own.map((people, k) => {
+    if (Math.max(people.length, f.tables[k].people.length) <= 1) return { r: PLAN.TALL as number, rings: 0, foot: TALL_FOOT, tall: true };
     const seats = Math.min(PLAN.SEATS, Math.max(1, people.length)), r = PLAN.TOP(seats), rings = ringsFor(r, Math.max(0, people.length - seats));
-    return { r, rings, foot: footOf(r, rings) };
+    return { r, rings, foot: footOf(r, rings), tall: false };
   });
-  const packer = new Packer(shape.reduce((m, s) => Math.min(m, s.foot), Infinity));
-  for (const k of order) {
-    const { r, rings, foot } = shape[k], at = packer.place(foot);
-    packer.add(at.x, at.z, foot);
-    tables[k] = { index: k, x: at.x, z: at.z, r, foot, seats: [], rings };
-  }
+  const put = (k: number, x: number, z: number) => { const { r, rings, foot, tall } = shape[k]; tables[k] = { index: k, x, z, r, foot, tall, seats: [], rings }; };
+  const pack = (list: number[]) => {
+    if (!list.length) return;
+    const packer = new Packer(list.reduce((m, k) => Math.min(m, shape[k].foot), Infinity));
+    for (const t of tables) if (t) packer.add(t.x, t.z, t.foot);
+    for (const k of list) { const at = packer.place(shape[k].foot); packer.add(at.x, at.z, shape[k].foot); put(k, at.x, at.z); }
+  };
+  // the conversations from the middle out; the single comments along the glass (past what it has room for, or with no
+  // conversation on the floor yet, among the tables)
+  const talk = order.filter((k) => !shape[k].tall), single = order.filter((k) => shape[k].tall);
+  // (the glass moves out as far as it takes to fit them all, up to a clear walk all the way round behind the conversations)
+  const fit = (want: number) => {
+    const placed = tables.filter(Boolean), reach = placed.reduce((m, t) => Math.max(m, Math.hypot(t.x, t.z) + t.foot), 0), most = reach + PLAN.AISLE + TALL_FOOT + PLAN.WINDOW;
+    let R = Math.max(PLAN.MIN_R, reach + PLAN.GLASS), row = want ? alongGlass(R, placed) : [];
+    while (row.length < want && R < most) row = alongGlass((R = Math.min(most, R + 0.25)), placed);
+    plan.R = R;
+    return row.slice(0, want);
+  };
+  pack(talk);
+  let row = talk.length ? fit(single.length) : [];
+  const n = row.length;
+  if (n < single.length) { pack(single.slice(n)); row = fit(n); }
+  row.forEach((at, j) => put(single[j], at.x, at.z));
   plan.tables = tables;
   for (let k = 0; k < tables.length; k++) seatTable(plan, tables[k], own[k]);
-  plan.R = hallR(plan);
   return plan;
 }
 
-/** chairs round the table for its first few, rings for the rest */
+/** chairs round the table for its first few, the rest standing round them; at a high table, its one person */
 function seatTable(plan: Plan, t: PlanTable, people: number[]) {
+  const sit = (who: number, x: number, z: number, facing: number, seated: boolean) => {
+    t.seats.push({ x, z, facing, who });
+    if (who >= 0) Object.assign(plan.people[who], { x, z, facing, seated, own: true });
+  };
+  if (t.tall) {
+    // (their back to the glass, more or less: from anywhere in the hall you see their face, and the city behind them)
+    const a = (Math.hypot(t.x, t.z) > 0.1 ? Math.atan2(t.x, t.z) : 0) + (dice(t.index + 3) - 0.5) * 1.3, d = t.r + PLAN.STAND;
+    sit(people[0] ?? -1, t.x + Math.sin(a) * d, t.z + Math.cos(a) * d, a + Math.PI + (dice(t.index + 29) - 0.5) * 0.5, false);
+    return;
+  }
   const seats = Math.min(PLAN.SEATS, Math.max(1, people.length));
   const turn = (t.index * 0.7) % TAU;
   for (let j = 0; j < seats; j++) {
     const a = turn + (j / seats) * TAU, x = t.x + Math.cos(a) * (t.r + PLAN.CHAIR), z = t.z + Math.sin(a) * (t.r + PLAN.CHAIR);
-    const who = people[j] ?? -1;
-    t.seats.push({ x, z, facing: Math.atan2(t.x - x, t.z - z), who });
-    if (who >= 0) Object.assign(plan.people[who], { x, z, facing: Math.atan2(t.x - x, t.z - z), seated: true });
+    sit(people[j] ?? -1, x, z, Math.atan2(t.x - x, t.z - z), true);
   }
-  let m = seats;
-  for (let j = 0; m < people.length; j++) {
-    const n = ringN(t.r, j), rr = ringR(t.r, j), order = spread(n), a0 = turn + (j % 2) * (Math.PI / n);
-    for (let s = 0; s < n && m < people.length; s++, m++) {
-      const a = a0 + (order[s] / n) * TAU, x = t.x + Math.cos(a) * rr, z = t.z + Math.sin(a) * rr;
-      Object.assign(plan.people[people[m]], { x, z, facing: Math.atan2(t.x - x, t.z - z), seated: false });
+  for (let j = 0, m = seats; m < people.length; j++) {
+    const rr = ringR(t.r, j), places = ringPlaces(t.r, j);
+    for (let s = 0; s < places.length && m < people.length; s++, m++) {
+      const p = places[s], a = turn + (j % 2) * 0.11 + p.a, x = t.x + Math.cos(a) * (rr + p.dr), z = t.z + Math.sin(a) * (rr + p.dr);
+      Object.assign(plan.people[people[m]], { x, z, facing: Math.atan2(t.x - x, t.z - z) + p.lean, seated: false });
     }
     t.rings = Math.max(t.rings, j + 1);
   }
 }
 
-/** the glass: past the outermost table's people and an aisle; never smaller than the tower's room */
-function hallR(plan: Plan) {
-  let R: number = PLAN.MIN_R;
-  for (const t of plan.tables) if (t) R = Math.max(R, Math.hypot(t.x, t.z) + t.foot + PLAN.GLASS);
-  return R;
-}
-
-/** the places at a table's front where whoever has the floor stands: a ring at its edge + FRONT */
+/** the places at a table's front where whoever has the floor stands: a ring at its edge + FRONT (at a high one, right up to it) */
 export function frontOf(t: PlanTable): Spot[] {
-  const r = t.r + PLAN.FRONT, n = Math.max(6, Math.floor((TAU * r) / 0.7)), out: Spot[] = [];
+  const r = t.r + (t.tall ? PLAN.STAND : PLAN.FRONT), n = Math.max(6, Math.floor((TAU * r) / 0.7)), out: Spot[] = [];
   for (let k = 0; k < n; k++) {
     const a = (k / n) * TAU + 0.2, x = t.x + Math.cos(a) * r, z = t.z + Math.sin(a) * r;
     out.push({ x, z, facing: Math.atan2(t.x - x, t.z - z) });
@@ -247,13 +305,13 @@ export function audit(plan: Plan) {
       if (!t) continue;
       const d = Math.hypot(p.x - t.x, p.z - t.z);
       // a person's own chair is at the table's edge; anyone else this close is in the way of whoever speaks there
-      if (d < t.r + PLAN.FRONT + PLAN.LANE && !(p.seated && p.home === t.index)) inLane++;
+      if (d < t.r + (t.tall ? PLAN.STAND - 0.05 : PLAN.FRONT + PLAN.LANE) && !(p.own && p.home === t.index)) inLane++;
     }
   }
   let tableOverlap = 0;
   for (let a = 0; a < plan.tables.length; a++) for (let b = a + 1; b < plan.tables.length; b++) {
     const A = plan.tables[a], B = plan.tables[b];
-    if (Math.hypot(A.x - B.x, A.z - B.z) < A.foot + B.foot + PLAN.AISLE - 1e-6) tableOverlap++;
+    if (Math.hypot(A.x - B.x, A.z - B.z) < A.foot + B.foot + (A.tall && B.tall ? 0.1 : PLAN.AISLE) - 1e-6) tableOverlap++;
   }
   return { closest, pair, inLane, outside, tableOverlap };
 }

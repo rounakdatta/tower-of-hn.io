@@ -15,7 +15,8 @@ import { emoGain, type AudioEngine } from './audio.ts';
 import type { TableSpot } from './interior.ts';
 import type { Room } from './room.ts';
 import type { Stage } from './stage.ts';
-import { Performer, type Line } from './performer.ts';
+import { Performer, tone, type Line } from './performer.ts';
+import { pause, startAt, talking } from './pace.ts';
 import { relax, restingSmile, type Crowd } from './people.ts';
 import type { FloorClock } from './floortime.ts';
 
@@ -142,9 +143,7 @@ export class FloorVoice {
 
   /** what's being said right now (for the caption), or null */
   current(): (Line & { spot: TableSpot; i: number }) | null {
-    const now = this.audio.now();
-    for (const s of this.sched) if (s.start <= now && s.end > now) return s;
-    return null;
+    return talking(this.sched, this.audio.now());
   }
   /** the comment index being said (or about to be) */
   get at() { return this.current()?.i ?? this.k; }
@@ -162,7 +161,7 @@ export class FloorVoice {
     if (this.playing && !this.paused) this.feed(now);
     // each table someone is speaking at acts it (mouths, hands, someone on their feet)
     for (const [spot, perf] of this.perfs) {
-      const lines = this.sched.filter((s) => s.spot === spot), cur = lines.find((s) => s.start <= now && s.end > now) ?? null;
+      const lines = this.sched.filter((s) => s.spot === spot), cur = talking(lines, now);
       perf.animate(lines, cur, now, dt, { onCamera: cur?.who, cam: this.lens ?? undefined });
       if (!lines.length && !this.speakingAt(spot)) { perf.reset(); this.perfs.delete(spot); }
     }
@@ -215,8 +214,13 @@ export class FloorVoice {
     const i = here === 'here' ? this.room.who(turn.by) : -1;
     const perf = this.perfs.get(spot) ?? this.perfs.set(spot, new Performer(this.crowd, spot, (n) => (spot.seats.some((st) => st.name === n) ? this.crowd.index(n) : -1), () => {}, (n, v) => this.stageOf().headOf(n, v))).get(spot)!;
     const gain = emoGain(r.side.emotion, r.side.intensity);
-    // (between comments, a breath; longer if the camera is crossing the hall to this one: it gets there as it starts)
-    let t = Math.max(this.cursor, now + 0.05) + (this.done || !this.sched.length ? 0 : Math.max(0.45, Math.min(1.8, this.travel(spot) - 0.9)));
+    // (an answer at the same table comes as answers do: pace.ts. Anywhere else, a breath; longer if the camera is crossing
+    // the hall to this one: it gets there as it starts)
+    const before = this.sched[this.sched.length - 1];
+    const gap = this.done || !before ? 0 : before.spot === spot && turn.replyTo === before.turn.id
+      ? pause(tone(r.side), tone(before.side), { base: turn.gapMs / 1000, answers: true, same: turn.by === before.turn.by, last: before.clip, mine: r.side.clips[0].d, id: turn.id })
+      : Math.max(0.45, Math.min(1.8, this.travel(spot) - 0.9));
+    let t = startAt(this.cursor, gap, now);
     r.side.clips.forEach((clip, k) => {
       if (k < this.done) return;
       const pos = i >= 0 ? this.crowd.headPos(i, this.tmp) : this.tmp.set(spot.pos.x, this.crowd.group.position.y + 1.2, spot.pos.z);
@@ -233,7 +237,7 @@ export class FloorVoice {
     const sp = this.spans.find((x) => x.i === said.i);
     if (sp) { sp.s1 = t; sp.partial = !!r.side.partial; } else this.spans.push({ i: said.i, s0: first, s1: t, partial: !!r.side.partial });
     if (this.spans.length > 8) this.spans.shift();
-    this.cursor = t;
+    this.cursor = Math.max(this.cursor, t);
     if (r.side.partial) { this.done = r.side.clips.length; return; }
     this.next();
   }

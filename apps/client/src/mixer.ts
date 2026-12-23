@@ -10,6 +10,7 @@ import type { Crowd } from './people.ts';
 import type { TableSpot } from './interior.ts';
 import type { Room } from './room.ts';
 import { Performer, tone, RISE_LEAD, type Line } from './performer.ts';
+import { pause, startAt, talking } from './pace.ts';
 
 const HEAR = 9;                                          // metres: tables farther than this fall quiet
 const MAX_ON = 4;                                        // tables talking at once (the nearest)
@@ -124,9 +125,9 @@ export class Mixer {
   greet(spot: TableSpot, at: THREE.Vector3) {
     const p = this.bySpot.get(spot), now = this.audio.now();
     if (!p) return;
-    const talking = p.sched.find((s) => s.start <= now && s.end > now)?.who ?? -1;
+    const busy = talking(p.sched, now)?.who ?? -1;
     const near = spot.seats.map((st) => ({ i: this.crowd.index(st.name), d: Math.hypot(st.pos.x - at.x, st.pos.z - at.z) }))
-      .filter((x) => x.i >= 0 && x.i !== talking && !this.crowd.isWalking(x.i)).sort((a, b) => a.d - b.d).slice(0, 2);
+      .filter((x) => x.i >= 0 && x.i !== busy && !this.crowd.isWalking(x.i)).sort((a, b) => a.d - b.d).slice(0, 2);
     near.forEach((x, k) => p.perf.glance(x.i, at, now + 1.1 + k * 0.35));
   }
   /** each table's plans (vibe tests): who performs what, when (against the audio clock) */
@@ -136,9 +137,7 @@ export class Mixer {
   /** what's being said at a table right now (the line, and whether it's the table you're with), for labels */
   speaking(spot: TableSpot): Line | null {
     const p = this.bySpot.get(spot), now = this.audio.now();
-    if (!p || !p.sched.length) return null;
-    for (const s of p.sched) if (s.start <= now && s.end > now) return s;
-    return null;
+    return p ? talking(p.sched, now) : null;
   }
 
   private ranked: { p: Player; d: number }[] = [];
@@ -165,8 +164,7 @@ export class Mixer {
       const k = on.get(p);
       if (k === undefined) {                             // out of earshot: its last words finish, acted, then it calms down
         if (p.sched.length) {
-          const cur = p.sched.find((s) => s.start <= now && s.end > now) ?? null;
-          p.perf.animate(p.sched, cur, now, dt);
+          p.perf.animate(p.sched, talking(p.sched, now), now, dt);
           p.perf.chairs();
           continue;
         }
@@ -176,8 +174,7 @@ export class Mixer {
       }
       p.resting = false; p.calmUntil = 0;
       this.feed(p, now, k, p === focus, !focus, p === lit);
-      const cur = p.sched.find((s) => s.start <= now && s.end > now) ?? null;
-      p.perf.animate(p.sched, cur, now, dt, { upcoming: this.upcoming(p) });
+      p.perf.animate(p.sched, talking(p.sched, now), now, dt, { upcoming: this.upcoming(p) });
       p.perf.chairs();
     }
   }
@@ -282,10 +279,10 @@ export class Mixer {
     p.bus ??= this.audio.bus(p.want[0], p.want[1]);
     const i = here === 'here' ? this.room.who(turn.by) : -1;
     const gain = emoGain(r.side.emotion, r.side.intensity);
-    // the pause before a turn: a comeback or a heated line barely waits; after a joke, a beat for the laugh
-    const st = tone(r.side), heated = (st.E === 'angry' && st.I >= 0.45) || st.ST === 'retort';
-    const gap = p.done ? 0 : heated ? Math.min(0.12, (turn.gapMs ?? 500) / 1000) : (turn.gapMs ?? 500) / 1000;
-    let t = Math.max(p.cursor, now + 0.05) + gap;
+    // the quiet before a turn, or how far they come in over the last word (pace.ts)
+    const before = p.sched[p.sched.length - 1], base = (turn.gapMs ?? 500) / 1000;
+    const gap = p.done ? 0 : !before ? base : pause(tone(r.side), tone(before.side), { base, answers: turn.replyTo === before.turn.id, same: turn.by === before.turn.by, last: before.clip, mine: r.side.clips[0].d, id: turn.id });
+    let t = startAt(p.cursor, gap, now);
     r.side.clips.forEach((c, k) => {
       if (k < p.done) return;
       // a quote of someone at this table is said by them; anyone else's words, by the speaker
@@ -309,7 +306,7 @@ export class Mixer {
         this.audio.sfxAt('thump', { x: p.spot.pos.x, y: y + 0.76, z: p.spot.pos.z }, first.start - RISE_LEAD + 0.3);
       }
     }
-    p.cursor = t;
+    p.cursor = Math.max(p.cursor, t);
     if (r.side.partial) { p.done = r.side.clips.length; p.doing = turn.id; return; }   // the rest is on its way: stay on this turn
     this.next(p, turn);
     // fetch the next turn while this one plays

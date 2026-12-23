@@ -298,22 +298,22 @@ export class Stage {
   }
 
   /**
-   * (FLOOR_TIMELINE) Someone whose place is a chair at this table says their piece from it: an actor takes the chair
-   * where the audience had them, seated (no walk to the front, no empty chair). The swap waits out their fade in when
-   * it would be seen. Their crowd index; -1: a moment (they're still coming in); null: not one of this table's chairs.
+   * (FLOOR_TIMELINE) Someone whose place is at this table (a chair, or the one who stands at a high table) says their piece
+   * from it: an actor takes over where the audience had them (no walk to the front, no empty chair). The swap waits out
+   * their fade in when it would be seen. Their crowd index; -1: a moment (they're still coming in); null: not theirs.
    */
   seat(name: string, spot: TableSpot): number | null {
     const a = this.ix.get(name), p = a === undefined ? undefined : this.plan?.people[a];
-    if (a === undefined || !p?.seated || p.home !== spot.index || this.audience.isAway(a)) return null;
+    if (a === undefined || !p?.own || p.home !== spot.index || this.audience.isAway(a)) return null;
     const now = this.clock(), y = this.crowd.group.position.y;
     if (this.audience.arriving(a, now) && now >= this.instantUntil && this.seen(new THREE.Vector3(p.x, y + 1.1, p.z))) return -1;
     const had = this.crowd.hasSlot(name);
-    const i = this.crowd.show(name, { pos: new THREE.Vector3(p.x, 0, p.z), facing: p.facing, seated: true }, this.audience.headTurn(a, now));
+    const i = this.crowd.show(name, { pos: new THREE.Vector3(p.x, 0, p.z), facing: p.facing, seated: p.seated }, this.audience.headTurn(a, now));
     if (i < 0) return null;
     if (!had) this.room.forget(i);
     this.homing.delete(i);
     this.audience.away(a, true, now, false);
-    spot.seats.push({ name, pos: this.crowd.people[i].pose.pos, facing: p.facing, seated: true });
+    spot.seats.push({ name, pos: this.crowd.people[i].pose.pos, facing: p.facing, seated: p.seated });
     return i;
   }
 
@@ -324,9 +324,9 @@ export class Stage {
     const a = this.ix.get(p.name) ?? this.join(p.name, p.pose.pos);
     if (a === undefined) return;
     if (!this.ensurePlace(a)) return;                    // (past MAX_TIERS: they stay where they are)
-    // (in their own chair, where they spoke from: the audience has them there again, with no walk)
+    // (at their own place at the table, where they spoke from: the audience has them there again, with no walk)
     const at = this.audience.places[a];
-    if (this.plan && at.sit && Math.hypot(at.x - p.pose.pos.x, at.z - p.pose.pos.z) < 0.35) {
+    if (this.plan?.people[a]?.own && Math.hypot(at.x - p.pose.pos.x, at.z - p.pose.pos.z) < 0.35) {
       this.room.leave(i); this.free(i); this.homing.delete(i); this.crowd.hide(i);
       this.audience.away(a, false, this.clock(), false);
       return;

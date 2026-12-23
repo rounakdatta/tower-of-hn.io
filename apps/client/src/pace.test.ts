@@ -1,0 +1,63 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { pause, startAt, tail, talking, type Feel } from './pace.ts';
+
+const feel = (o: Partial<Feel> = {}): Feel => ({ E: 'mundane', I: 0.4, ST: 'inform', C: [], ...o });
+/** two seconds of voice, then `quiet` seconds of nothing, four words */
+const clip = (quiet = 0.1, t = 'that is quite wrong') => ({ t, d: 2 + quiet, env: Array.from({ length: Math.round((2 + quiet) * 30) }, (_, i) => (i < 60 ? 180 : 0)) });
+const many = (me: Feel, before: Feel | null = null, o: Partial<Parameters<typeof pause>[2]> = {}) => Array.from({ length: 400 }, (_, id) => pause(me, before, { base: 0.22, answers: true, last: clip(), id, ...o }));
+const mean = (a: number[]) => a.reduce((n, x) => n + x, 0) / a.length;
+
+test('the end of a clip: the silence in it, and its last word', () => {
+  const t = tail(clip(0.3));
+  assert.ok(Math.abs(t.quiet - 0.3) < 0.05, String(t.quiet));
+  assert.ok(t.word > 0.4 && t.word < 1, String(t.word));
+  assert.ok(tail(clip(0)).quiet < 0.02);
+});
+
+test('nobody ever talks over more than the last word, or for more than half a second (plus the silence at its end)', () => {
+  for (const E of ['angry', 'excited', 'mundane', 'sad']) for (const ST of ['disagree', 'retort', 'agree', 'question', 'inform']) for (const q of [0, 0.1, 0.4]) {
+    const last = clip(q), { word, quiet } = tail(last);
+    for (const g of many(feel({ E, ST, I: 0.9 }), feel({ ST: 'question' }), { last })) { assert.ok(g >= -0.5 - quiet - 1e-9 && g >= -word - quiet, `${E} ${ST}: ${g}`); assert.ok(g < 1.2); }
+  }
+  // a last word of one short syllable is all there is to talk over
+  const short = { ...clip(0), t: 'I certainly would never have expected anything of the kind to go' };
+  assert.ok(Math.min(...many(feel({ E: 'angry', I: 1 }), null, { last: short })) > -0.2);
+});
+
+test('heated answers cut in, thinking ones take a moment, the rest are close behind and some of them overlap', () => {
+  const heard = (me: Feel, before: Feel | null = null) => many(me, before, { last: clip(0) }), hot = heard(feel({ E: 'angry', I: 0.8, ST: 'disagree' })), slow = heard(feel({ E: 'contemplative' })), plain = heard(feel()), keen = heard(feel({ ST: 'agree' }));
+  assert.ok(hot.every((g) => g < -0.1));
+  assert.ok(slow.every((g) => g > 0.2));
+  const over = (a: number[]) => a.filter((g) => g < 0).length / a.length;
+  assert.ok(over(plain) > 0.15 && over(plain) < 0.35, String(over(plain)));
+  assert.ok(over(keen) > 0.4 && over(keen) < 0.6, String(over(keen)));
+  assert.ok(mean(hot) < mean(keen) && mean(keen) < mean(plain) && mean(plain) < mean(slow));
+  assert.ok(mean(heard(feel(), feel({ ST: 'question' }))) < mean(plain), 'a question gets its answer sooner');
+});
+
+test('a laugh is waited for, someone going on takes a breath, going back to something earlier is a new thought', () => {
+  assert.ok(many(feel({ E: 'angry', I: 0.9 }), feel({ C: ['joke'] })).every((g) => g >= 0.7));
+  assert.ok(many(feel({ E: 'angry', I: 0.9 }), null, { same: true }).every((g) => g >= 0.5));
+  assert.ok(many(feel({ E: 'angry', I: 0.9 }), null, { answers: false, base: 0.8 }).every((g) => g > 0.4));
+});
+
+test('the same comment always comes in at the same moment', () => {
+  assert.deepEqual(many(feel()), many(feel()));
+});
+
+test('a comment starts on its cue, and never in the past', () => {
+  assert.equal(startAt(10, 0.4, 9), 10.4);
+  assert.equal(startAt(10, -0.4, 9), 9.6);
+  assert.ok(Math.abs(startAt(10, -0.4, 10) - 10.05) < 1e-9);   // (its words came too late to cut in)
+  assert.ok(Math.abs(startAt(10, 0.4, 12) - 12.45) < 1e-9);
+});
+
+test('when two talk at once, whoever came in last has the floor', () => {
+  const a = { start: 0, end: 2 }, b = { start: 1.7, end: 4 };
+  assert.equal(talking([a, b], 1), a);
+  assert.equal(talking([a, b], 1.8), b);
+  assert.equal(talking([b, a], 1.8), b);
+  assert.equal(talking([a, b], 3), b);
+  assert.equal(talking([a, b], 5), null);
+});

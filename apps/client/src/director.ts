@@ -5,6 +5,7 @@ import type { LiveSync, Floor, Sidecar, Clip, Turn } from './sync.ts';
 import { emoGain, type AudioEngine } from './audio.ts';
 import type { Crowd } from './people.ts';
 import { FACE, tone, RISE_LEAD, Performer, type Plan } from './performer.ts';
+import { pause, talking } from './pace.ts';
 export { FACE };
 import type { TableSpot } from './interior.ts';
 import type { Rig } from './rig.ts';
@@ -352,7 +353,7 @@ export class Director {
         this.sched.push({ clip, side: r.side, turn, start: t, end: t + clip.d, who, src });
         t += clip.d + (k < r.side.clips.length - 1 ? 0.06 : 0);
       });
-      this.cursor = t;
+      this.cursor = Math.max(this.cursor, t);
       if (this.room) { const sp = this.ix(turn.by); if (sp >= 0) this.room.speaking(sp, t); }   // nobody calls them away mid-sentence
       // cue: whoever speaks next comes over now, while this is said, not when their turn has come
       if (fresh && this.room && !this.spot.bar && this.sync.play('cue')) {
@@ -407,7 +408,7 @@ export class Director {
     const at = this.audio.now();
     this.sched = this.sched.filter((s) => s.end > at - 0.5);
     this.stage(at, now);
-    const cur = this.sched.find((s) => at >= s.start && at < s.end) ?? null;
+    const cur = talking(this.sched, at);
     if (cur !== this.current) {
       this.current = cur;
       if (cur) this.onClip(cur, now);
@@ -448,16 +449,10 @@ export class Director {
     }
   }
 
-  /** Silence before a turn: a heated reply cuts straight in, a joke gets its laugh, a question its quick answer. */
+  /** The quiet before a turn, or how far they come in over the last word (pace.ts) */
   private gapFor(turn: Turn, side: Sidecar) {
-    const base = turn.gapMs / 1000, me = tone(side);
-    const prevId = this.spot!.table.turns[this.turnIdx - 1]?.id, prev = prevId !== undefined ? this.ready.get(prevId) : undefined;
-    const before = prev ? tone(prev.side) : null;
-    if ((me.E === 'angry' && me.I >= 0.45) || (me.I >= 0.82 && (me.ST === 'disagree' || me.ST === 'correct'))) return Math.min(base, 0.04);
-    if (me.ST === 'retort') return Math.min(base, 0.12);                 // a comeback doesn't wait its turn
-    if (before && (before.ST === 'joke' || before.C.includes('joke'))) return base + 0.5;
-    if (before && (before.ST === 'question' || before.C.includes('question')) && turn.replyTo === prevId) return base * 0.6;
-    return base;
+    const before = this.sched[this.sched.length - 1];
+    return pause(tone(side), tone(before.side), { base: turn.gapMs / 1000, answers: turn.replyTo === before.turn.id, same: turn.by === before.turn.by, last: before.clip, mine: side.clips[0]?.d, id: turn.id });
   }
 
   /** A heated reply is coming: be on a two-shot before they rise, so the stand-up is seen; then the hero angle. */

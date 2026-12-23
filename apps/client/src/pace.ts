@@ -1,0 +1,51 @@
+// Turn-taking. People don't wait for each other to finish: an answer usually comes within a fifth of a second, and a good
+// many start over the last word of the one before. How soon depends on what's said and how: a heated answer cuts in, a
+// comeback is quick, a question gets its answer at once, a joke gets its laugh first, and someone thinking takes a
+// moment. Shared by the director, the mixer and the floor's narration. Pure numbers.
+import { speech, loud, type Said } from './say.ts';
+
+/** how something is said: the feeling, how strong it is (0..1), what it does to what it answers, what else is in it */
+export interface Feel { E: string; I: number; ST: string; C: readonly string[] }
+export const heated = (f: Feel) => (f.E === 'angry' && f.I >= 0.45) || (f.I >= 0.82 && (f.ST === 'disagree' || f.ST === 'correct'));
+
+/** the same number for the same comment, 0..1 */
+const dice = (n: number) => { const x = Math.sin((n % 99991) * 12.9898) * 43758.5453; return x - Math.floor(x); };
+
+/** The end of a clip: how long before it its last word starts, and how long the voice has already been quiet by then */
+export function tail(c: Said): { word: number; quiet: number } {
+  let quiet = 0;
+  while (quiet < 0.5 && quiet < c.d && loud(c, c.d - quiet) < 0.1) quiet += 1 / 60;
+  const sp = speech(c), last = sp.at.length ? sp.at[sp.at.length - 1] : c.d;
+  return { word: Math.max(quiet, c.d - last), quiet };
+}
+
+/**
+ * Seconds from the end of the last clip to the first word of the next comment; less than none, and they come in over the
+ * last word. `base`: the thread's own pause (longer when the talk goes back to something earlier); `answers`: it answers
+ * the comment just said; `same`: the same person goes on; `last`: the clip it follows; `mine`: how long its own first clip
+ * is (a "No." is not over before the one it answers is).
+ */
+export function pause(me: Feel, before: Feel | null, o: { base: number; answers: boolean; same?: boolean; last?: Said | null; mine?: number; id: number }): number {
+  const end = o.last ? tail(o.last) : { word: 0.3, quiet: 0 }, r = dice(o.id), s = dice(o.id * 1.7 + 11);
+  // (from the last sound, not the end of the file; over the last word at most, and never more than half a second)
+  const at = (gap: number) => Math.max(-Math.min(0.5, end.word * 0.9, (o.mine ?? 9) * 0.6), gap) - (gap < 0.5 ? end.quiet : 0);
+  if (o.same) return Math.max(0.5, o.base);
+  if (before && (before.ST === 'joke' || before.C.includes('joke'))) return o.base + 0.5;           // the laugh
+  if (!o.answers) return at(o.base * (0.8 + 0.5 * r));
+  if (heated(me)) return at(-0.18 - 0.3 * r);
+  if (me.ST === 'retort') return at(-0.05 - 0.2 * r);
+  if (me.C.includes('uncertain') || me.E === 'contemplative' || me.E === 'sad' || me.E === 'nervous') return at(0.28 + 0.4 * r);
+  const asked = !!before && (before.ST === 'question' || before.C.includes('question')), keen = me.E === 'excited' || me.E === 'joyful' || me.ST === 'agree' || me.ST === 'praise';
+  if (s < (asked ? 0.35 : keen ? 0.5 : 0.25)) return at(-0.05 - 0.17 * r);
+  return at(asked ? 0.06 + 0.12 * r : 0.1 + 0.24 * r);
+}
+
+/** When a comment starts: that long after the last one ended (or before its end), never sooner than right away */
+export const startAt = (end: number, gap: number, now: number) => Math.max(end + gap, now + 0.05 + Math.max(0, gap));
+
+/** Of the lines scheduled, the one being said: when two overlap, whoever came in last has the floor. */
+export function talking<T extends { start: number; end: number }>(lines: readonly T[], at: number): T | null {
+  let cur: T | null = null;
+  for (const x of lines) if (x.start <= at && x.end > at && (!cur || x.start >= cur.start)) cur = x;
+  return cur;
+}
