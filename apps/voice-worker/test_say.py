@@ -30,6 +30,11 @@ assert sum(n for _, n in lap) == 20, lap
 many = [Timing('a', i * 0.013, (i + 1) * 0.013) for i in range(1000)]     # a thousand short sounds don't drift
 assert sum(n for _, n in spoken(w.sounds(many))) == 1300
 
+# ---- breaths ----
+for text, want in (('Well... no.', 'Well… no.'), ('What?! Why?!?', 'What? Why?'), ('Wow!!!', 'Wow!'), ('so. . . maybe', 'so… maybe'), ('a, b; c: d.', 'a, b; c: d.'),
+                   ('v3.5 at 10:30, ok', 'v3.5 at 10:30, ok'), ('and so on., then', 'and so on, then'), ('hm…', 'hm…'), ('', '')):
+    assert w.breaths(text) == want, (text, w.breaths(text))
+
 # ---- acting ----
 assert set(w.ACT) == set(w.SPEED), 'every feeling is acted'
 assert w.acting('mundane', 1, [])[:2] == (1, 1), 'a plain comment is said as the model says it'

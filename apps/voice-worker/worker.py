@@ -261,6 +261,18 @@ def plan_clips(job):
     return [c for c in clips if c[0].strip()]
 
 
+MARKS = re.compile(r"[.,;:!?…](?:\s*[.,;:!?…])+")
+
+
+def breaths(text):
+    """A run of marks is one breath: `...` trails off, `?!` asks. (The silence after a mark is topped up once per mark: a
+    `...` left as it is would stop for three sentences' worth.)"""
+    def one(m):
+        run = m.group()
+        return next((c for c in "?!" if c in run), "…" if "…" in run or run.count(".") > 1 else run[-1])
+    return MARKS.sub(one, text)
+
+
 def acting(emotion, intensity, cues, own=True):
     """How a clip is said: (reach, lift as a ratio, pause after a sentence, after a clause). A mild feeling moves the voice
     about half as far as a strong one; dry sarcasm sits low and flat; someone quoted is read plainly."""
@@ -590,7 +602,7 @@ def voice_job(c, kokoro, voices, oai, conns, runner):
                     style, lang, pace, _ = voices.of(who)
                     speed = pace * SPEED.get(emotion, 1.0) * (0.97 if who != j["by"] else 1.0)
                     sess.reach, sess.lift, sentence, clause = acting(emotion, intensity, cues, who == j["by"])
-                    audio, sr, timings = kokoro.create_timed(spoken, voice=style, speed=speed, lang=lang, sentence_pause=sentence, clause_pause=clause)
+                    audio, sr, timings = kokoro.create_timed(breaths(spoken), voice=style, speed=speed, lang=lang, sentence_pause=sentence, clause_pause=clause)
             except Exception as e:  # noqa: BLE001
                 if sess is not None and sess.cancelled:  # towerd said give way (or it's no longer ours)
                     outcome = "lost" if state["lost"] else "yielded"
@@ -675,6 +687,7 @@ def lane(n, cfg):
             whole = opened(f.read())
         session = ort.InferenceSession(whole or path, so, providers=providers)
         session._model_path, session._model_bytes = path, None    # (it would keep the file's bytes for life: 180 MB a lane)
+        session.disable_fallback()                                # (a GPU that fails must not quietly reload the file as it was)
         del whole
         kokoro = Kokoro.from_session(session, f"{models}/voices-v1.0.bin")
         kokoro.sess = Interruptible(kokoro.sess, ort)
