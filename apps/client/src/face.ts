@@ -3,7 +3,7 @@
 // are sized to be read from across a table. Shared by everyone the hall draws: whoever is acting (people.ts) and
 // whoever is listening (audience.ts).
 import * as THREE from 'three/webgpu';
-import { Fn, If, vec2, vec3, float, mix, smoothstep, length, min, max, clamp, step, fract, abs, pow, sin, floor, select } from 'three/tsl';
+import { Fn, If, vec2, vec3, vec4, float, mix, smoothstep, length, min, max, clamp, step, fract, abs, pow, sin, floor, select } from 'three/tsl';
 import { uTime } from './world.ts';
 
 // (TSL's types fight its own swizzles; the nodes come in as whatever their makers return)
@@ -14,12 +14,13 @@ type N = any;
  *  [lid low tilt happy]      upper lid (1 at rest, 0 shut), lower lid raised, upper lids slanted in anger, eyes closed into arcs
  *  [browL browR browIn smile] each brow up or down; inner ends up (worry) or down (cross); the corners of the mouth
  *  [smirk teeth blush flush] one corner higher (+ left); a grin or a snarl; cheeks; a face going red
- *  [gaze gazeY jaw blink]    where the eyes look (-1..1); how far the jaw has dropped; blinks: 0 as people do, more often with nerves */
+ *  [gaze gazeY jaw blink]    where the eyes look (-1..1); how far the jaw has dropped; blinks: 0 as people do, more often with nerves
+ *                            (to the pixels, after settled(): how far shut the eyes are in one right now) */
 export interface FaceIn {
   /** where on the head this pixel is (a unit vector from its middle) */
   n: N;
   /** eye size, eye gap, brow thickness, mouth width */
-  face: N; skin: N; hair: N; phase: N; iris: N; beard: N; rows: N[];
+  face: N; skin: N; hair: N; iris: N; beard: N; rows: N[];
   /** close enough for the small things (the iris, the lash line, the teeth)? */
   near?: boolean;
 }
@@ -34,6 +35,11 @@ const blinks = (phase: N, rate: N): N => {
   return max(shut(r.mul(0.55)), shut(r.mul(0.55).add(0.1)).mul(step(0.86, r)));
 };
 
+/** The rows as the pixels want them: worked out once per person, in the vertex shader (a pixel sees `phase` a hair
+ *  differently from the next one, and a blink timed from it broke into dots): how far shut a blink has the eyes, and how
+ *  heavy this person's lids are at rest (just over the top of the iris: all of it showing is a stare). */
+export const settled = (rows: N[], phase: N): N[] => [rows[0], vec4(rows[1].x.mul(fract(phase.mul(17.3)).mul(0.07).add(0.75)), rows[1].yzw), rows[2], rows[3], vec4(rows[4].xyz, blinks(phase, rows[4].w))];
+
 /** where a beard grows (a direction on the head; `kind` 1 full, 2 round the mouth, 3 a few days' worth) */
 export function beardOn(d: N, kind: N): N {
   const ax = abs(d.x), top = mix(float(-0.29), float(0.02), smoothstep(0.3, 0.92, ax)).sub(smoothstep(0.12, 0.36, ax).mul(float(1).sub(smoothstep(0.36, 0.75, ax))).mul(0.16));
@@ -42,15 +48,16 @@ export function beardOn(d: N, kind: N): N {
 }
 
 export const faceColor = (o: FaceIn): THREE.Node<'vec3'> => Fn(() => {
-  const { n, skin, hair, face, phase, iris, beard, rows: [m0, m1, m2, m3, m4], near = true } = o;
+  const { n, skin, hair, face, iris, beard, rows: [m0, m1, m2, m3, m4], near = true } = o;
   const p = vec2(n.x, n.y) as N, ax = abs(n.x) as N, c = (skin as N).toVar();
   If(n.z.greaterThan(0.02), () => {
-    const fr = S(0.05, 0.35, n.z), lips = mix(skin, vec3(0.6, 0.22, 0.2), 0.55) as N;
+    // (what reddens a pale face barely shows on a dark one: lips and cheeks go by the skin they're on)
+    const fair = S(0.04, 0.42, skin.r), fr = S(0.05, 0.35, n.z), lips = mix(skin.mul(vec3(1.3, 0.86, 0.95)).add(vec3(0.035, 0.008, 0.014)), mix(skin, vec3(0.6, 0.22, 0.2), 0.55), fair) as N;
     // going red, then cheeks: a little colour always, more when pleased or embarrassed, lifted by a real smile
     c.assign(mix(c, c.mul(vec3(1.16, 0.7, 0.66)), m3.w.mul(0.55).mul(fr)));
-    c.assign(mix(c, skin.mul(vec3(1.22, 0.66, 0.6)).add(vec3(0.07, 0.012, 0.01)), S(0.27, 0.02, length(vec2(ax.sub(0.44), p.y.add(0.17).sub(m1.w.mul(0.03)).mul(1.25)))).mul(m3.z.mul(0.55).add(0.3)).mul(fr)));
+    c.assign(mix(c, skin.mul(vec3(1.22, 0.66, 0.6)).add(vec3(0.07, 0.012, 0.01).mul(fair.mul(0.85).add(0.15))), S(0.27, 0.02, length(vec2(ax.sub(0.44), p.y.add(0.17).sub(m1.w.mul(0.03)).mul(1.25)))).mul(m3.z.mul(0.55).add(0.3)).mul(fr)));
     c.mulAssign(f1(1).sub(S(0.3, 0.1, length(vec2(ax.sub(0.28), p.y.sub(0.1).mul(1.1)))).mul(0.15).mul(fr)));           // the sockets
-    const idle = blinks(phase, m4.w), lid = m1.x.mul(0.88).mul(f1(1).sub(idle)), low = m1.y.add(0.16), happy = m1.w;
+    const lid = m1.x.mul(f1(1).sub(m4.w)), low = m1.y.add(0.16), happy = m1.w;
     const size = face.x.mul(0.45).add(0.55), R = vec2(f1(0.168).mul(size), f1(0.156).mul(size)) as N;
     for (const s of [-1, 1]) {
       const e = vec2(p.x.sub(face.y.mul(0.13).add(0.158).mul(s)), p.y.sub(0.07)) as N, u = clamp(e.x.div(R.x), -1, 1) as N, a = pow(max(f1(1).sub(u.mul(u)), 0), 0.55) as N, out = u.mul(s);
@@ -95,7 +102,8 @@ export const faceColor = (o: FaceIn): THREE.Node<'vec3'> => Fn(() => {
     const up = f1(0.037).mul(f1(1).sub(press.mul(0.5))).mul(round.mul(0.35).add(1)).mul(pf).mul(f1(1).sub(S(0.22, 0, xx).mul(0.22))), lo = f1(0.052).mul(f1(1).sub(press.mul(0.45))).mul(round.mul(0.3).add(1)).mul(pf);
     const inside = S(1.02, 0.98, abs(x)).mul(fr);
     const hairy = beardOn(n, beard).mul(f1(1).sub(S(yb.sub(lo).sub(0.012), yb.sub(lo), p.y).mul(S(yt.add(up).add(0.012), yt.add(up), p.y)).mul(S(1.12, 1.0, abs(x)))));
-    c.assign(mix(c, hair.mul(0.8), hairy.mul(select(beard.greaterThan(2.5), f1(0.34), f1(0.94))).mul(sin(p.x.mul(130).add(p.y.mul(60))).mul(sin(p.y.mul(110).sub(p.x.mul(40)))).mul(0.12).add(0.9))));
+    const w0 = sin(p.y.mul(19).add(p.x.mul(9))), whisk = sin(p.x.mul(173).add(w0.mul(1.9))).mul(0.5).add(sin(p.x.mul(281).sub(w0.mul(2.6)).add(p.y.mul(31))).mul(0.5)).mul(near ? 0.16 : 0).add(0.88) as N;
+    c.assign(mix(c, hair.mul(0.8), hairy.mul(select(beard.greaterThan(2.5), f1(0.34), f1(0.94))).mul(whisk)));
     const upper = S(yt.sub(0.005), yt.add(0.003), p.y).mul(S(yt.add(up).add(0.006), yt.add(up).sub(0.004), p.y)).mul(inside), lower = S(yb.add(0.005), yb.sub(0.003), p.y).mul(S(yb.sub(lo).sub(0.006), yb.sub(lo).add(0.004), p.y)).mul(inside);
     c.mulAssign(f1(1).sub(S(0.05, 0, abs(p.y.sub(yb.sub(lo).sub(0.035)))).mul(S(0.75, 0.2, xx)).mul(0.17).mul(fr)));
     c.assign(mix(c, lips.mul(0.82), upper));

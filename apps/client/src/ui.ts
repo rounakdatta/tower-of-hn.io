@@ -126,10 +126,10 @@ export class UI {
   private pick: (rank: number) => void = () => {};
 
   /** On foot beside a table: the one thing to do there. */
-  sitDown(s: { name: string; go: () => void; key?: boolean } | null) {
+  sitDown(s: { name: string; go: () => void; key?: boolean; join?: boolean } | null) {
     const el = $('sitdown');
     if (!s) { el.classList.remove('show'); return; }
-    const label = `Sit down with ${s.name}`;
+    const label = `${s.join ? 'Join' : 'Sit down with'} ${s.name}`;
     if (el.dataset.label !== label) { el.dataset.label = label; el.innerHTML = `${esc(label)}${s.key ? ' <kbd>E</kbd>' : ''}`; }
     el.onclick = (e) => { e.stopPropagation(); s.go(); };
     el.classList.add('show');

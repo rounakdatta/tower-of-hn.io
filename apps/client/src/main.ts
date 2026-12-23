@@ -1176,6 +1176,8 @@ function bestSpot(consume = true): TableSpot {
   return convo.find((s) => s.table.turns.filter((t) => t.v).length >= 2) ?? convo.find((s) => s.table.turns[0].v) ?? convo[0] ?? spots[0];
 }
 
+/** (FLOOR_TIMELINE) a high table: one person's, with nowhere to sit, so you join them at it */
+const highTable = (s: TableSpot | null | undefined) => building && !!s && !s.bar && !!floorMode.plan?.tables[s.index]?.tall;
 /** Where you stand at a table: at its edge, toward `from`, inside the glass. */
 function standAt(sp: TableSpot, from: THREE.Vector3) {
   const away = new THREE.Vector3(from.x - sp.pos.x, 0, from.z - sp.pos.z);
@@ -1204,9 +1206,13 @@ function sit(s: TableSpot | undefined, push = false) {
     const c = floorMode.clock, tb = c.tables[s.index], byId = new Map(s.table.turns.map((u) => [u.id, u]));
     if (mode === 'table' && director.spot && director.spot !== s) unseatActors(director.spot);
     s.table = { ...s.table, turns: Array.from(tb.said, (i) => byId.get(c.comments[i].id)!).filter(Boolean) };
-    const i = seatFrom(c, s.index, floorMode.t);
+    let i = seatFrom(c, s.index, floorMode.t);
+    floorVoice.stop(); floorBefore = null; follow = false; overhead = false;
+    // whoever would be speaking isn't in the room (this table's talk is over and they've gone, or it hasn't begun): the
+    // room goes to where it began, and you hear it from the start. A table of empty chairs never talks
+    if (i >= 0 && !floorMode.here(c.comments[i].person)) { i = tb.said[0]; floorShow(c.comments[i].at, true); }
     floorFrom = Math.max(0, i >= 0 ? s.table.turns.findIndex((u) => u.id === c.comments[i].id) : 0);
-    floorVoice.stop(); floorBefore = null; seatLead = floorMode.t; follow = false; overhead = false;
+    seatLead = floorMode.t;
     seatActors(s);
   }
   if (s.bar && !s.tableOf) {
@@ -1233,7 +1239,9 @@ function sit(s: TableSpot | undefined, push = false) {
   nav(`?story=${activeFloor.story.id}&table=${s.table.root}`, fromFloor && depth === 1);
   media(activeFloor.story.title, s.table.turns[0]?.by);
   // (short: it shares the bottom with the seat's controls)
-  ui.hint(touch ? '' : `Esc stand up · Space pause · N next${replyOn() ? ' · R reply' : ''}`);
+  const up = highTable(s) ? 'Step away' : 'Stand up';
+  document.getElementById('leave')!.textContent = up;
+  ui.hint(touch ? '' : `Esc ${up.toLowerCase()} · Space pause · N next${replyOn() ? ' · R reply' : ''}`);
   // (a building has no murmur from other tables: it would be a comment from another moment)
   director.others = building ? [] : spots.filter((x) => !x.bar && x !== s).map((x) => ({ pos: x.pos, turns: x.table.turns }));
   director.jumpTo = deepFrom; deepFrom = 0;
@@ -1666,14 +1674,14 @@ function frame(dt: number, draw = true) {
       }
     }
   }
-  if (building) costed('tables', () => floorMode.frame(clock, dt));
+  if (building) costed('tables', () => floorMode.frame(clock, dt, mode === 'table' && director.spot ? director.spot.index : -1, clock - floorJumpAt < 0.1));
   // on foot beside a table: offer to sit down there
   if (mode === 'floor' && walk.enabled) {
     const here = nearTable();
     if (here && here !== lastNear) mixer.greet(here, camera.position);                     // they notice you
     lastNear = here;
     const t = walk.walking ? null : here;
-    ui.sitDown(t ? { name: t.table.turns[0]?.by ?? '', go: () => sit(t, true), key: !touch } : null);
+    ui.sitDown(t ? { name: t.table.turns[0]?.by ?? '', go: () => sit(t, true), key: !touch, join: highTable(t) } : null);
     if (building) { const l = floorVoice.current(); ui.signs(walk.pos, null, (s) => (l && l.spot === s ? l : null)); }
     else ui.signs(walk.pos, mixer.focus, (s) => mixer.speaking(s));
     walkSubtitles();
@@ -1681,7 +1689,7 @@ function frame(dt: number, draw = true) {
     // first person at a desk: what the dot in the middle is on, and what a click would do
     if (walk.locked && ++aimTick % 6 === 0) {
       const a = aimAt(innerWidth / 2, innerHeight / 2);
-      ui.aim(nameAt(a) ? `${nameAt(a)} · click to meet them${canReply(nameAt(a)!) ? ' · R to reply' : ''}` : a.kind === 'table' ? (nearTable() === a.spot ? 'Click or E to sit down' : 'Click to walk over') : '');
+      ui.aim(nameAt(a) ? `${nameAt(a)} · click to meet them${canReply(nameAt(a)!) ? ' · R to reply' : ''}` : a.kind === 'table' ? (nearTable() === a.spot ? `Click or E to ${highTable(a.spot) ? 'join them' : 'sit down'}` : 'Click to walk over') : '');
     }
   } else if (mode === 'floor') {
     ui.sitDown(null);

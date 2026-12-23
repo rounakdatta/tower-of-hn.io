@@ -107,11 +107,13 @@ export class HallView {
     const top = new THREE.CylinderGeometry(1, 1, 0.05, 48); top.translate(0, 0.74, 0);
     const stem = new THREE.CylinderGeometry(0.05, 0.05, 0.7, 12); stem.translate(0, 0.37, 0);
     const foot = new THREE.CylinderGeometry(0.28, 0.32, 0.03, 24); foot.translate(0, 0.015, 0);
-    const tmat = new THREE.MeshStandardNodeMaterial({ roughness: 0.3, metalness: 0.05 });
+    const tmat = new THREE.MeshStandardNodeMaterial({ metalness: 0.05 });
     // (a table that hasn't opened yet is the same wood, a shade darker: furniture waiting, not missing)
     tmat.colorNode = mix(vec3(0.3, 0.16, 0.09), vec3(0.42, 0.24, 0.13), smoothstep(0.6, 1.0, uv().y)).mul(mix(float(0.55), float(1), lit));
     // (the stem and the foot are the same width under any top: undo the table's own scale for them)
-    const under = step(positionGeometry.y, 0.71).mul(float(1).sub(top$));
+    const below = step(positionGeometry.y, 0.71), under = below.mul(float(1).sub(top$));
+    // (the top is polished; the foot isn't, or the cool light behind whoever the camera is on turns it white)
+    tmat.roughnessNode = mix(float(0.42), float(0.85), below);
     tmat.positionNode = positionLocal.add(vec3(positionGeometry.x.mul(under), 0, positionGeometry.z.mul(under)));
     tmat.maskNode = inside;
     this.tables = new THREE.InstancedMesh(mergeGeometries([top, stem, foot]), tmat, HALL_TABLES);
@@ -205,6 +207,7 @@ export class HallView {
     (this.aChair.array as Float32Array).fill(0);
     this.aTable.needsUpdate = true; this.aChair.needsUpdate = true;
     this.postsAt = -1;
+    this.lightsOut();
     this.group.visible = true;
   }
 
@@ -223,19 +226,35 @@ export class HallView {
     this.aChair.needsUpdate = true;
   }
 
-  /** the room's three warm lights over these tables (indices; fewer: the rest go dark), and how bright overall */
   /** how much of the room's light reaches the scene (0..1): faded in as we fly up to the glass, as the tower's room is */
   presence = 0;
-  light(plan: Plan, which: number[], k: number) {
-    k *= this.presence;
+  private over = [-1, -1, -1];
+  private up = [0, 0, 0];
+  /**
+   * The room's three warm lights, over the tables that need them most (indices, the first the most). A light stays where
+   * it is while its table is still wanted; one that isn't goes down, moves while it's dark, and comes up over the new
+   * table, so no light ever jumps across the room. `dt` Infinity: at once (the camera is cutting).
+   */
+  light(plan: Plan, want: number[], dt: number) {
+    const step = dt * 3.5;
     this.lights.forEach((l, i) => {
-      const t = plan.tables[which[i] ?? -1];
-      if (!t) { l.intensity = 0; return; }
-      l.position.set(t.x, LAMP_Y + 0.2, t.z);
-      l.intensity = 9 * k;
+      const keep = this.over[i] >= 0 && want.includes(this.over[i]);
+      this.up[i] = Math.max(0, Math.min(1, this.up[i] + (keep ? step : -step)));
+      if (!keep && this.up[i] === 0) {
+        const k = this.over[i] = want.find((w) => !this.over.includes(w)) ?? -1, t = plan.tables[k];
+        if (t) {
+          // (whoever stands at a high table has their back to the glass: their light hangs on the room's side of it)
+          const r = Math.hypot(t.x, t.z), at = t.tall && r > 1 ? 1 - 0.45 / r : 1;
+          l.position.set(t.x * at, LAMP_Y + 0.2, t.z * at);
+          if (step > 1) this.up[i] = 1;
+        }
+      }
+      l.intensity = 9 * this.presence * this.up[i];
     });
-    this.fill.intensity = 0.42 * k + 0.08;
+    this.fill.intensity = 0.42 * this.presence + 0.08;
   }
+  /** a new floor: the lights start dark, over nothing */
+  private lightsOut() { this.over.fill(-1); this.up.fill(0); }
 
   /** The walls draw back from the tower's glass to the hall's own, over `dur` seconds (0: at once). */
   open(now: number, dur = 1.8) {

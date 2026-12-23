@@ -11,7 +11,7 @@ import {
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { rngFor, pick, SKIN, OUTFIT, HAIR } from './util.ts';
 import { BONE, BODY } from './pose.ts';
-import { faceColor, beardOn } from './face.ts';
+import { faceColor, beardOn, settled } from './face.ts';
 
 // (TSL's types fight its own swizzles: the nodes are whatever their makers return)
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -240,26 +240,30 @@ const side = (a: number) => Math.abs(Math.sin(a)), back = (a: number) => ss(1.2,
 /** a natural hairline: across the forehead, down in front of the ears, round behind them to the nape */
 const line = (a: number, brow = 0.86, nape = 2.42) => { const k = Math.abs(a); return brow + (1.36 - brow) * ss(0.55, 1.2, k) + 0.24 * bump(k - 1.33, 0.16) + (nape - 1.36) * ss(1.62, 2.5, k); };
 /** hair that hangs lies closer to the face along its front edge */
-const lie = (a: number, s: number) => 1 - 0.55 * s * bump(Math.abs(a) - 0.95, 0.38);
-const wob = (a: number, s: number, f: number) => Math.sin(a * f + s * 5) * Math.sin(a * (f * 0.6) - s * 7 + 1.7);
+const lie = (a: number, s: number) => (1 - 0.55 * s * bump(Math.abs(a) - 0.95, 0.38)) * (1 - 0.5 * ss(0.6, 1, s) * front(a));
+/** a cut thins to nothing at its edge (round the ears and the nape most), or it sits on the head like a helmet */
+const taper = (a: number, s: number) => 1 - 0.8 * ss(0.5, 1, s) * (1 - 0.6 * front(a));
+const wob = (a: number, s: number, f: number) => Math.sin(a * f + s * 5) * Math.sin(a * (f * 0.6) - s * 7 + 1.7) * ss(0, 0.25, s);
+/** lumps all over, no folds (the crown is smooth: every direction meets there) */
+const knobs = (a: number, s: number) => Math.sin(a * 11 + Math.sin(s * 9) * 1.4) * Math.sin(s * 17 + Math.sin(a * 5) * 1.3) * ss(0.02, 0.22, s);
 export const CUTS: (Cut | null)[] = [
   null,                                                                                                                      // 0 bald
   { edge: (a) => line(a, 0.9), puff: () => 0.0075 },                                                                          // 1 buzzed
-  { edge: (a) => line(a, 0.84), puff: (a, s) => 0.019 * (1 - 0.5 * s * (1 - front(a))) + 0.004 * wob(a, s, 7) },               // 2 short
-  { edge: (a) => line(a, 0.84) + 0.1 * Math.sin(a) * front(a), puff: (a, s) => 0.024 - 0.011 * s * side(a) + 0.013 * front(a) * ss(0.2, 0.8, s) * (1 - 0.6 * Math.sin(a)) - 0.014 * bump(a + 0.55, 0.12) * (1 - 0.4 * s) },   // 3 parted
-  { edge: (a) => line(a, 0.8), puff: (a, s) => 0.017 * (1 - 0.6 * s * side(a)) + 0.038 * front(a) * ss(0.3, 0.95, s) + 0.012 * bump(s - 0.3, 0.3) * (1 - side(a)) },   // 4 a quiff
+  { edge: (a) => line(a, 0.84), puff: (a, s) => (0.021 + 0.0025 * wob(a, s, 7)) * taper(a, s) },               // 2 short
+  { edge: (a) => line(a, 0.84) + 0.1 * Math.sin(a) * front(a), puff: (a, s) => (0.025 + 0.013 * front(a) * ss(0.2, 0.8, s) * (1 - 0.6 * Math.sin(a)) - 0.013 * bump(a + 0.55, 0.13) * (1 - 0.4 * s)) * taper(a, s) },   // 3 parted
+  { edge: (a) => line(a, 0.8), puff: (a, s) => 0.017 * taper(a, s) + 0.038 * front(a) * ss(0.3, 0.95, s) + 0.012 * bump(s - 0.3, 0.3) * (1 - side(a)) },   // 4 a quiff
   { edge: (a) => line(a, 0.84, 1.75), puff: (a, s) => (0.022 + 0.01 * s * side(a) + 0.004 * wob(a, s, 5)) * lie(a, s), hem: (a) => 0.15 - 0.012 * ss(1.4, 3, Math.abs(a)), swing: 0.016 },      // 5 a bob
   { edge: (a) => line(a, 0.84, 1.75), puff: (a, s) => (0.02 + 0.006 * s * side(a)) * lie(a, s), hem: (a) => 0.185 + 0.135 * ss(1.0, 3.0, Math.abs(a)), swing: 0.012 },             // 6 long
   { edge: (a) => line(a, 0.82, 1.75), puff: (a, s) => (0.028 + 0.007 * wob(a, s, 4) + 0.008 * s * side(a)) * lie(a, s), hem: (a) => 0.17 + 0.13 * ss(1.0, 3.0, Math.abs(a)) + 0.006 * Math.sin(a * 5), swing: 0.034 },   // 7 long and wavy
   { edge: (a) => line(a, 0.86), puff: (a, s) => 0.013 + 0.002 * wob(a, s, 9), knob: { at: [0, 0.225, -0.045], r: [0.062, 0.052, 0.062] } },     // 8 a top bun
   { edge: (a) => line(a, 0.86), puff: (a, s) => 0.013 + 0.002 * wob(a, s, 9), knob: { at: [0, 0.075, -0.212], r: [0.042, 0.042, 0.042], tail: 0.24 } },   // 9 a ponytail
-  { edge: (a) => line(a, 0.88, 2.2), puff: (a, s) => 0.066 + 0.008 * wob(a, s, 9) - 0.03 * s * front(a) },                       // 10 an afro
-  { edge: (a) => line(a, 0.86, 2.2), puff: (a, s) => 0.036 + 0.012 * wob(a, s, 8) - 0.012 * s * front(a) },                     // 11 curls
+  { edge: (a) => line(a, 0.88, 2.2), puff: (a, s) => 0.066 + 0.0055 * knobs(a, s) - 0.03 * s * front(a) - 0.022 * ss(0.72, 1, s) * (1 - front(a)) },                       // 10 an afro
+  { edge: (a) => line(a, 0.86, 2.2), puff: (a, s) => (0.037 + 0.0065 * knobs(a, s) - 0.01 * s * front(a)) * (1 - 0.6 * ss(0.62, 1, s) * (1 - 0.7 * front(a))) },                     // 11 curls
   { edge: (a) => 1.06 + 0.42 * ss(0.5, 1.5, Math.abs(a)) + 0.12 * back(a), puff: (_a, s) => 0.018 + 0.018 * bump(s, 0.35) + 0.009 * ss(0.74, 0.78, s), knob: { at: [0, 0.262, -0.006], r: [0.033, 0.03, 0.033] } },   // 12 a beanie
   { edge: (a) => 1.05 + 0.42 * ss(0.5, 1.5, Math.abs(a)), puff: (_a, s) => 0.018 + 0.01 * bump(s - 0.45, 0.4), peak: 0.125 },      // 13 a cap
   { edge: (a) => line(a, 0.9) * (1 - front(a)) + 1.2 * front(a), from: (a) => 1.2 - 0.12 * back(a), puff: (_a, s) => 0.011 * Math.sin(Math.PI * Math.min(1, s * 0.8 + 0.2)) },   // 14 gone on top
 ];
-const HU = 26, HV = 11, KU = 9, KV = 7;          // the cap of hair (round, down), the knob
+const HU = 44, HV = 15, KU = 12, KV = 8;          // the cap of hair (round, down), the knob
 const HAIR_VERTS = HU * (HV + 2) + KU * (KV + 1);
 /** where every vertex of every cut is (rgb, metres from the middle of the head) and its shade; then its normal */
 function hairTable() {
@@ -324,12 +328,12 @@ export function hairGeo(lod: 0 | 1): THREE.BufferGeometry {
   }
   let idx = hairIndex();
   if (lod) {
-    // across the room: every other row and column of the same points
+    // across the room: one in four of the same points round, every second or third row
     idx = [];
-    const rows = [0, 2, 4, 6, 8, 10, 12];
-    for (let r = 0; r + 1 < rows.length; r++) for (let i = 0; i < HU; i += 2) { const a = rows[r] * HU + i, b = rows[r] * HU + ((i + 2) % HU), c = rows[r + 1] * HU + i, d = rows[r + 1] * HU + ((i + 2) % HU); idx.push(a, c, b, b, c, d); }
+    const rows = [0, 2, 5, 8, 11, 14, 16], skip = 4;
+    for (let r = 0; r + 1 < rows.length; r++) for (let i = 0; i < HU; i += skip) { const a = rows[r] * HU + i, b = rows[r] * HU + ((i + skip) % HU), c = rows[r + 1] * HU + i, d = rows[r + 1] * HU + ((i + skip) % HU); idx.push(a, c, b, b, c, d); }
     const o = HU * (HV + 2);
-    for (const [r, q] of [[0, 2], [2, 5], [5, 7]]) for (let i = 0; i < KU; i += 3) { const a = o + r * KU + i, b = o + r * KU + ((i + 3) % KU), c = o + q * KU + i, d = o + q * KU + ((i + 3) % KU); idx.push(a, c, b, b, c, d); }
+    for (const [r, q] of [[0, 2], [2, 5], [5, 8]]) for (let i = 0; i < KU; i += 4) { const a = o + r * KU + i, b = o + r * KU + ((i + 4) % KU), c = o + q * KU + i, d = o + q * KU + ((i + 4) % KU); idx.push(a, c, b, b, c, d); }
   }
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(n, 3)); g.setIndex(idx);
   return g;
@@ -406,21 +410,21 @@ export function bodyMaterial(person: () => Person): THREE.MeshStandardNodeMateri
     const c = vMain.xyz.toVar(), is = (k: number) => abs(kind.sub(k)).lessThan(0.5);
     If(zone.lessThan(0.5), () => {
       // the top: a neckline (a crew's curve, a V, an open collar), and what's down the middle of it
-      const y = r.y, neck = float(0.418).add(ax.mul(0.25)).sub(front_.mul(0.03)), v = float(0.3).add(ax.mul(1.55));
+      const y = r.y, ahead = smoothstep(-0.05, 0.5, r.z.div(0.1)), neck = float(0.447).sub(smoothstep(-0.5, 0.9, r.z.div(0.1)).mul(0.026)), v = mix(neck, float(0.302).add(ax.mul(1.9)), ahead);
       const lap = float(0.2).add(ax.mul(2.6));
-      If(is(TOP.vneck), () => { c.assign(mix(c, mix(vTrim.xyz.mul(0.5).add(0.42), vSkin.xyz, over(v.add(0.02), y, py)), over(v, y, py).mul(front_))); })
+      If(is(TOP.vneck), () => { c.assign(mix(c, mix(c.mul(0.82), vSkin.xyz, over(v.add(0.011), y, py)), over(v, y, py))); })
         .ElseIf(is(TOP.blazer), () => {
           c.assign(mix(c, mix(vec3(0.8, 0.8, 0.78), vTrim.xyz.mul(0.75), step(ax, float(0.012).add(float(0.42).sub(y).mul(0.045)))), over(lap, y, py).mul(front_)));
           c.mulAssign(float(1).sub(smoothstep(0.006, 0.0, abs(y.sub(lap))).mul(0.4).mul(front_)).sub(smoothstep(0.004, 0.0, ax).mul(front_).mul(step(y, 0.2)).mul(0.45)));
           c.assign(mix(c, c.mul(0.78), smoothstep(0.0, 0.004, lap.sub(y)).mul(step(lap.sub(y), float(0.05))).mul(front_).mul(step(0.24, y))));
         })
         .ElseIf(is(TOP.shirt), () => {
-          c.assign(mix(c, vSkin.xyz, over(float(0.38).add(ax.mul(2.1)), y, py).mul(front_)));
+          c.assign(mix(c, vSkin.xyz, over(mix(neck, float(0.38).add(ax.mul(1.75)), ahead), y, py)));
           c.mulAssign(float(1).sub(smoothstep(0.003, 0.0, abs(ax.sub(0.013))).mul(front_).mul(0.25)));
           c.assign(mix(c, vec3(0.86), smoothstep(0.0055, 0.0035, length(vec2(r.x, fract(y.mul(14)).sub(0.5).div(14)))).mul(front_).mul(step(y, 0.38))));
         })
         .ElseIf(is(TOP.hoodie), () => {
-          c.assign(mix(c, vTrim.xyz, over(neck.add(0.004), y, py).mul(front_)));
+          c.assign(mix(c, vTrim.xyz, over(neck.sub(0.004), y, py).mul(front_)));
           c.assign(mix(c, vec3(0.8, 0.79, 0.76), smoothstep(0.0042, 0.0026, abs(ax.sub(0.026))).mul(front_).mul(step(0.3, y)).mul(step(y, 0.415))));
           c.mulAssign(float(1).sub(smoothstep(0.005, 0.0, abs(y.sub(0.07).sub(max(ax.sub(0.05), 0).mul(-1.1)).sub(0.06))).mul(step(ax, 0.095)).mul(front_).mul(0.3)));
         })
@@ -468,14 +472,14 @@ export function headMaterial(person: () => Person, near = true): THREE.MeshStand
     v.addAssign(d.mul(beardOn(d, L4.z).mul(0.011).mul(face).mul(step(L4.z, 2.5))));
     normalLocal.assign(p.way(turn(p.head.q, normalGeometry)));
     vSee.assign(p.see); vDir.assign(vec4(d, kind)); vSkin.assign(L0); vHair.assign(vec4(p.look(2).xyz, L4.x)); vFace.assign(p.look(3)); vWhich.assign(L4);
-    rows.forEach((r, k) => r.assign(p.face[k]));
+    settled(p.face, L0.w).forEach((r, k) => rows[k].assign(r));
     return p.at(turn(p.head.q, v).add(p.head.p));
   })();
   mat.colorNode = Fn(() => {
     const c = vec3(0.03, 0.032, 0.04).toVar();                                    // frames
     If(vDir.w.lessThan(0.5), () => {
       const n = normalize(vDir.xyz);
-      c.assign(faceColor({ n, face: vFace, skin: vSkin.xyz, hair: vHair.xyz, phase: vSkin.w, iris: vWhich.w, beard: vWhich.z, rows, near }));
+      c.assign(faceColor({ n, face: vFace, skin: vSkin.xyz, hair: vHair.xyz, iris: vWhich.w, beard: vWhich.z, rows, near }));
       if (!near) c.assign(painted(c, n, vHair, vWhich.y));
       else {
         // the scalp under the hair (a parting, a fade): the hair's own colour, darker
@@ -512,8 +516,12 @@ export function hairMaterial(person: () => Person): THREE.MeshStandardNodeMateri
   })();
   mat.colorNode = Fn(() => {
     const cut = vHair.w, a = vAt.x, s = vAt.y, hat = step(11.5, cut).mul(step(cut, 13.5)), curly = step(9.5, cut).mul(step(cut, 11.5));
-    const strands = sin(a.mul(39).add(sin(s.mul(7).add(a.mul(4))).mul(2.2)).add(vAt.w.mul(40))).mul(0.4).add(sin(a.mul(97).add(s.mul(6))).mul(0.22)).add(sin(a.mul(9).add(s.mul(5)).add(vAt.w.mul(17))).mul(0.5));
-    const curls = sin(a.mul(17).add(sin(s.mul(13).add(a.mul(5))).mul(2.1))).mul(sin(s.mul(27).add(sin(a.mul(11).sub(s.mul(4))).mul(2.3)).add(vAt.w.mul(30))));
+    // strands from the crown to the edge, finer than a pixel from a few steps away (so they fade there, not shimmer)
+    const w = sin(s.mul(3.1).add(a.mul(2)).add(vAt.w.mul(23))).mul(0.9), da = fwidth(a.mul(1)).max(1e-5), fine = (n: number, k: number): N => clamp(float(1.15).sub(da.mul(n * 0.36)), 0, 1).mul(k);
+    const strands = sin(a.mul(71).add(w.mul(2.1))).mul(fine(71, 0.34)).add(sin(a.mul(163).sub(w.mul(3.7))).mul(fine(163, 0.36))).add(sin(a.mul(271).add(w.mul(5.3))).mul(fine(271, 0.3))).add(sin(a.mul(19).add(w).add(vAt.w.mul(17))).mul(0.42));
+    // curls: rings packed over the head, light on their crests and dark between them
+    const cu = a.mul(15).add(sin(s.mul(11).add(a.mul(3))).mul(0.8)), cv = s.mul(24).add(sin(a.mul(7).add(vAt.w.mul(30))).mul(0.9)).add(floor(cu.div(3.14159)).mul(1.7));
+    const curls = abs(sin(cu)).mul(abs(sin(cv))).sub(0.42).mul(1.5).add(sin(cu.mul(4).add(sin(cv).mul(2.4))).mul(clamp(float(1.2).sub(da.mul(24)), 0, 1)).mul(0.2));
     const sheen = smoothstep(0.14, 0.0, abs(s.sub(0.4).add(sin(a.mul(3)).mul(0.04)))).mul(0.55).mul(strands.mul(0.4).add(0.8));
     const hairC = vHair.xyz.mul(float(1).add(mix(strands.mul(0.13), curls.mul(0.26), curly)).add(sheen.mul(float(1).sub(curly))));
     const ribs = sin(a.mul(74)).mul(0.1).mul(step(cut, 12.5)), band = step(0.74, s).mul(step(cut, 12.5)).mul(0.1);

@@ -121,7 +121,9 @@ export class FloorMode {
 
   /** Per frame: the tables ease toward the moment's (a lamp warms with its first comment, brightens with each one,
    *  cools as the table goes quiet), the light follows the liveliest, the walls draw back if they're moving. */
-  frame(now: number, dt: number) {
+  private lit: number[] = [];
+  /** `seat`: the table you're sitting at (-1: on your feet); `cut`: the camera is cutting, so the lights do too */
+  frame(now: number, dt: number, seat = -1, cut = false) {
     const c = this.clock, plan = this.plan;
     if (!c || !plan) return;
     this.hall.update(now);
@@ -135,14 +137,18 @@ export class FloorMode {
       if (Math.abs(l.lit - (n.open ? 1 : 0)) < 0.002) l.lit = n.open ? 1 : 0;
     }
     this.hall.setTables(this.looks);
-    // the room's three warm lights, over the three liveliest tables now (ties: the floor's order)
-    let a = -1, b = -1, d = -1;
+    // the room's three warm lights: over the table being heard (yours, or the one the floor is at), whoever speaks is
+    // never in the dark; then the two liveliest others (ties: the floor's order)
+    const first = seat >= 0 ? seat : focusTable;
+    let a = -1, b = -1;
     for (let k = 0; k < this.now.length; k++) {
       const g = this.now[k].glow;
-      if (!this.now[k].open) continue;
-      if (a < 0 || g > this.now[a].glow) { d = b; b = a; a = k; } else if (b < 0 || g > this.now[b].glow) { d = b; b = k; } else if (d < 0 || g > this.now[d].glow) d = k;
+      if (!this.now[k].open || k === first) continue;
+      if (a < 0 || g > this.now[a].glow) { b = a; a = k; } else if (b < 0 || g > this.now[b].glow) b = k;
     }
-    this.hall.light(plan, [a, b, d].filter((k) => k >= 0), 1);
+    this.lit.length = 0;
+    for (const k of [first, a, b]) if (k >= 0) this.lit.push(k);
+    this.hall.light(plan, this.lit, cut ? Infinity : dt);
   }
 
   /** is person i in the room at the moment shown */
