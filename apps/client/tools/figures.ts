@@ -2,12 +2,12 @@
 // tools/figures.html?names=a,b,c&pose=0,1,2&shot=face|bust|body|line&face={"m0":[...]}&yaw=0.4 (dev server only: not in the build)
 import * as THREE from 'three/webgpu';
 import { attribute, int, ivec2, textureLoad, texture, vec4, vec3, float, uniform } from 'three/tsl';
-import { bodyGeo, headGeo, hairGeo, bodyMaterial, headMaterial, hairMaterial, lookOf, writeLook, turn, euler, LOOK, type N, type Person } from '../src/figure.ts';
+import { bodyGeo, headGeo, hairGeo, shadeGeo, bodyMaterial, headMaterial, hairMaterial, shadeMaterial, lookOf, writeLook, turn, euler, LOOK, type Lod, type N, type Person } from '../src/figure.ts';
 import { restPoses, POSE, BONES, BONE, STANDING, SITTING } from '../src/pose.ts';
 import { uTime } from '../src/world.ts';
 const q = new URLSearchParams(location.search), W = innerWidth, H = innerHeight;
 const names = (q.get('names') ?? 'tptacek,patio11,pg,dang,simonw,jacquesm,cperciva,userbinator').split(',');
-const poses = (q.get('pose') ?? '').split(',').filter(Boolean).map(Number), shot = q.get('shot') ?? 'line', lod = +(q.get('lod') ?? 0) as 0 | 1 | 2;
+const poses = (q.get('pose') ?? '').split(',').filter(Boolean).map(Number), shot = q.get('shot') ?? 'line', lod = +(q.get('lod') ?? 0) as Lod;
 const faces: Record<string, number[][]> = {
   rest: [[0, 0, 0, 0], [1, 0, 0, 0], [0, 0, 0, 0.18], [0, 0, 0, 0], [0, 0, 0, 0]],
   ah: [[0.85, 0.1, 0, 0], [1, 0, 0, 0], [0.4, 0.4, 0, 0.15], [0, 0, 0, 0], [0, 0, 0.8, 0]],
@@ -38,14 +38,15 @@ const tex = new THREE.DataTexture(data, T, n, THREE.RGBAFormat, THREE.FloatType)
 const headTurn = uniform(0);
 const person = (): Person => {
   const pid = int(attribute('pid', 'float')), at = (k: number): N => textureLoad(texture(tex), ivec2(int(k), pid)), P = at(LOOK), Q = at(LOOK + 1), pose = int(Q.x);
-  const bone = (k: N) => ({ p: (textureLoad(texture(poseTex), ivec2(k.mul(2), pose)) as N).xyz, q: textureLoad(texture(poseTex), ivec2(k.mul(2).add(1), pose)) as N });
+  const bone = (k: N) => { const p = textureLoad(texture(poseTex), ivec2(k.mul(2), pose)) as N; return { p: p.xyz, q: textureLoad(texture(poseTex), ivec2(k.mul(2).add(1), pose)) as N, w: p.w }; };
   const spin = euler(float(0), P.w, float(0)), size = (p: N) => vec3(p.x.mul(Q.z), p.y, p.z.mul(Q.z));
   return { look: at, bone, head: { p: bone(int(BONE.head)).p, q: euler(float(0), headTurn, float(0)) }, at: (p) => turn(spin, size(p)).add(P.xyz), way: (v) => turn(spin, v), see: float(1),
     face: [0, 1, 2, 3, 4].map((k) => at(LOOK + 2 + k)), jaw: (at(LOOK + 6) as N).z };
 };
-const scene = new THREE.Scene(); scene.background = new THREE.Color('#171a26');
+const scene = new THREE.Scene(); scene.background = new THREE.Color(q.has('bg') ? '#' + q.get('bg') : '#171a26');
 const mesh = (g: THREE.BufferGeometry, m: THREE.Material) => { const ig = new THREE.InstancedBufferGeometry().copy(g as THREE.InstancedBufferGeometry); ig.setAttribute('pid', new THREE.InstancedBufferAttribute(Float32Array.from({ length: n }, (_, i) => i), 1)); ig.instanceCount = n; const o = new THREE.Mesh(ig, m); o.frustumCulled = false; scene.add(o); return o; };
 const ms = [mesh(bodyGeo(lod), bodyMaterial(person)), mesh(headGeo(lod), headMaterial(person, lod < 2))]; if (lod < 2) ms.push(mesh(hairGeo(lod as 0 | 1), hairMaterial(person)));
+mesh(shadeGeo(), shadeMaterial(person)).renderOrder = 2;
 const floor = new THREE.Mesh(new THREE.CircleGeometry(12, 48).rotateX(-Math.PI / 2), new THREE.MeshStandardNodeMaterial({ color: '#4a3526', roughness: 0.8 })); scene.add(floor);
 if (q.has('table')) { const t = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.6, 0.035, 40), new THREE.MeshStandardNodeMaterial({ color: '#6b4326', roughness: 0.5 })); t.position.set(0, 0.7225, 0.9); scene.add(t); }
 scene.add(new THREE.HemisphereLight(0x9fb4ff, 0x6b4a33, 0.9));

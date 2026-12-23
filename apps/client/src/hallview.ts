@@ -135,8 +135,7 @@ export class HallView {
     this.pools = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), pmat, HALL_TABLES);
     const smat = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false });
     smat.colorNode = vec3(0.012, 0.01, 0.014);
-    const sk = smoothstep(1.0, 0.25, uv().sub(0.5).length().mul(2));
-    smat.opacityNode = sk.mul(0.58);
+    smat.opacityNode = smoothstep(1.0, 0.4, uv().sub(0.5).length().mul(2)).mul(0.72);
     smat.maskNode = inside;
     this.shades = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), smat, HALL_TABLES + HALL_CHAIRS);
     for (const im of [this.posts, this.tables, this.chairs, this.lamps, this.pools, this.shades]) { im.frustumCulled = false; im.count = 0; }

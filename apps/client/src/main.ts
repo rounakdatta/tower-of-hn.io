@@ -1,6 +1,6 @@
 // Tower of HN: Hacker News as a living tower.
 import * as THREE from 'three/webgpu';
-import { pass, screenUV, screenCoordinate, smoothstep, vec3, fract, float, uniform } from 'three/tsl';
+import { pass, screenUV, screenCoordinate, smoothstep, vec3, fract, dot, float, uniform } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { dof } from 'three/addons/tsl/display/DepthOfFieldNode.js';
 import { LiveSync, type Floor, type Head, type Turn } from './sync.ts';
@@ -72,10 +72,11 @@ const uGrain = uniform(0);
 const uTension = uniform(0);
 const vignette = smoothstep(float(0.95).sub(uTension.mul(0.2)), 0.3, screenUV.sub(0.5).length()).mul(uTension.mul(0.2).add(0.42)).add(float(0.58).sub(uTension.mul(0.2)));
 const warm = vec3(uTension.mul(0.05).add(1), float(1).sub(uTension.mul(0.015)), float(1).sub(uTension.mul(0.05)));
-// (interleaved gradient noise, moved on each frame: a hash of the pixel's number ran out of digits past a few hundred
-// rows, and the grain came out as streaks)
-const px = screenCoordinate.xy.floor().add(uGrain.mod(64).mul(5.588238));
-const grain = fract(float(52.9829189).mul(fract(px.x.mul(0.06711056).add(px.y.mul(0.00583715))))).sub(0.5).mul(0.02);
+// (a hash that stays inside what a float can hold: one over the pixel's number ran out of digits past a few hundred rows,
+// and the grain came out as streaks)
+const g0 = fract(vec3(screenCoordinate.x, screenCoordinate.y, screenCoordinate.x).add(vec3(uGrain.mod(61).mul(7.3), uGrain.mod(53).mul(11.7), uGrain.mod(61).mul(7.3))).floor().mul(0.1031));
+const g1 = g0.add(dot(g0, g0.yzx.add(33.33)));
+const grain = fract(g1.x.add(g1.y).mul(g1.z)).sub(0.5).mul(0.013);
 const uFocus = uniform(2), uBokeh = uniform(0);
 const bloomed = bloom(color, 0.62, 0.45, 0.78);
 const plainOut = color.add(bloomed).mul(vignette).mul(warm).add(grain);
