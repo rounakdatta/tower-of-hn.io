@@ -32,15 +32,17 @@ test('a comment the hall has gone on without is not voiced before the one it is 
   const bed = await testbed(floor(5));
   t.after(bed.stop);
   await until('the floor', async () => Object.keys(await bed.plays()).length === 15);
+  // (each of the two has one that's next: either may be the first of them)
+  const sides = ([a, b, ...rest]: number[]) => [Math.min(a, b), Math.max(a, b), ...rest];
   await bed.want({ story: 1, next: [9, 10, 11] });
   await bed.want({ story: 1, next: [10] }, '10.0.0.2');    // (another listener, a little behind)
   await bed.want({ story: 1, next: [14, 15, 16], passed: [9, 10, 11] });
   await planned();
-  assert.deepEqual(await bed.jobs(4), [10, 14, 15, 16]);
+  assert.deepEqual(sides(await bed.jobs(4)), [10, 14, 15, 16]);
   // (nobody can call off what only somebody else has asked for)
   await bed.want({ story: 1, next: [12] }, '10.0.0.2');
   await bed.want({ story: 1, next: [13], passed: [12] });
   await planned();
-  assert.deepEqual(await bed.jobs(2), [12, 13]);
+  assert.deepEqual(sides(await bed.jobs(2)), [12, 13]);
   assert.equal(bed.fell(), null);
 });
