@@ -47,7 +47,7 @@ export class LiveSync {
   /** seated at a table: its conversation plays on with the screen off, so it keeps the quick pace */
   listening = false;
   /** voices land on the floor you're on when they're asked for. False once one was waited for in vain (nobody's voicing, or
-   *  too many are asking), until any lands there: nobody sits through that wait twice (pace.ts: goOn) */
+   *  too many are asking), until any lands there, or you sit down somewhere: nobody sits through that wait twice (pace.ts: goOn) */
   coming = true;
 
   constructor(public base: string) {}

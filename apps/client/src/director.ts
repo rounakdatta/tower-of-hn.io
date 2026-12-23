@@ -5,7 +5,7 @@ import type { LiveSync, Floor, Sidecar, Clip, Turn } from './sync.ts';
 import { emoGain, type AudioEngine } from './audio.ts';
 import type { Crowd } from './people.ts';
 import { FACE, Stirs, tone, RISE_LEAD, Performer, type Plan, type Stir } from './performer.ts';
-import { BREATH, HUSH, MORE, goOn, lineEnd, pause, talking } from './pace.ts';
+import { BEAT, BREATH, HUSH, MORE, goOn, lineEnd, pause, talking } from './pace.ts';
 export { FACE };
 import type { TableSpot } from './interior.ts';
 import type { Rig } from './rig.ts';
@@ -127,6 +127,7 @@ export class Director {
     this.floor = floor; this.spot = spot; this.roomY = roomY;
     // a table starts unpaused: if a pause had suspended the sound (Space, then N), it comes back with it
     if (this.paused && this.audio.ctx?.state === 'suspended') this.audio.ctx.resume().catch(() => {});
+    this.sync.coming = true;            // (the people you sit down with are worth one wait, whatever came of the last)
     this.turnIdx = Math.max(0, Math.min(from, spot.table.turns.length)); this.playing = true; this.paused = false; this.clipsDone = 0; this.waitSince = 0; this.callingSince = 0; this.breaking = [];
     this.perf?.reset();
     this.perf = new Performer(this.crowd, spot, (n) => this.ix(n), (c, k) => this.pushChair(c, k), (n, v) => this.where(n, v));
@@ -304,13 +305,17 @@ export class Director {
           const i = this.ix(turn.by);
           this.ui.waiting(i >= 0 ? this.crowd.headPos(i) : null);
           if (!this.waitSince) this.waitSince = now;
-          const quiet = now - this.waitSince, on = this.turnIdx + 1;
+          const quiet = now - this.waitSince, on = this.turnIdx + 1, n = turns.length;
           let to = -1;
-          // the rest of a comment never came; one is slow to arrive, and another is here; or one is still being voiced (waited
-          // for if there's nothing else to hear at this table, though not for ever: that's how it was)
+          // the rest of a comment never came; its words are slow to arrive, and somebody else's are here (or it was the last);
+          // or it has no voice yet, and somebody further on has. If nobody has, each is waited for: the first for as long as
+          // a voice can take, and once none came, a beat (the table used to be silent for ever)
           if (this.clipsDone) { if (quiet > MORE) to = on; }
-          else if (turn.v) { if (quiet > 4 && turns.slice(on, on + 3).some((u) => this.ready.has(u.id))) to = on; }
-          else { to = goOn(this.turnIdx, turns.length, quiet, this.sync.coming, (i) => i + 1, (i) => !!turns[i].v && !this.skipIds.has(turns[i].id)); if (to === turns.length) to = quiet > MORE ? on : -1; }
+          else if (turn.v) { if ((quiet > 4 && turns.slice(on, on + 3).some((u) => this.ready.has(u.id))) || (on === n && quiet > MORE)) to = on; }
+          else {
+            to = goOn(this.turnIdx, n, quiet, this.sync.coming, (i) => i + 1, (i) => !!turns[i].v && !this.skipIds.has(turns[i].id));
+            if (to === n) to = quiet > (this.sync.coming ? MORE : BEAT) ? on : -1;
+          }
           if (to >= 0) {
             if (quiet > HUSH) this.sync.coming = false;
             this.turnIdx = to; this.clipsDone = 0; this.waitSince = 0; this.ui.waiting(null);

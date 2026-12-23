@@ -132,14 +132,30 @@ test('at a table too: past the ones with no voice to the next that has one, and 
   expect(said[1].dots).toBe(true);
 });
 
-test('a table with nobody left to hear isn\'t silent for ever: each is waited for, then it\'s on to the next table', async ({ page }) => {
-  const { tables } = await written(page), k = tables.findIndex((t) => t.length === 3), at = tables[k];
-  await busy(page, (_, id) => (at.indexOf(id) > 0 ? 'mute' : 'voiced'));
-  await step(page, 180);
+test('a table with nobody left to hear isn\'t silent for ever: the next is waited for as long as a voice can take, the one after for a beat, then it\'s on to the next table', async ({ page }) => {
+  // (and the wait in vain before you sat down, the floor's first dozen comments, doesn't cost these people theirs)
+  const { all, tables } = await written(page), late = (t: number[]) => all.findIndex((u) => u.id === t[0]) > 12;
+  const k = tables.findIndex((t) => t.length === 3 && late(t)), at = tables[k];
+  const { c } = await busy(page, (i, id) => (i < 12 || at.indexOf(id) > 0 ? 'mute' : 'voiced')), from = await call<number>(page, 'clock');
+  expect((await hear(page, { to: c[12] }))[0].from - from, 'none came').toBeGreaterThan(8);
   await call(page, 'sit', k);
   await hear(page, { to: at[0] });
   const said = await hear(page, { many: 2 }), next = said[1];
   expect(said[0].id).toBe(at[0]);
   expect(next, 'somebody speaks again').toBeTruthy(); expect(at).not.toContain(next.id);
-  expect(next.from - said[0].to, 'two of them, as long as a voice can take').toBeGreaterThan(20);
+  expect(next.from - said[0].to).toBeGreaterThan(13); expect(next.from - said[0].to).toBeLessThan(19);
+});
+
+test('a table whose last words can\'t be fetched isn\'t the end of the evening: on to the next', async ({ page }) => {
+  const { tables, all } = await written(page), voiced = new Map(all.map((u) => [u.id, u.v]));
+  const k = tables.findIndex((t) => t.length === 2 && voiced.get(t[0]) && voiced.get(t[1])), at = tables[k];
+  await busy(page, () => 'voiced');
+  let tried = 0; await page.route((u) => u.pathname.endsWith(voiced.get(at[1])![0]), async (r) => { tried++; await r.fulfill({ status: 404, body: '' }); });
+  await step(page, 180);
+  await call(page, 'sit', k);
+  await hear(page, { to: at[0] });
+  const said = await hear(page, { many: 2 });
+  expect(tried).toBeGreaterThan(0);
+  expect(said[0].id).toBe(at[0]);
+  expect(said[1], 'somebody speaks again').toBeTruthy(); expect(at).not.toContain(said[1].id);
 });
