@@ -64,6 +64,13 @@ test('it stays where it is while that works', () => {
   assert.equal(besideHead(300, 90, head(1300), [], safe, 1)!.spot, 2, 'no room there any more');
 });
 
+test('a caption keeps off a table\'s sign, as off a face', () => {
+  const sign: Box = { x: 520, y: 300, w: 270, h: 52 };   // over the table of whoever is talking
+  assert.equal(besideHead(340, 90, head(480, 330), [], safe, 0)!.spot, 1, 'to their right, were it not for the sign');
+  const p = besideHead(340, 90, head(480, 330), [], safe, 0, [sign])!;
+  assert.ok(p && (p.x + 340 <= sign.x || p.x >= sign.x + sign.w || p.y + 90 <= sign.y || p.y >= sign.y + sign.h), JSON.stringify(p));
+});
+
 test('someone out of the picture has no caption beside them', () => {
   for (const q of [head(-50), head(1500), head(700, -90), head(700, 980)]) assert.equal(besideHead(300, 90, q, [], safe, 0), null);
 });

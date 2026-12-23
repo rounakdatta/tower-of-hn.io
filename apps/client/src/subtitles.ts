@@ -74,10 +74,10 @@ export class Subtitles {
   }
 
   /**
-   * Every frame: where whoever is talking is on the screen (null: nowhere to be seen), the other faces a caption
-   * mustn't cover, and the part of the picture that's free. `cut`: the picture has just changed.
+   * Every frame: where whoever is talking is on the screen (null: nowhere to be seen), the other faces and the signs a
+   * caption mustn't cover, and the part of the picture that's free. `cut`: the picture has just changed.
    */
-  place(head: Face | null, others: readonly Face[], safe: Box, dt: number, cut: boolean) {
+  place(head: Face | null, others: readonly Face[], safe: Box, dt: number, cut: boolean, signs?: readonly Box[]) {
     const el = this.el;
     if (!this.clip && !this.spot) return;
     if (!head || !this.clip || innerWidth < WIDE || innerWidth < innerHeight * 1.15) { if (this.spot) this.under(); return; }
@@ -85,7 +85,7 @@ export class Subtitles {
       // (measured as it would be there: once a line)
       if (!this.spot) { el.classList.add('beside'); this.w = el.offsetWidth; this.h = el.offsetHeight; el.classList.remove('beside'); } else { this.w = el.offsetWidth; this.h = el.offsetHeight; }
     }
-    const p = besideHead(this.w, this.h, head, others, safe, this.spot), was = this.spot;
+    const p = besideHead(this.w, this.h, head, others, safe, this.spot, signs), was = this.spot;
     // a place is kept until it hasn't worked for a moment: a head going past is no reason to jump
     if (!p || (was && p.spot !== was)) {
       this.bad += dt;

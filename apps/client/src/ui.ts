@@ -213,17 +213,24 @@ export class UI {
     this.met.add(name);
     try { localStorage.setItem('tohn-met', JSON.stringify([...this.met].slice(-300))); } catch { /* private mode */ }
   }
+  /** is there a sign already where one w by h would go, its middle at (x, y)? */
+  private taken(x: number, y: number, w: number, h: number) { return this.rects.some((r) => Math.abs(r.x + r.w / 2 - x) < (r.w + w) / 2 + 6 && Math.abs(r.y + r.h / 2 - y) < (r.h + h) / 2 + 4); }
+
   /** (FLOOR_TIMELINE) a table as of the floor's moment: its comments and people so far (null: not open yet, and no sign
    *  for it: a dark table with nobody at it says that itself) */
   asOf: ((s: TableSpot) => { turns: number; people: number } | null) | null = null;
   private cand: { s: TableSpot; d: number; x: number; y: number }[] = [];
-  private rects: { x: number; y: number; w: number; h: number }[] = [];
+  /** the signs that are up (px, from their top left): a caption keeps clear of them */
+  rects: { x: number; y: number; w: number; h: number }[] = [];
+  /** where the title bar ends (signs stay under it), measured when the window's size changes */
+  private under = 0; private sized = '';
   signs(you: THREE.Vector3, focus: TableSpot | null, speaking: (s: TableSpot) => Line | null) {
     const data = this.signData;
-    if (!data || !this.labelsOn || !this.camera) return;
+    if (!data || !this.labelsOn || !this.camera) { this.rects.length = 0; return; }
     // (the viewport read once: on a phone, reading it after a write to the page makes the browser lay the page out again,
     // and this loop writes signs between its reads)
     const vw = innerWidth, vh = innerHeight;
+    if (this.sized !== `${vw}x${vh}`) { const b = $('floorbar'), h = b.offsetHeight; this.under = Math.max(64, b.offsetTop + h + 8); if (h) this.sized = `${vw}x${vh}`; }
     const compact = vw < 700, max = compact ? 4 : 6, box = $('labels'), frame = ++this.frameNo;
     // candidates: tables in front of you, near enough to matter, the one you're with first, then the nearest (the bar
     // is one sign, however many remarks it holds)
@@ -249,13 +256,13 @@ export class UI {
       const k = c.s === focus ? 1.04 : Math.max(0.8, Math.min(1, 1.08 - c.d * 0.035));
       // (a building: where it would go first, by its last size; its words only if it will show)
       if (this.asOf && slot.w) {
-        const w0 = slot.w * k, h0 = slot.h * k, x0 = Math.max(w0 / 2 + 8, Math.min(vw - w0 / 2 - 8, c.x)), y0 = Math.max(h0 / 2 + 64, c.y - h0 / 2);
-        if (this.rects.some((r) => Math.abs(r.x - x0) < (r.w + w0) / 2 + 6 && Math.abs(r.y - y0) < (r.h + h0) / 2 + 4)) continue;
+        const w0 = slot.w * k, h0 = slot.h * k, x0 = Math.max(w0 / 2 + 8, Math.min(vw - w0 / 2 - 8, c.x)), y0 = Math.max(h0 / 2 + this.under, c.y - h0 / 2);
+        if (this.taken(x0, y0, w0, h0)) continue;
       }
       this.fill(slot, c.s, data, c.s === focus, speaking(c.s), compact);
-      const w = slot.w * k, h = slot.h * k, x = Math.max(w / 2 + 8, Math.min(vw - w / 2 - 8, c.x)), y = Math.max(h / 2 + 64, c.y - h / 2);
-      if (this.rects.some((r) => Math.abs(r.x - x) < (r.w + w) / 2 + 6 && Math.abs(r.y - y) < (r.h + h) / 2 + 4)) continue;   // waits for room
-      this.rects.push({ x, y, w, h });
+      const w = slot.w * k, h = slot.h * k, x = Math.max(w / 2 + 8, Math.min(vw - w / 2 - 8, c.x)), y = Math.max(h / 2 + this.under, c.y - h / 2);
+      if (this.taken(x, y, w, h)) continue;              // waits for room
+      this.rects.push({ x: x - w / 2, y: y - h / 2, w, h });
       // (a sign that hasn't moved isn't written again: a write is parsed CSS. In a building, whole pixels: the camera's
       // slow drift over the hall moves signs by fractions of one, which would rewrite every sign every frame)
       const q = this.asOf ? (v: number) => String(Math.round(v)) : (v: number) => v.toFixed(1);

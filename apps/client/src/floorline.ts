@@ -23,7 +23,10 @@ export function floorModel(c: FloorClock, only?: number, by?: string): FloorMode
   const tb = only !== undefined ? c.tables[only] : undefined, st = tb ?? (by ? saidBy(c, by) : null);
   const marks = !tb && st ? Float64Array.from(st.times, (t) => uOf(c, t)) : null;
   let flows: { n: number; v: ReturnType<typeof flowIn> } | null = null;
-  const at = (u: number) => (st ? seatFrom(st, tOf(c, u)) : Math.max(0, latest(c, tOf(c, u))));
+  // one person's comments are few and far between: a hand on the line goes for the mark nearest to it (just short of one
+  // meant that one, not the one an hour back), and the card tells of the comment it would go to
+  const near = (u: number) => { let i = 0; for (let j = 1; j < marks!.length; j++) if (Math.abs(marks![j] - u) <= Math.abs(marks![i] - u)) i = j; return i; };
+  const at = (u: number, hand?: boolean) => (hand && marks?.length ? st!.said[near(u)] : st ? seatFrom(st, tOf(c, u)) : Math.max(0, latest(c, tOf(c, u))));
   return {
     clock: c, only, total: 1, count: N, label: tb ? 'Floor timeline, at your table' : marks ? `Floor timeline, only ${by}` : 'Floor timeline',
     about: 'The whole floor over time. People arrive with their first comment and leave an hour after their last: Hacker News doesn’t say when anyone stops reading.',
@@ -38,7 +41,8 @@ export function floorModel(c: FloorClock, only?: number, by?: string): FloorMode
     ticks: () => opens,
     length: () => sayIn(c.end).replace(/ in$/, ''),
     aria: (u) => { const t = tOf(c, u); return { now: Math.floor(t), max: Math.floor(c.end), text: floorText(c, t) }; },
-    card: (u) => {
+    card: (u, hand) => {
+      if (hand && marks?.length) { const i = near(u); return { when: sayIn(st!.times[i]), around: ` · ${i + 1} of ${marks.length}`, k: st!.said[i], by: by! }; }
       const t = tOf(c, u), f = floorAt(c, t), k = at(u);
       return { when: sayIn(t), around: ` · ${plural(f.people, 'person', 'people')} · ${plural(f.talking, 'table', 'tables')} talking`, k, by: c.comments[k]?.by ?? '' };
     },

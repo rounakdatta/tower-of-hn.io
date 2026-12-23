@@ -129,7 +129,7 @@
   #map { position:fixed; right:12px; top:calc(env(safe-area-inset-top) + 74px); width:150px; height:150px; z-index:4; border-radius:50%;
     opacity:0; pointer-events:none; transition:opacity .5s; cursor:pointer; filter:drop-shadow(0 6px 18px rgba(0,0,0,.35)) }
   #map.show { opacity:1; pointer-events:auto }
-  @media (max-width: 699px) { #map { width:96px; height:96px; right:10px; top:calc(env(safe-area-inset-top) + 70px) } }
+  @media (max-width: 699px) { #map { width:96px; height:96px; right:10px; top:calc(env(safe-area-inset-top) + 84px) } }
   #map.big { width:min(86vw, 440px); height:min(86vw, 440px); right:auto; left:50%; top:50%; transform:translate(-50%, -50%); z-index:9;
     box-shadow:0 0 0 100vmax rgba(0,0,0,.5) }
   body:not([data-mode="floor"]) #map { opacity:0; pointer-events:none }
@@ -143,10 +143,9 @@
   body[data-mode="table"] #floorbar { top:calc(8.5vh / 2 - 17px); padding:4px 5px 4px 14px; background:rgba(255,255,255,.05); font-size:13px }
   body[data-mode="table"] #floorbar .pill { padding:4px 11px; font-size:12px }
 
-  #subs { position:fixed; left:50%; bottom:calc(8.5vh + 22px); transform:translateX(-50%); width:min(880px, 92vw); text-align:center; z-index:3; pointer-events:none;
+  #subs { position:fixed; left:50%; bottom:calc(8.5vh + 22px); transform:translateX(-50%); width:min(880px, 92vw); text-align:center; text-wrap:balance; z-index:3; pointer-events:none;
           opacity:0; transition:opacity .25s, translate .2s ease; font-size:clamp(16px, 2.1vw, 21px); line-height:1.42; text-shadow:0 2px 6px rgba(0,0,0,.9), 0 0 24px rgba(0,0,0,.7) }
   #subs.show { opacity:1 }
-  #subs .said { text-wrap:balance }
   #subs .who { font-weight:700; margin-right:.55em; letter-spacing:.2px }
   /* a line at a time, each word lit as it's said */
   #subs .ln { display:none } #subs .ln.on { display:inline }
@@ -214,9 +213,9 @@
   body:not([data-mode="floor"]) #stick { opacity:0 }
   #stick .knob { position:absolute; left:50%; top:50%; width:48px; height:48px; border-radius:50%; transform:translate(-50%, -50%);
     background:rgba(255,255,255,.82); box-shadow:0 2px 12px rgba(0,0,0,.35) }
-  /* a card is open: the hint and (on a phone, where the card spans the screen) the table labels step back */
+  /* a card is open: the hint and (on a phone, where the card spans the screen) the table labels, the caption under it and the stick step back */
   body.card-open #hint { opacity:0 }
-  @media (max-width: 899px) { body.card-open #labels { opacity:0; pointer-events:none } }
+  @media (max-width: 899px) { body.card-open :is(#labels, #stick, #subs:not(.beside)) { opacity:0; pointer-events:none } }
   #profile { position:fixed; left:12px; right:12px; bottom:calc(12px + env(safe-area-inset-bottom)); z-index:6; padding:18px 18px 14px; border-radius:18px; background:rgba(14,16,24,.86);
              border:1px solid var(--line); backdrop-filter:blur(18px) saturate(1.2); -webkit-backdrop-filter:blur(18px) saturate(1.2); box-shadow:0 18px 60px rgba(0,0,0,.5);
              opacity:0; transform:translateY(16px); pointer-events:none; transition:opacity .3s, transform .3s; max-height:min(70vh, 560px); overflow:auto }
@@ -300,6 +299,11 @@
   @media (max-aspect-ratio: 4/5) { body.floorline[data-mode="floor"] .tl { --bar:6.5vh } }
   body.floorline[data-mode="floor"] #sitdown { bottom:calc(8.5vh + 22px + env(safe-area-inset-bottom) / 2) }
   body.floorline[data-mode="floor"] #hint { bottom:calc(8.5vh / 2 - 9px) }
+  /* a phone on its side has no height to spare: the caption stands on the line, or on the button while that's up */
+  @media (max-height: 500px) {
+    body.floorline[data-mode="floor"] #subs { bottom:calc(8.5vh + 12px + env(safe-area-inset-bottom) / 2) }
+    body.floorline[data-mode="floor"]:has(#sitdown.show) #subs { bottom:calc(8.5vh + 72px + env(safe-area-inset-bottom) / 2) }
+  }
   @media (max-width: 700px), (hover: none) {
     body[data-mode="table"] #hint { display:none }
     #hint { white-space:normal; width:min(92vw, 520px); text-align:center; line-height:1.4 }

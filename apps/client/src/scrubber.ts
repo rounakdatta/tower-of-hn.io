@@ -25,8 +25,8 @@ export interface ScrubModel {
   readonly count: number;
   /** what the slider is called */
   readonly label: string;
-  /** the comment at x (the latest to have started by x; the first, before it) */
-  at(x: number): number;
+  /** the comment at x (the latest to have started by x; the first, before it). `hand`: x is where someone is pointing */
+  at(x: number, hand?: boolean): number;
   /** where comment k starts */
   start(k: number): number;
   /** the keys: the start of the comment `step` away from the one at x */
@@ -43,7 +43,7 @@ export interface ScrubModel {
   /** the slider's value (whole seconds), its maximum, and what a screen reader says at x */
   aria(x: number): { now: number; max: number; text: string };
   /** the card at x: how far in, who's around, whose comment it is */
-  card(x: number): { when: string; around: string; k: number; by: string };
+  card(x: number, hand?: boolean): { when: string; around: string; k: number; by: string };
   /** a stretch to light on the line (the table you sit at, on the floor's), or null */
   band(): readonly [number, number] | null;
   /** comments to point out on the line, if any (one person's, hearing only them) */
@@ -304,7 +304,7 @@ export class Scrubber {
     if (!this.usable) return;
     const M = this.m, { left, width, vw, m0, m1, card } = this.box;
     const f = this.cursor === null ? this.view / M.total : Math.min(1, Math.max(0, (this.cursor - left) / width)), t = f * M.total;
-    const c = M.card(t), k = c.k;
+    const c = M.card(t, this.cursor !== null), k = c.k;
     // (placed here rather than by CSS clamp(): the same in every engine, and nothing is measured)
     const x = Math.round((left + f * width) * 10) / 10;
     if (x !== this.lastX) {
@@ -339,7 +339,7 @@ export class Scrubber {
   };
 
   private tAt(x: number) { return Math.min(1, Math.max(0, (x - this.box.left) / this.box.width)) * this.m.total; }
-  private scrub(t: number) { if (t !== this.lastScrub) { this.lastScrub = t; this.host.onScrub(t, this.m.at(t)); } }
+  private scrub(t: number) { if (t !== this.lastScrub) { this.lastScrub = t; this.host.onScrub(t, this.m.at(t, true)); } }
 
   // ---------------------------------------------------------------- pointers
 
@@ -402,7 +402,7 @@ export class Scrubber {
     if (seek && Number.isNaN(this.lastScrub)) this.scrub(this.view);   // (a tap is over before a frame has run: the host still hears where; a drag has been heard, and its last word is the seek's)
     this.host.onScrubbing(false);
     if (seek) { this.el.dataset.card = 'off'; this.offX = this.lastX0; }   // (the caption now says who: the card comes back when the pointer moves on)
-    if (seek) this.seek(this.m.at(this.view));
+    if (seek) this.seek(this.m.at(this.view, true));
     else { this.view = this.t; this.paint(); this.aria(false); }
   }
 

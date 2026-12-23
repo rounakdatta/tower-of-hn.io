@@ -515,7 +515,7 @@ function hearOnly(name: string) {
   const c = floorMode.clock, st = c && saidBy(c, name);
   if (!building || !builtFloor || !c || !st || (mode !== 'table' && mode !== 'floor')) return;
   if (mode === 'table') { hearNext = name; stepOut(1); return; }        // (out as standing up is: Back still leads where it did)
-  leanBack = false;
+  leanBack = false; chose = ui.chosen = true;
   only = { name, said: st.said, table: -1 }; floorVoice.only = st;
   showFloorLine();
   onlyAt(st.said[0]);
@@ -1864,7 +1864,7 @@ function captionFrame(dt: number) {
   faces.length = n;
   const bar = innerHeight * (mode === 'table' ? 0.085 : 0.06);
   picture.y = Math.max(bar, 62) + 8; picture.w = innerWidth - 48; picture.h = innerHeight - bar - 64 - picture.y;
-  ui.subs.place(talker, faces, picture, dt, cut);
+  ui.subs.place(talker, faces, picture, dt, cut, mode === 'floor' ? ui.rects : undefined);
 }
 
 /** (a building, every frame) the hall as you hear it: which tables are talking round you, whether one is close enough to

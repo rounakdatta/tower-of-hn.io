@@ -42,6 +42,7 @@ export function lineOfWord(lines: readonly Line[], k: number) {
 /** a head on the screen: its middle and radius (px) */
 export interface Face { x: number; y: number; r: number }
 export interface Box { x: number; y: number; w: number; h: number }
+const over = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 const hits = (b: Box, q: Face) => { const dx = q.x - Math.max(b.x, Math.min(q.x, b.x + b.w)), dy = q.y - Math.max(b.y, Math.min(q.y, b.y + b.h)); return dx * dx + dy * dy < q.r * q.r; };
 /** Where a caption can be, best first: beside the head, beside it but up over the neighbours, or above it. The number is kept
  *  between calls: odd ones are on the right (or above), even ones on the left; 0 is nowhere yet. */
@@ -49,10 +50,10 @@ export type Spot = 0 | 1 | 2 | 3 | 4 | 5;
 export const leftOf = (s: Spot) => s === 2 || s === 4;
 /**
  * Where a caption w by h goes for whoever is talking: where it is already (`was`), if that still works; otherwise beside
- * them, on the side with more room first. Not over anyone's face, and inside `safe`. Null: nowhere good (it goes under
- * everything).
+ * them, on the side with more room first. Not over anyone's face, nor a table's sign, and inside `safe`. Null: nowhere good
+ * (it goes under everything).
  */
-export function besideHead(w: number, h: number, head: Face, others: readonly Face[], safe: Box, was: Spot): { spot: Spot; x: number; y: number } | null {
+export function besideHead(w: number, h: number, head: Face, others: readonly Face[], safe: Box, was: Spot, signs: readonly Box[] = []): { spot: Spot; x: number; y: number } | null {
   if (head.x < safe.x || head.x > safe.x + safe.w || head.y < safe.y - head.r || head.y > safe.y + safe.h + head.r) return null;
   const gap = Math.max(14, head.r * 0.32), right = head.x < safe.x + safe.w / 2, order: Spot[] = right ? [1, 2, 3, 4, 5] : [2, 1, 4, 3, 5];
   const at = (s: Spot) => {
@@ -62,7 +63,7 @@ export function besideHead(w: number, h: number, head: Face, others: readonly Fa
     const bx = s === 5 ? Math.max(safe.x, Math.min(safe.x + safe.w - w, x)) : x, by = s < 3 ? Math.max(safe.y, Math.min(safe.y + safe.h - h, y)) : y;
     if (bx < safe.x || bx + w > safe.x + safe.w || by < safe.y || by + h > safe.y + safe.h) return null;
     const box = { x: bx, y: by, w, h };
-    return others.some((q) => hits(box, q)) ? null : { spot: s, x: bx, y: by };
+    return others.some((q) => hits(box, q)) || signs.some((q) => over(box, q)) ? null : { spot: s, x: bx, y: by };
   };
   if (was) { const p = at(was); if (p) return p; }
   for (const s of order) { const p = at(s); if (p) return p; }

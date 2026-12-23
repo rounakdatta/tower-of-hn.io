@@ -10,6 +10,7 @@ import {
 } from './floortime.ts';
 
 import { rng, hnFloor } from './floorgen.ts';
+import { floorModel } from './floorline.ts';
 
 /** everything the room shows at t, straight from the definitions (no index, no binary search): the oracle */
 function brute(f: TFloor, c: FloorClock, t: number) {
@@ -266,4 +267,26 @@ test('one person round the whole floor: everything they said and nothing else, i
   assert.equal(stepFloor(c, st.times[1] - 0.5, 1, st), st.times[1], 'from in between two of them, the next');
   assert.equal(stepFloor(c, st.times[0], -1, st), st.times[0]);
   assert.equal(stepFloor(c, st.times[st.times.length - 1], 10, st), st.times[st.times.length - 1]);
+});
+
+test('hearing one person, a hand on the line goes to their nearest mark and the card says which; left alone, it is in the comment being said', () => {
+  const c = floorClock(hnFloor({ people: 356, tables: 58, seed: 7 }))!;
+  const count = new Map<string, number>(); for (const x of c.comments) count.set(x.by, (count.get(x.by) ?? 0) + 1);
+  const [name] = [...count].sort((a, b) => b[1] - a[1])[0], theirs = c.comments.filter((x) => x.by === name), M = floorModel(c, undefined, name);
+  const marks = Array.from(M.marks!());
+  assert.ok(marks.length > 2 && marks.length === theirs.length);
+  let gaps = 0;
+  for (let i = 0; i + 1 < marks.length; i++) {
+    const gap = marks[i + 1] - marks[i];
+    if (gap < 1e-4) continue;
+    const before = marks[i] + gap * 0.9, after = marks[i] + gap * 0.1;     // just short of the next one, and just past this one
+    assert.equal(M.at(before, true), theirs[i + 1].i); assert.equal(M.at(after, true), theirs[i].i);
+    assert.equal(M.at(before), theirs[i].i, 'while it plays, the comment being said is still this one');
+    const card = M.card(before, true);
+    assert.deepEqual([card.when, card.around, card.k, card.by], [sayIn(theirs[i + 1].at), ` · ${i + 2} of ${marks.length}`, theirs[i + 1].i, name]);
+    gaps++;
+  }
+  assert.ok(gaps > 1);
+  // everyone's line has no marks: a hand there is in whichever comment was the latest
+  const all = floorModel(c); assert.equal(all.marks, undefined); assert.equal(all.at(0.5, true), all.at(0.5));
 });
