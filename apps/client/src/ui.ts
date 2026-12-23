@@ -1,6 +1,6 @@
 // The overlay: a thin DOM layer over the scene. Quiet by default; cinematic at a table.
 import * as THREE from 'three/webgpu';
-import { esc, domainOf } from './util.ts';
+import { dedent, domainOf, esc } from './util.ts';
 import { lookOf } from './people.ts';
 import type { TableSpot } from './interior.ts';
 import type { Line } from './performer.ts';
@@ -16,7 +16,7 @@ export class UI {
   private camera!: THREE.PerspectiveCamera;
   /** what floats over somebody's head (a link, the dots of a wait): over which (the middle of it), and how big it is (px) */
   private pinned: { el: HTMLElement; at: THREE.Vector3; w: number; h: number }[] = [];
-  /** and where it is on the screen this frame, for a caption to keep clear of */
+  /** and where it is on the screen this frame (and any code that's up), for a caption to keep clear of */
   over: Box[] = [];
   private v = new THREE.Vector3();
 
@@ -53,16 +53,18 @@ export class UI {
     this.standing();
   }
   /** Where the floor's name (until `titled`, in the page's own time, as its animation is: the scene's stands still in a tab
-   *  that's hidden) and a note are, for signs() to keep clear of: measured as they come up, and again when the window or
-   *  the screen changes under them. */
+   *  that's hidden), a note and some code are, for signs and captions to keep clear of: measured as they come up, and again
+   *  when the window or the screen changes under them. */
   private standing() {
-    const c = $('card'), t = $('toast'), w = c.offsetWidth, h = c.offsetHeight;
+    const c = $('card'), w = c.offsetWidth, h = c.offsetHeight;
+    const up = (id: string, by: number) => { const e = $(id); return e.classList.contains('show') ? { x: e.offsetLeft - by, y: e.offsetTop - by, w: e.offsetWidth + by * 2, h: e.offsetHeight + by * 2 } : null; };
     this.title = { x: (innerWidth - w) / 2 - 14, y: innerHeight * 0.4 - h / 2 - 14, w: w + 28, h: h + 28 };
-    this.note = t.classList.contains('show') ? { x: t.offsetLeft - 4, y: t.offsetTop - 4, w: t.offsetWidth + 8, h: t.offsetHeight + 8 } : null;
+    this.note = up('toast', 4); this.panel = up('code', 10);
   }
   private title: Box = { x: 0, y: 0, w: 0, h: 0 };
   private titled = 0;
   private note: Box | null = null;
+  private panel: Box | null = null;
   /** the window has changed size: what's measured is measured again */
   resized() { this.under = 0; this.standing(); this.subs.resized(); }
   private toastTimer = 0;
@@ -395,9 +397,10 @@ export class UI {
 
   code(text: string | null) {
     const el = $('code');
-    if (!text) { el.classList.remove('show'); return; }
-    el.textContent = text;
+    if (!text) { el.classList.remove('show'); this.panel = null; return; }
+    el.textContent = dedent(text);
     el.classList.add('show');
+    this.standing();
   }
 
   waiting(at: THREE.Vector3 | null) {
@@ -413,6 +416,7 @@ export class UI {
    *  two, not shown. */
   update() {
     this.over.length = 0;
+    if (this.panel) this.over.push(this.panel);
     if (!this.camera || !this.pinned.length) return;
     // (straight to a table, no sign has needed to know where the title bar ends)
     const b = $('floorbar'); this.under ||= Math.max(64, b.offsetTop + b.offsetHeight + 8);

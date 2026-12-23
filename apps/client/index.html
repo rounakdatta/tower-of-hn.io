@@ -174,8 +174,10 @@
              font-weight:650; text-decoration:none; box-shadow:0 10px 30px rgba(0,0,0,.45); opacity:0; transition:opacity .25s; transform-origin:center }
   #placard.show { opacity:1 } #placard .ico { color:var(--hn) }
   #code { position:fixed; left:24px; bottom:calc(8.5vh + 90px); max-width:min(560px, 80vw); max-height:30vh; overflow:hidden; z-index:3; margin:0; padding:14px 16px; border-radius:10px;
-          background:rgba(20,26,22,.9); color:#d6f5d0; font:12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space:pre-wrap; opacity:0; transition:opacity .3s; pointer-events:none }
+          background:rgba(20,26,22,.9); color:#d6f5d0; font:12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space:pre-wrap; opacity:0; transition:opacity .3s, translate .2s ease; pointer-events:none }
   #code.show { opacity:1 }
+  /* (upright, a caption runs to four lines: the code stands clear of the tallest) */
+  @media (max-aspect-ratio: 4/5) { #code { bottom:calc(8.5vh + 126px + env(safe-area-inset-bottom) / 2) } }
   #waiting { position:fixed; left:0; top:0; z-index:3; padding:5px 11px; border-radius:999px; background:rgba(255,255,255,.92); color:#222; font-weight:800; letter-spacing:2px; opacity:0; transition:opacity .3s }
   #waiting.show { opacity:1; animation:bob 1.2s ease-in-out infinite }
   @keyframes bob { 50% { margin-top:-4px } }
@@ -288,8 +290,9 @@
   /* (TIMELINE on a phone) the line runs just above the pills (scrubber.css): the subtitles keep their 22 px above it */
   @media (hover: none) { body.timeline[data-mode="table"] #subs { bottom:calc(8.5vh / 2 + 62px + env(safe-area-inset-bottom) / 2) } }
   /* the timeline's card and the caption share the bottom of the picture: while the card shows, the caption steps up over
-     it; while a drag holds the conversation, the caption (the words from before the drag) goes */
-  body:has(#timeline:is([data-state="open"], [data-state="drag"]):not([data-card="off"])) #subs { translate:0 -86px }
+     it, and the code that's up over the caption; while a drag holds the conversation, the caption (the words from before
+     the drag) goes */
+  body:has(#timeline:is([data-state="open"], [data-state="drag"]):not([data-card="off"])) :is(#subs, #subs:not(.beside) ~ #code) { translate:0 -86px }
   body.scrubbing #subs { opacity:0 }
   /* beside whoever is talking (subtitles.ts): their name, how they're saying it, then the words, over a soft shade of its own */
   body #subs.beside { left:0 !important; top:0; bottom:auto !important; width:max-content; max-width:min(352px, 27vw); text-align:left; font-size:clamp(16px, 1.35vw, 20px); line-height:1.4; translate:none !important }

@@ -77,3 +77,9 @@ export class Shared {
   }
   clear() { this.at.fill(-1); this.up.fill(0); }
 }
+
+/** code as somebody meant it: without the step in that Hacker News asks for before every line of it */
+export function dedent(code: string): string {
+  const lines = code.replace(/\s+$/, '').split('\n'), by = Math.min(...lines.filter((l) => l.trim()).map((l) => l.search(/\S/)));
+  return lines.map((l) => l.slice(by)).join('\n').replace(/^\n+/, '');
+}

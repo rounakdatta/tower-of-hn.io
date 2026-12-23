@@ -2,7 +2,7 @@
 // ever sees or hears one move. And how the camera gets about.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { easeCalm, Shared } from './util.ts';
+import { easeCalm, Shared, dedent } from './util.ts';
 import { rng } from './floorgen.ts';
 
 test('whatever is wanted, a light is only ever moved while it\'s out, and ends up over the tables that want it most', () => {
@@ -46,4 +46,10 @@ test('the camera sets off and arrives gently, never whips through the middle, an
   assert.deepEqual([easeCalm(0), easeCalm(0.5), easeCalm(1)], [0, 0.5, 1]);
   assert.ok(fastest < 1.9, `${fastest.toFixed(2)} times its average speed`);
   assert.ok(easeCalm(0.05) < 0.002 && easeCalm(0.95) > 0.998);
+});
+
+test('code loses the step in that Hacker News asks for, and keeps its own', () => {
+  assert.equal(dedent('    $ python2.7\n    python2.7: deprecated - try python3\n'), '$ python2.7\npython2.7: deprecated - try python3');
+  assert.equal(dedent('  for x in y:\n\n      print(x)\n  done'), 'for x in y:\n\n    print(x)\ndone');
+  assert.equal(dedent('no step at all'), 'no step at all');
 });

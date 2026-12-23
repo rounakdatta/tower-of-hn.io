@@ -671,6 +671,36 @@ test('a link someone brings up floats over their hair, not across their face, ho
   expect(longest, 'seconds of words under the link itself (it may go past them)').toBeLessThan(0.7);
 });
 
+test('code somebody shows is there to read as they talk, without the step in it was written with, and what they say goes round it', async ({ page }) => {
+  // (every comment shows some, stepped in as Hacker News asks for it, and enough of it to be in the way)
+  const more = Array.from({ length: 8 }, (_, i) => `      python${i + 2}.7: this one is deprecated now - you want to try python${i + 3}`).join('\n');
+  await page.route((u) => /^\/fx\/onepassword\/live\/c\//.test(u.pathname), async (r) => {
+    const side = await (await r.fetch()).json(), clips = side.clips.map((c: { t: string }) => ({ ...c, t: `    ${c.t}` }));
+    await r.fulfill({ json: { ...side, clips, code: clips.map((c: { t: string }) => `${c.t.slice(0, 44)}\n${more}`) } });
+  });
+  await enter(page, 'onepassword', '&narrate');
+  const got = await page.evaluate(async () => {
+    const t = (window as unknown as { __tohn: T }).__tohn, panel = document.getElementById('code')!, subs = document.getElementById('subs')!;
+    let up = 0, across = 0, longest = 0, text = '';
+    for (const table of [4, 2]) {
+      t.sit(table);
+      for (let n = 0; n < 40 * 30; n++) {
+        t.frame(1 / 30, false);
+        if (n % 10 === 0) await new Promise((r) => setTimeout(r, 4));
+        if (n % 5) continue;
+        if (!panel.classList.contains('show') || !subs.classList.contains('show')) { across = 0; continue; }
+        up++; text = panel.textContent!;
+        const b = panel.getBoundingClientRect(), words = document.createRange(); words.selectNodeContents(subs);
+        across = [...words.getClientRects()].some((w) => w.width && w.left < b.right && w.right > b.left && w.top < b.bottom && w.bottom > b.top) ? across + 5 / 30 : 0; longest = Math.max(longest, across);
+      }
+    }
+    return { up, longest, text };
+  });
+  expect(got.up, 'code to read').toBeGreaterThan(200);
+  expect(got.text, 'its own steps in, and no other').toMatch(/^\S.*\n  python2\.7: .*\n  python3\.7: /);
+  expect(got.longest, 'seconds of words across it').toBeLessThan(0.7);
+});
+
 test('a note has its place to itself: no table\'s sign shows through it', async ({ page }) => {
   await enter(page, 'onepassword', '&narrate&t=6h');
   for (const who of ['akmarinov', 'Angostura', 'pishpash']) {     // (one short comment each, said to the end: a note says that was all)
