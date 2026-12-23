@@ -13,7 +13,7 @@
 //      VOICE_TOKEN (runners must send it, if set), HN_API (a stand-in for HN's API, for staging), CLIENT_FLAGS
 //      (stream,cue,quick,crowd,timeline,floor,fast,reply: how the room plays), AUDIO_POLICY (how audio is kept, see store.ts: age, the default,
 //      deletes it after RETENTION_DAYS; tower keeps only what a floor can still play, AUDIO_GRACE_HOURS (24) after,
-//      at most AUDIO_MAX_MB (1024), and voices nothing new below DISK_FREE_MIN_PCT (15) free; tower-dry only says
+//      at most AUDIO_MAX_MB (1024), and voices nothing new below DISK_FREE_MIN_PCT (8) free; tower-dry only says
 //      what tower would do), PRUNE_EVERY_S (housekeeping, 600), SPONSOR_URL (the maker's GitHub Sponsors page: two
 //      small icons after the name, a quiet line on the door, a credit at a table, /support; unset, none of it exists),
 //      SPONSOR_COFFEE (a Buy Me a Coffee page, beside GitHub's) and SPONSOR_UPI (a UPI ID for /support; see
@@ -67,7 +67,7 @@ const STATIC = resolve(process.env.STATIC ?? join(import.meta.dirname, '../../cl
 const RETENTION_DAYS = Math.max(1, Number(process.env.RETENTION_DAYS) || 14);
 const AUDIO_POLICY = ['tower', 'tower-dry'].includes(process.env.AUDIO_POLICY ?? '') ? process.env.AUDIO_POLICY! : 'age';
 const AUDIO = { grace: Math.max(1, Number(process.env.AUDIO_GRACE_HOURS) || 24) * 3_600_000,
-  maxBytes: Math.max(64, Number(process.env.AUDIO_MAX_MB) || 1024) * 1_048_576, freeMin: Number(process.env.DISK_FREE_MIN_PCT) || 15 };
+  maxBytes: Math.max(64, Number(process.env.AUDIO_MAX_MB) || 1024) * 1_048_576, freeMin: Number(process.env.DISK_FREE_MIN_PCT) || 8 };
 const PRUNE_MS = Math.max(10, Number(process.env.PRUNE_EVERY_S) || 600) * 1000;   // housekeeping (tests run it faster)
 console.log(JSON.stringify({ audio: { policy: AUDIO_POLICY, asked: process.env.AUDIO_POLICY ?? null, grace_h: AUDIO.grace / 3_600_000, max_mb: AUDIO.maxBytes / 1_048_576, free_min_pct: AUDIO.freeMin, retention_days: RETENTION_DAYS } }));
 const { support: SUPPORT, problems: supportProblems } = readSupport(process.env);
@@ -446,7 +446,7 @@ function handle(req: import('node:http').IncomingMessage, res: import('node:http
     req.on('end', () => {
       if (res.writableEnded) return;
       try {
-        const { story, table = 0, from = 0, warm = 0 } = JSON.parse(body);
+        const { story, table = 0, from = 0, warm = 0, next } = JSON.parse(body);
         if (![story, table, from, warm].every((n) => Number.isInteger(n) && n >= 0) || warm > 2) throw new Error('bad request');
         const f = floors.get(story);
         if (!f) throw new Error('not on the tower');
@@ -467,6 +467,12 @@ function handle(req: import('node:http').IncomingMessage, res: import('node:http
             convo.slice(0, 3).forEach((t, ti) => ask(t.turns[0].id, 200 + ti, 1, who));
           }
           turns = convo.slice(0, warm === 2 ? 6 : 3).map((t) => t.turns[0]);
+        } else if (Array.isArray(next)) {
+          // someone hearing the whole floor: the comments it comes to next, wherever their tables are, in the order they'll
+          // be said
+          const on = f.tables.flatMap((t) => t.turns);
+          turns = next.slice(0, 4).flatMap((id) => on.find((u) => u.id === id) ?? []);
+          turns.forEach((u, k) => { if (needsVoice(u.id)) ask(u.id, k, 0, who); });
         } else {
           turns = f.tables[table]?.turns.slice(from, from + 24) ?? [];
           turns.forEach((u, k) => { if (needsVoice(u.id)) ask(u.id, k, 0, who); });

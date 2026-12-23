@@ -1147,7 +1147,6 @@ async function enterFloor(sid: number, push = false, listen = false) {
       const lf = activeFloor, k = lf ? lf.tables.findIndex((t) => t.root === root) : -1;
       return k < 0 ? [-1, -1] : [k, lf!.tables[k].turns.findIndex((u) => u.id === id)];
     };
-    floorVoice.live = (table, id) => liveAt(floor.tables[table]?.root ?? -1, id);
     director.live = (sp, turn) => liveAt(sp.table.root, turn.id);
     // (the tables' signs say how far each has got at the floor's moment; a table not open yet has none)
     const asOf = { turns: 0, people: 0 };
@@ -1155,6 +1154,7 @@ async function enterFloor(sid: number, push = false, listen = false) {
     floorJumpAt = clock;
     floorShow(deepT ?? floorMode.start, true);
     deepT = null;
+    if (!recording || params.has('narrate')) floorVoice.open(floor, floorMode.clock!, spots, Math.max(0, latest(floorMode.clock!, floorMode.t)));
     // (the echo of a hall this size is worked out on the way in: a few ms, when there's nothing else to do)
     const RH = [ROOM.R, hallView.height];
     after(0.6, () => { if (building && mode !== 'tower') hallSound.enter(RH[0], RH[1]); });

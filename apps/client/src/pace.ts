@@ -9,8 +9,28 @@ export interface Feel { E: string; I: number; ST: string; C: readonly string[] }
 export const heated = (f: Feel) => (f.E === 'angry' && f.I >= 0.45) || (f.I >= 0.82 && (f.ST === 'disagree' || f.ST === 'correct'));
 
 /** The longest silence (s) in the middle of a comment that is still being voiced. Its pieces land every few seconds: this
- *  long without one and whoever was voicing it is gone. It used to be thirty. */
+ *  long without one and whoever was voicing it is gone. It used to be thirty. As long is waited for somebody you asked to
+ *  hear, and for the last comments there are: there's nobody else to go on to. */
 export const MORE = 12;
+/** The longest silence (s) for a comment whose voice hasn't come. Asked for, one takes five to ten seconds (the live tower,
+ *  24 Dec 2026), and it was asked for while the ones before it were said. */
+export const HUSH = 8;
+/** ...and the longest when there's little to wait for: one close by can be heard now, or voices aren't being made */
+export const BEAT = 2;
+/** how many comments on is close by: they were as good as said together */
+const NEAR = 3;
+
+/**
+ * Comment `i` is next, and its voice hasn't come. Where the talk goes on instead: the next comment that has one, `n` when
+ * nothing further on has, or -1: be quiet a little longer. (Each used to be waited for in turn, and with a dozen comments
+ * in a row not voiced yet a hall was silent for a minute.) `quiet`: how long nobody has spoken (s); `after`: the comment
+ * that's said after one (`n`: none); `has`: it has a voice; `coming`: voices land when they're asked for (sync.ts).
+ */
+export function goOn(i: number, n: number, quiet: number, coming: boolean, after: (i: number) => number, has: (i: number) => boolean): number {
+  let to = i, steps = 0;
+  do { to = after(to); steps++; } while (to < n && !has(to));
+  return to >= n ? n : quiet > (steps <= NEAR || !coming ? BEAT : HUSH) ? to : -1;
+}
 
 /** the same number for the same comment, 0..1 */
 const dice = (n: number) => { const x = Math.sin((n % 99991) * 12.9898) * 43758.5453; return x - Math.floor(x); };

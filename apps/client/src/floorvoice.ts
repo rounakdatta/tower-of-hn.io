@@ -6,9 +6,10 @@
 // table, on the same clock.
 //
 // Its way of fetching and scheduling is the mixer's (mixer.ts), for one sequence that moves between tables: the next
-// few comments' words fetched and decoded ahead, the server asked to voice what isn't voiced yet (once per stretch,
-// renewed while it's still wanted), a comment that has no voice yet waited for briefly, then passed (its table still
-// lights: it was written).
+// few comments' words fetched and decoded ahead, or asked of the server while the ones before them are said (a voice takes
+// five to ten seconds to make; asked for when it was due, it always came just after it had been given up on). One that
+// still hasn't come is waited for briefly, then passed (its table still lights: it was written): the hall is never quiet
+// for long (pace.ts: goOn).
 import * as THREE from 'three/webgpu';
 import type { LiveSync, Sidecar, Turn, Floor } from './sync.ts';
 import { emoGain, type AudioEngine } from './audio.ts';
@@ -16,15 +17,13 @@ import type { TableSpot } from './interior.ts';
 import type { Room } from './room.ts';
 import type { Stage } from './stage.ts';
 import { Performer, Stirs, tone, type Line, type Stir } from './performer.ts';
-import { BREATH, MORE, lineEnd, pause, startAt, talking } from './pace.ts';
+import { BEAT, BREATH, HUSH, MORE, goOn, lineEnd, pause, startAt, talking } from './pace.ts';
 import { relax, restingSmile, type Crowd } from './people.ts';
 import { saidAfter, type FloorClock, type Strand } from './floortime.ts';
 
 /** seconds of audio scheduled ahead */
 const LEAD = 1.0;
-/** a comment with no voice yet is waited for this long (s), then passed; one of somebody you asked to hear, longer (MORE) */
-const WAIT = 4;
-/** comments fetched and decoded ahead of the one playing */
+/** comments fetched and decoded, or asked for, ahead of the one playing */
 const AHEAD = 3;
 /** hearing one person, hours can pass between two things they said: the room drifts on by this much of the clock (s) while
  *  they speak, and is simply there for the next one (else a whole evening would race by behind them) */
@@ -50,7 +49,8 @@ export class FloorVoice {
   private wanted = new Set<number>();
   private loading = new Set<string>();
   private perfs = new Map<TableSpot, Performer>();
-  private asked = new Map<string, number>();
+  /** when the server was last asked for a comment's voice (by id, s) */
+  private asked = new Map<number, number>();
   private stage = '';
   private waitFrom = 0;
   /** speakers at a front, and when they last finished (they go home LINGER after) */
@@ -68,31 +68,39 @@ export class FloorVoice {
   private after(i: number) { return saidAfter(this.c!, i, this.only); }
 
   constructor(private sync: LiveSync, private audio: AudioEngine, private crowd: Crowd, private room: Room, private stageOf: () => Stage) {}
-  /** where a comment is on the server's floor now (its table and its place there: [-1, -1] gone): the building keeps
-   *  its own table order, and a voicing request must name the server's */
-  live: (table: number, id: number) => [number, number] = () => [-1, -1];
 
-  /** The floor to narrate (its clock and its tables), and the comment to start from. */
-  start(floor: Floor, c: FloorClock, spots: TableSpot[], from: number) {
+  /** The floor to narrate (its clock and its tables), and the comment to start from: its first few comments' words are
+   *  fetched, or asked for, from here on (on the way in: a voice takes longer to make than the flight). */
+  open(floor: Floor, c: FloorClock, spots: TableSpot[], from: number) {
     this.stop();
     this.floor = floor; this.c = c; this.spots = spots;
     // (the spots' tables, not the floor's: they carry every voice that has landed since the building was made)
     this.turnOf.clear();
     for (const sp of spots) for (const u of sp.table.turns) this.turnOf.set(u.id, u);
     for (const t of floor.tables) for (const u of t.turns) if (!this.turnOf.has(u.id)) this.turnOf.set(u.id, u);
+    this.k = this.from = this.after(Math.max(0, Math.min(c.comments.length, from)) - 1);
+    this.done = 0; this.stage = ''; this.spans = []; this.announced = -1; this.unsaid = 0; this.stirs.again();
+    this.prefetch();
+  }
+  /** ...and narrate it. */
+  start(floor: Floor, c: FloorClock, spots: TableSpot[], from: number) {
+    this.open(floor, c, spots, from);
     // (a pause anywhere, at a table or here, suspended the sound: what starts now is heard)
     if (this.audio.ctx?.state === 'suspended' && !document.hidden) this.audio.ctx.resume().catch(() => {});
-    this.k = this.from = this.after(Math.max(0, Math.min(c.comments.length, from)) - 1);
-    this.done = 0; this.cursor = this.audio.now() + 0.05; this.stage = ''; this.spans = []; this.announced = -1; this.unsaid = 0; this.stirs.again();
-    this.playing = c.comments.length > 0; this.paused = false;
-    this.prefetch();
+    this.cursor = this.audio.now() + 0.05;
+    this.playing = c.comments.length > 0;
   }
 
   /** the people at fronts the narration brought (crowd indices) */
   speakers() { return this.fronts.keys(); }
   /** Voices that landed since (comment id → its voicing): the comments still to come play them. */
   voices(v: Map<number, Turn['v']>) {
-    for (const [id, x] of v) { const u = this.turnOf.get(id); if (u && x && (!u.v || u.v[0] !== x[0])) this.turnOf.set(id, { ...u, v: x }); }
+    for (const [id, x] of v) {
+      const u = this.turnOf.get(id), w = u && x && (!u.v || u.v[0] !== x[0]) ? { ...u, v: x } : null;
+      if (!w) continue;
+      this.turnOf.set(id, w);
+      if (this.wanted.has(id)) this.load(w);              // (one of the next few: here by the time it's due)
+    }
   }
 
   /** Stop at once: every scheduled word, every performance, every speaker back to their place. */
@@ -240,9 +248,13 @@ export class FloorVoice {
     const said = c.comments[this.k], turn = this.turnOf.get(said.id), spot = this.spots[said.table];
     if (!turn || !spot) { this.next(); return; }
     if (!turn.v) {
-      this.want(said.table, turn);
+      this.ask();
       if (this.only) this.announce(said.i);               // (the room and the camera go to them, and wait there)
-      if (this.waited(`voice:${turn.id}`, now) > (this.only ? MORE : (this.sync.head?.load ?? 0) > 12 ? 1.5 : WAIT)) this.pass();
+      // (one person's words, and the last there are to hear, are waited for one by one: there's nobody to go on to)
+      const n = c.comments.length, quiet = now - this.cursor;
+      const to = this.only ? n : goOn(this.k, n, quiet, this.sync.coming, (i) => this.after(i), (i) => !!this.turnOf.get(c.comments[i].id)?.v);
+      if (to === n) { if (this.waitedOut(`voice:${turn.id}`, now)) this.pass(); }
+      else if (to >= 0) { if (quiet > HUSH) this.sync.coming = false; this.pass(to); }
       return;
     }
     const r = this.load(turn);
@@ -257,8 +269,8 @@ export class FloorVoice {
     }
     if (r.side.clips.length <= this.done) {
       if (!r.side.partial) { this.next(); return; }
-      this.want(said.table, turn);
-      if (this.waited(`more:${turn.id}`, now) > MORE) this.next();
+      this.ask();
+      if (this.waitedOut(`more:${turn.id}`, now)) this.next();
       return;
     }
     this.stage = '';
@@ -294,14 +306,18 @@ export class FloorVoice {
   }
 
   private announce(i: number) { if (this.announced !== i) { this.announced = i; this.onComment(i); } }
-  private next() {
-    this.k = this.after(this.k); this.done = 0; this.stage = '';
+  private next(to = this.after(this.k)) {
+    this.k = to; this.done = 0; this.stage = '';
     this.prefetch();
   }
-  private pass() { this.unsaid++; this.next(); }
+  /** on to comment `to`, without the ones up to it: they had no voice */
+  private pass(to = this.after(this.k)) {
+    for (let k = this.k; k < to; k = this.after(k)) this.unsaid++;
+    this.next(to);
+  }
 
-  /** the next few comments' words, fetched and decoded while this one plays */
-  private prefetch() { this.keepFrom(this.k, AHEAD); }
+  /** the next few comments' words, fetched and decoded (or asked for) while this one plays */
+  private prefetch() { this.keepFrom(this.k, AHEAD); this.ask(); }
   /** (scrubbing) comment k is where the finger rests: its words and the next one's, ready for a release there */
   prefetchAt(k: number) { this.keepFrom(Math.max(0, k), 2); }
   /** `many` comments' words from k on, and nobody else's: every place a finger has rested was still in memory */
@@ -329,6 +345,12 @@ export class FloorVoice {
   private waited(stage: string, now: number) {
     if (this.stage !== stage) { this.stage = stage; this.waitFrom = now; }
     return now - this.waitFrom;
+  }
+  /** ...as long as is ever waited for words on their way: these aren't coming (nor are anyone's, until one lands) */
+  private waitedOut(stage: string, now: number) {
+    if (this.waited(stage, now) <= (this.sync.coming ? MORE : BEAT)) return false;
+    this.sync.coming = false;
+    return true;
   }
 
   private load(turn: Turn): Ready | null {
@@ -363,15 +385,18 @@ export class FloorVoice {
     return r ?? null;
   }
 
-  /** Ask the server to voice a table from this comment on (once per table and comment, renewed every 30 s while wanted). */
-  private want(table: number, turn: Turn) {
-    const f = this.floor;
-    if (!f) return;
-    const [ti, from] = this.live(table, turn.id);
-    if (ti < 0 || from < 0) return;
-    const key = `${f.story.id}:${ti}:${from}`, t = performance.now() / 1000;
-    if (t - (this.asked.get(key) ?? -1e9) < 30) return;
-    this.asked.set(key, t);
-    this.sync.want(f.story.id, ti, from).then((ok) => { if (!ok) this.asked.set(key, t - 25); });
+  /** Ask the server for the next few comments' voices, those that have none (or only their first words) yet, in the order
+   *  they'll be said: once each, and again every 30 s while they're still wanted. */
+  private ask() {
+    const c = this.c!, next: number[] = [], t = performance.now() / 1000;
+    for (let k = this.k, n = 0; k < c.comments.length && n < AHEAD; k = this.after(k), n++) {
+      const u = this.turnOf.get(c.comments[k].id);
+      if (u && (!u.v || /\.p\d+\.json$/.test(u.v[0]))) next.push(u.id);
+    }
+    if (!next.some((id) => t - (this.asked.get(id) ?? -1e9) > 30)) return;
+    const at = (when: number) => { for (const id of next) this.asked.set(id, when); };
+    at(t);
+    // (refused, the server starting or busy: again in 5 s)
+    void this.sync.wantNext(this.floor!.story.id, next).then((ok) => { if (!ok) at(t - 25); });
   }
 }

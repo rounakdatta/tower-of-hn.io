@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { BREATH, lineEnd, pause, startAt, tail, talking, type Feel } from './pace.ts';
+import { BEAT, BREATH, goOn, HUSH, lineEnd, pause, startAt, tail, talking, type Feel } from './pace.ts';
 
 const feel = (o: Partial<Feel> = {}): Feel => ({ E: 'mundane', I: 0.4, ST: 'inform', C: [], ...o });
 /** two seconds of voice, then `quiet` seconds of nothing, four words */
@@ -69,4 +69,18 @@ test('a line lasts to the next one of its comment: nobody has stopped speaking i
   for (let at = 5; at < 5 + 2 + 1.5 + 3 + 2 * BREATH - 1e-6; at += 0.01) assert.ok(talking(lines, at), `someone is speaking at ${at.toFixed(2)}`);
   assert.equal(talking(lines, 5 + 6.5 + 2 * BREATH + 1e-6), null, 'and is done with the last word');
   assert.ok(lineEnd(0, 2, 2, 3, true) > lineEnd(0, 2, 2, 3, false), 'not done, if there is more to come');
+});
+
+test('nobody is waited for long while somebody close by can be heard, nor for ever when the next voice is far off', () => {
+  // twenty comments; `voiced` have a voice. When does the talk go on from comment 0, and to which?
+  const from = (voiced: number[], coming = true) => {
+    for (let quiet = 0; quiet < 60; quiet += 0.1) { const to = goOn(0, 20, quiet, coming, (i) => i + 1, (i) => voiced.includes(i)); if (to >= 0) return { to, quiet: Math.round(quiet) }; }
+    return null;
+  };
+  assert.deepEqual(from([2, 9]), { to: 2, quiet: BEAT }, 'the one after next is here: on to it, not to the next one and another wait');
+  assert.deepEqual(from([9, 12]), { to: 9, quiet: HUSH }, 'a voice takes up to ten seconds to make: worth a pause before eight people are passed over');
+  assert.deepEqual(from([9, 12], false), { to: 9, quiet: BEAT }, 'none came the last time: no such pause again');
+  assert.deepEqual(from([]), { to: 20, quiet: 0 }, 'nothing further on has a voice either: nobody to go on to (the caller waits for this one)');
+  // (close by is counted in what will be heard: the fifth and the ninth comment are one person's next two)
+  assert.equal(goOn(0, 20, BEAT + 0.1, true, (i) => (i < 5 ? 5 : i < 9 ? 9 : 20), (i) => i === 9), 9);
 });

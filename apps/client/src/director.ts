@@ -5,7 +5,7 @@ import type { LiveSync, Floor, Sidecar, Clip, Turn } from './sync.ts';
 import { emoGain, type AudioEngine } from './audio.ts';
 import type { Crowd } from './people.ts';
 import { FACE, Stirs, tone, RISE_LEAD, Performer, type Plan, type Stir } from './performer.ts';
-import { BREATH, MORE, lineEnd, pause, talking } from './pace.ts';
+import { BEAT, BREATH, HUSH, MORE, goOn, lineEnd, pause, talking } from './pace.ts';
 export { FACE };
 import type { TableSpot } from './interior.ts';
 import type { Rig } from './rig.ts';
@@ -303,13 +303,17 @@ export class Director {
         if (this.cursor < at) {             // we've run dry: show who we're waiting for
           const i = this.ix(turn.by);
           this.ui.waiting(i >= 0 ? this.crowd.headPos(i) : null);
-          // a line still being voiced: after a few seconds the table moves on without it (never mid-comment)
           if (!this.waitSince) this.waitSince = now;
-          else if (!this.clipsDone && now - this.waitSince > ((this.sync.head?.load ?? 0) > 12 ? 2 : 4) && turns.slice(this.turnIdx + 1, this.turnIdx + 4).some((u) => this.ready.has(u.id))) {
-            this.turnIdx++; this.waitSince = 0; this.ui.waiting(null);
-            continue;
-          } else if (this.clipsDone && now - this.waitSince > MORE) {   // the rest of a comment never came: move on
-            this.clipsDone = 0; this.turnIdx++; this.waitSince = 0; this.ui.waiting(null);
+          const quiet = now - this.waitSince, on = this.turnIdx + 1, coming = this.sync.coming;
+          let to = -1;
+          // the rest of a comment never came; one is slow to arrive, and another is here; or one is still being voiced (the
+          // table waits for it if there's nothing else to hear)
+          if (this.clipsDone) { if (quiet > (coming ? MORE : BEAT)) to = on; }
+          else if (turn.v) { if (quiet > 4 && turns.slice(on, on + 3).some((u) => this.ready.has(u.id))) to = on; }
+          else { to = goOn(this.turnIdx, turns.length, quiet, coming, (i) => i + 1, (i) => !!turns[i].v && !this.skipIds.has(turns[i].id)); if (to === turns.length) to = -1; }
+          if (to >= 0) {
+            if (quiet > HUSH) this.sync.coming = false;
+            this.turnIdx = to; this.clipsDone = 0; this.waitSince = 0; this.ui.waiting(null);
             continue;
           }
         }
