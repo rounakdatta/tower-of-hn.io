@@ -34,7 +34,7 @@ import { HallSound } from './hallsound.ts';
 import { floorModel, type FloorModel } from './floorline.ts';
 import { tOf, uOf, latest, seatFrom, tableAt, countUpTo, saidBy, saidAfter } from './floortime.ts';
 import { esc, hash32 } from './util.ts';
-import type { Face } from './caption.ts';
+import { sayer, type Face } from './caption.ts';
 import { Rig } from './rig.ts';
 import { UI } from './ui.ts';
 
@@ -362,9 +362,9 @@ function floorSeek(k: number) {
   // the caption at once (its words were fetched while the finger rested): the voice follows a moment later
   const w = floorVoice.first(k);
   if (w) {
-    const u = c.comments[k], turns = spots[u.table]?.table.turns ?? [], to = u.replyTo ? turns.find((x) => x.id === u.replyTo)?.by : undefined;
+    const u = c.comments[k], turns = spots[u.table]?.table.turns ?? [], to = u.replyTo ? turns.find((x) => x.id === u.replyTo)?.by : undefined, { name, quoting } = sayer(w, u.by);
     subLine = null;
-    ui.subtitle({ name: w.who, to: w.who === u.by ? to : undefined, text: w.text, color: '#e8dccb', emotion: w.side.emotion, stance: w.side.stance, intensity: w.side.intensity, you: !!you.me && w.who === you.me, onWho: () => showProfile(w.who, u.id) });
+    ui.subtitle({ name, quoting, to: w.who === u.by ? to : undefined, text: w.text, color: '#e8dccb', emotion: w.side.emotion, stance: w.side.stance, intensity: w.side.intensity, you: !!you.me && name === you.me, onWho: () => showProfile(name, u.id) });
   }
   startFollow();
 }
@@ -1770,8 +1770,8 @@ function walkSubtitles() {
   const look = crowd.people[l.who]?.look;
   const turnsHere = fl ? fl.spot.table.turns : mixer.focus!.table.turns;
   const to = l.clip.who === l.turn.by && l.turn.replyTo ? turnsHere.find((u) => u.id === l.turn.replyTo)?.by : undefined;
-  const name = l.clip.who, turn = l.turn;
-  ui.subtitle({ name, to, text: l.clip.t, clip: l.clip, color: look ? `#${look.outfit.clone().lerp(new THREE.Color(1, 1, 1), 0.45).getHexString()}` : '#ff9a3c', emotion: l.side.emotion, stance: l.side.stance, intensity: l.side.intensity,
+  const { name, quoting } = sayer(l.clip, l.turn.by, crowd.people[l.who]?.name), turn = l.turn;
+  ui.subtitle({ name, to, quoting, text: l.clip.t, clip: l.clip, color: look ? `#${look.outfit.clone().lerp(new THREE.Color(1, 1, 1), 0.45).getHexString()}` : '#ff9a3c', emotion: l.side.emotion, stance: l.side.stance, intensity: l.side.intensity,
     you: !!you.me && name === you.me, onWho: () => showProfile(name, turn.by === name ? turn.id : undefined) });
 }
 /** Each table's lamp wears its mood: a hot line (a row, laughter) flares on its first frame and settles warm; quiet
@@ -2082,8 +2082,8 @@ if (recording) {
       if (room.stage) for (let i = 0; i < audience.n; i++) if (audience.present(i)) { audience.headAt(i, v); out.push({ name: audience.names[i], x: v.x, y: v.y + roomY, z: v.z, table: false }); }
       return out;
     },
-    /** whose voice is heard now, and in which comment (whether or not anybody is there to say it) */
-    saying: () => { const l = mode === 'table' ? director.line : building ? floorVoice.current() : null; return l ? { who: l.clip.who, by: l.turn.by, id: l.turn.id } : null; },
+    /** whose voice is heard now, in which comment, and whose mouth is saying it (nobody's, if they aren't there) */
+    saying: () => { const l = mode === 'table' ? director.line : building ? floorVoice.current() : null; return l ? { who: l.clip.who, by: l.turn.by, id: l.turn.id, mouth: l.who < 0 ? null : crowd.people[l.who]?.name ?? null } : null; },
     speaking: () => { const l = director.line; return l && l.who >= 0 ? { name: crowd.people[l.who]?.name ?? '', i: l.who } : null; },
     /** (TIMELINE) where the table has got to, its turns, and the comment at t seconds into the conversation */
     position: () => director.position(),

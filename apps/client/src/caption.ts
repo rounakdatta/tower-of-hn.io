@@ -39,6 +39,14 @@ export function lineOfWord(lines: readonly Line[], k: number) {
   return lines.length - 1;
 }
 
+/**
+ * Whose name goes with a line: whoever's mouth is moving. Words quoted from the comment they answer come in that person's
+ * voice: at a table with them there they say them themselves, anywhere else whoever is quoting reads them out, and the
+ * caption says whose they are (it used to give the quoted name to the face beside it).
+ */
+export const sayer = (clip: { who: string }, by: string, mouth?: string): { name: string; quoting?: string } =>
+  clip.who === by || clip.who === mouth ? { name: clip.who } : { name: by, quoting: clip.who };
+
 /** a head on the screen: its middle and radius (px) */
 export interface Face { x: number; y: number; r: number }
 export interface Box { x: number; y: number; w: number; h: number }

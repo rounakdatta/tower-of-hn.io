@@ -1,7 +1,7 @@
 // Captions, checked as numbers: node --test
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { besideHead, captionLines, lineOfWord, type Box, type Face } from './caption.ts';
+import { besideHead, captionLines, lineOfWord, sayer, type Box, type Face } from './caption.ts';
 
 const split = (t: string, most = 78) => { const w = t.split(/\s+/); return captionLines(w, most).map((l) => w.slice(l.from, l.to).join(' ')); };
 
@@ -83,4 +83,14 @@ test('words taller than a head, with the table\'s lamp in the way of the first o
 
 test('someone out of the picture has no caption beside them', () => {
   for (const q of [head(-50), head(1500), head(700, -90), head(700, 980)]) assert.equal(besideHead(300, 90, q, [], safe, 0), null);
+});
+
+test("a caption gives the name of whoever's mouth is moving; words they read out say whose they are", () => {
+  assert.deepEqual(sayer({ who: 'ann' }, 'ann', 'ann'), { name: 'ann' });
+  // ben quotes ann: ann, at the table with ben, says those words again; with ann away, or on foot, ben reads them out
+  assert.deepEqual(sayer({ who: 'ann' }, 'ben', 'ann'), { name: 'ann' });
+  assert.deepEqual(sayer({ who: 'ann' }, 'ben', 'ben'), { name: 'ben', quoting: 'ann' });
+  // nobody there to say it (gone home): still ben's comment, and ann's words
+  assert.deepEqual(sayer({ who: 'ann' }, 'ben'), { name: 'ben', quoting: 'ann' });
+  assert.deepEqual(sayer({ who: 'ben' }, 'ben'), { name: 'ben' });
 });

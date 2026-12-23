@@ -52,15 +52,18 @@ export class UI {
   private title: Box = { x: 0, y: 0, w: 0, h: 0 };
   private titled = 0;
   private toastTimer = 0;
+  private note: Box | null = null;
   /** A short note at the top; with `act`, a note you can tap to go there (it stays a little longer). */
   toast(html: string, act?: () => void) {
     const t = $('toast');
     t.innerHTML = act ? `${html} <span class="go">→</span>` : html;
     t.classList.toggle('act', !!act);
-    t.onclick = act ? (e) => { e.stopPropagation(); t.classList.remove('show'); act(); } : null;
+    t.onclick = act ? (e) => { e.stopPropagation(); t.classList.remove('show'); this.note = null; act(); } : null;
     t.classList.add('show');
+    const b = t.getBoundingClientRect();
+    this.note = { x: b.x - 4, y: b.y - 4, w: b.width + 8, h: b.height + 14 };      // (no table's sign under it meanwhile: signs())
     clearTimeout(this.toastTimer);
-    this.toastTimer = window.setTimeout(() => t.classList.remove('show'), act ? 6000 : 3600);
+    this.toastTimer = window.setTimeout(() => { t.classList.remove('show'); this.note = null; }, act ? 6000 : 3600);
   }
   flash() { const f = $('fade'); f.classList.remove('go'); void f.offsetWidth; f.classList.add('go'); }
   hint(text: string) { $('hint').textContent = text; }
@@ -249,7 +252,8 @@ export class UI {
    *  for it: a dark table with nobody at it says that itself) */
   asOf: ((s: TableSpot) => { turns: number; people: number } | null) | null = null;
   private cand: { s: TableSpot; d: number; x: number; y: number }[] = [];
-  /** the signs that are up, and the floor's name while it is (px, from their top left): a caption keeps clear of them */
+  /** the signs that are up, and while they are, the floor's name and a note (px, from their top left): a caption keeps
+   *  clear of them */
   rects: Box[] = [];
   /** where the title bar ends (signs stay under it) and where the map is (they wait beside it: it's glass, and words
    *  under it show through), measured when the window's size changes */
@@ -278,6 +282,7 @@ export class UI {
     this.cand.sort((p, q) => p.d - q.d);
     this.rects.length = 0;
     if (now < this.titled) this.rects.push(this.title);
+    if (this.note) this.rects.push(this.note);
     let used = 0;
     // (a building's whole floor can be in view: a few more than fit are tried, the nearest first, and the rest wait)
     let tried = 0;

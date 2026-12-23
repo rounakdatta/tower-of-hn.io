@@ -7,7 +7,7 @@ import { speech, wordAt, type Said, type Speech } from './say.ts';
 import { besideHead, captionLines, leftOf, lineOfWord, type Box, type Face, type Line, type Spot } from './caption.ts';
 
 export interface Caption {
-  name: string; to?: string; text: string; color: string; emotion: string; stance?: string; intensity?: number; you?: boolean; met?: boolean;
+  name: string; to?: string; /** whose words they're reading out */ quoting?: string; text: string; color: string; emotion: string; stance?: string; intensity?: number; you?: boolean; met?: boolean;
   /** the clip being heard (its words light up as they're said: said()); without one, the first line, all of it lit */
   clip?: Said;
   onWho?: () => void;
@@ -32,7 +32,7 @@ export class Subtitles {
   /** beside someone: where (0: under everything), in px, how big it is, and for how long that hasn't worked */
   private spot: Spot = 0;
   private x = 0; private y = 0;
-  private w = 0; private h = 0;
+  private w = 0; private h = 0; private wide = 0;
   private bad = 0;
   /** how long this line has been up (s) */
   private up = 0;
@@ -49,7 +49,7 @@ export class Subtitles {
     // how it's being said, in the mood's colour (nothing for a plain line)
     const word = deliveryWord(s.emotion, s.stance, s.intensity), m = moodOf(s.emotion, s.stance, s.intensity);
     const how = word ? `<span class="how" style="color:${MOOD[m].color};border-color:${MOOD[m].color}55">${esc(word)}</span>` : '';
-    el.innerHTML = `<span class="who${s.met ? ' met' : ''}${s.you ? ' you' : ''}" style="color:${s.color}">${esc(s.name)}${s.to && s.to !== s.name ? `<span class="to"> → ${esc(s.to)}</span>` : ''}</span>${how}<span class="said">${
+    el.innerHTML = `<span class="who${s.met ? ' met' : ''}${s.you ? ' you' : ''}" style="color:${s.color}">${esc(s.name)}${s.to && s.to !== s.name ? `<span class="to"> → ${esc(s.to)}</span>` : s.quoting ? `<span class="to"> quoting ${esc(s.quoting)}</span>` : ''}</span>${how}<span class="said">${
       this.lines.map((l) => `<span class="ln">${words.slice(l.from, l.to).map((w) => `<i>${esc(w)}</i>`).join(' ')}</span>`).join(' ')}</span>`;
     this.rows = [...el.querySelectorAll<HTMLElement>('.ln')]; this.words = [...el.querySelectorAll<HTMLElement>('.ln i')];
     // the name is a way in: their card, ready to answer this very line
@@ -89,23 +89,30 @@ export class Subtitles {
     if (!this.w) {
       // (measured as it would be there: once a line)
       if (!this.spot) { el.classList.add('beside'); this.w = el.offsetWidth; this.h = el.offsetHeight; el.classList.remove('beside'); } else { this.w = el.offsetWidth; this.h = el.offsetHeight; }
+      // (the edge by their face stays where it is, however long the next line)
+      if (this.spot) this.x += (this.wide - this.w) * (leftOf(this.spot) ? 1 : this.spot === 5 ? 0.5 : 0);
+      this.wide = this.w;
     }
-    const p = besideHead(this.w, this.h, head, others, safe, this.spot, signs), was = this.spot;
+    const p = besideHead(this.w, this.h, head, others, safe, this.spot, signs), was = this.spot, lost = !p || (!!was && p.spot !== was);
+    this.bad = lost ? this.bad + dt : 0;
     // a place is kept until it hasn't worked for a moment: a head going past is no reason to jump
-    if (!p || (was && p.spot !== was)) {
-      this.bad += dt;
-      if (was && !cut && this.bad < 0.45) return;
+    if (!lost || !was || cut || this.bad >= 0.45) {
       if (!p) { if (was) this.under(); return; }
+      this.bad = 0;
+      if (!was || cut || p.spot !== was) {
+        this.spot = p.spot; this.x = p.x; this.y = p.y;
+        el.classList.add('beside'); el.classList.toggle('left', leftOf(p.spot)); el.classList.toggle('above', p.spot === 5);
+      } else {
+        // it goes with them, but doesn't fidget: small movements of a head leave it where it is
+        const dx = p.x - this.x, dy = p.y - this.y, far = Math.hypot(dx, dy), k = far > 14 ? Math.min(1, dt * 5) * (1 - 14 / far) : 0;
+        this.x += dx * k; this.y += dy * k;
+      }
     }
-    this.bad = 0;
-    if (!was || cut || p.spot !== was) {
-      this.spot = p.spot; this.x = p.x; this.y = p.y;
-      el.classList.add('beside'); el.classList.toggle('left', leftOf(p.spot)); el.classList.toggle('above', p.spot === 5);
-    } else {
-      // it goes with them, but doesn't fidget: small movements of a head leave it where it is
-      const dx = p.x - this.x, dy = p.y - this.y, far = Math.hypot(dx, dy), k = far > 14 ? Math.min(1, dt * 5) * (1 - 14 / far) : 0;
-      this.x += dx * k; this.y += dy * k;
-    }
+    // (it may be behind them as the picture moves, or ahead; into their face, never)
+    const near = head.r + 6;
+    if (this.spot === 5) this.y = Math.min(this.y, head.y - near - this.h);
+    else if (leftOf(this.spot)) this.x = Math.min(this.x, head.x - near - this.w);
+    else this.x = Math.max(this.x, head.x + near);
     const tf = `translate(${Math.round(this.x)}px, ${Math.round(this.y)}px)`;
     if (tf !== this.tf) { this.tf = tf; el.style.transform = tf; }
   }

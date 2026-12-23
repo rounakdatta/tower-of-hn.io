@@ -8,7 +8,7 @@ import { PLAY, step, call, enter, floor, drag, look, onMap, until, type W } from
 
 type T = Record<string, (...a: any[]) => any>;
 interface Other { name: string; far: number; home: number; seated: boolean; company: number }
-const FLOOR = JSON.parse(readFileSync(fileURLToPath(new URL('./room/onepassword-floor.json', import.meta.url)), 'utf8')) as { tables: { turns: { id: number; by: string; at?: number; v?: unknown }[] }[] };
+const FLOOR = JSON.parse(readFileSync(fileURLToPath(new URL('./room/onepassword-floor.json', import.meta.url)), 'utf8')) as { tables: { turns: { id: number; by: string; at?: number; replyTo?: number; v?: unknown }[] }[] };
 /** everything someone said on the floor, in the order they said it */
 const saidBy = (who: string) => FLOOR.tables.flatMap((t) => t.turns).filter((u) => u.by === who).sort((a, b) => a.at! - b.at!).map((u) => u.id);
 /** a real click, or a real tap on a phone */
@@ -553,9 +553,96 @@ test('whoever is speaking is seen to: their face to the lens, their mouth moving
   check(await watch(80), 'at a table');
 });
 
+test('words by a face go round it as the picture moves, never through it: every frame, on foot and at a table', async ({ page }) => {
+  test.skip(!!test.info().project.use.hasTouch, 'a picture with room for words by a face');
+  await enter(page, 'n200', '&narrate');
+  /** the frames with words by a speaker's face, and those where they're inside their head */
+  const watch = (secs: number) => page.evaluate(async (secs) => {
+    const t = (window as unknown as { __tohn: T }).__tohn, got = { by: 0, inside: [] as string[] };
+    for (let n = 0; n < secs * 30; n++) {
+      t.frame(1 / 30, false);
+      if (n % 10 === 0) await new Promise((r) => setTimeout(r, 4));      // (what comes from the server gets a turn)
+      const c = t.caption(), who = c?.spot && c.w ? t.saying()?.mouth : null, h = who && t.heads().find((p: { name: string }) => p.name === who);
+      const q = h && t.project(h.x, h.y - (t.scene().cam[1] - t.towerDebug().cam[1]) - t.towerDebug().roomY, h.z);
+      if (!q) continue;
+      got.by++;
+      const far = Math.hypot(Math.max(c.x - q.x, 0, q.x - (c.x + c.w)), Math.max(c.y - q.y, 0, q.y - (c.y + c.h))) / q.r;
+      if (far < 0.95) got.inside.push(`${(n / 30).toFixed(1)} s, ${who}: ${far.toFixed(2)}`);
+    }
+    return got;
+  }, secs);
+  const check = (got: Awaited<ReturnType<typeof watch>>, where: string) => { expect(got.by, `${where}: words by a face`).toBeGreaterThan(500); expect(got.inside, where).toEqual([]); };
+  check(await watch(80), 'on foot');
+  await call(page, 'sit'); await step(page, 60);
+  check(await watch(80), 'at a table');
+});
+
+test('a quote: the name by a face is the name of whoever has that face; on foot they read it out, at the table the one quoted says it again', async ({ page }) => {
+  // everyone is brief, and every answer starts with a line of what it answers, in that person's voice (as the server voices one)
+  const answers = new Map(FLOOR.tables.flatMap((t) => t.turns.map((u) => [u.id, t.turns.find((x) => x.id === u.replyTo)?.by] as const)));
+  await page.route((u) => /^\/fx\/onepassword\/live\/c\//.test(u.pathname), async (r) => {
+    const side = await (await r.fetch()).json(), who = answers.get(+/c\/(\d+)\./.exec(r.request().url())![1]);
+    await r.fulfill({ json: { ...side, clips: [...(who ? [{ ...side.clips[0], who }] : []), side.clips[0]] } });
+  });
+  await enter(page, 'onepassword', '&narrate&t=1h');
+  /** the lines said in a while: whose words, whose comment, whose mouth moved and how far, and the name they were given */
+  const lines = (secs: number) => page.evaluate(async (secs) => {
+    const t = (window as unknown as { __tohn: T }).__tohn, rows: { who: string; by: string; mouth: string | null; open: number; name: string; also: string }[] = [];
+    let key = '';
+    for (let n = 0; n < secs * 30; n++) {
+      t.frame(1 / 30, false);
+      if (n % 10 === 0) await new Promise((r) => setTimeout(r, 4));
+      const say = t.saying(), el = document.querySelector('#subs .who');
+      if (!say || !el) { key = ''; continue; }
+      const now = `${say.id} ${say.who} ${say.mouth}`;
+      if (now !== key) { key = now; rows.push({ who: say.who, by: say.by, mouth: say.mouth, open: 0, name: el.firstChild!.textContent!, also: el.querySelector('.to')?.textContent?.trim() ?? '' }); }
+      const r = rows[rows.length - 1]; r.open = Math.max(r.open, t.acting().find((a: { name: string }) => a.name === r.mouth)?.open ?? 0);
+    }
+    return rows;
+  }, secs);
+  const check = (rows: Awaited<ReturnType<typeof lines>>, where: string) => {
+    const quotes = rows.filter((r) => r.who !== r.by && r.mouth);
+    expect(quotes.length, `${where}: quotes to hear`).toBeGreaterThan(2);
+    expect(rows.filter((r) => r.mouth && r.name !== r.mouth), `${where}: somebody else's name by a face`).toEqual([]);
+    expect(quotes.filter((r) => r.also !== (r.mouth === r.who ? '' : `quoting ${r.who}`)), `${where}: whose words they are`).toEqual([]);
+    expect(quotes.filter((r) => r.open < 0.15), `${where}: said with a shut mouth`).toEqual([]);
+    return quotes;
+  };
+  const foot = check(await lines(90), 'on foot');
+  expect(foot.every((r) => r.mouth === r.by), 'whoever is quoting reads it out').toBe(true);
+  await call(page, 'sit'); await step(page, 60);
+  expect(check(await lines(90), 'at a table').some((r) => r.mouth === r.who), 'the one quoted says it again').toBe(true);
+});
+
+test('a note has its place to itself: no table\'s sign shows through it', async ({ page }) => {
+  await enter(page, 'onepassword', '&narrate&t=6h');
+  for (const who of ['akmarinov', 'Angostura', 'pishpash']) {     // (one short comment each, said to the end: a note says that was all)
+    await call(page, 'profile', who);
+    const b = page.getByRole('button', { name: 'Hear their comment' });
+    await (test.info().project.use.hasTouch ? b.tap() : b.click());
+    await until(page, 'all of it', (t) => !t.hearing(), null, 60);
+    await expect(page.locator('#toast')).toHaveText(`That’s all ${who} said here. Everyone again`);
+    const got = await page.evaluate(() => {
+      const t = (window as unknown as { __tohn: T }).__tohn, note = document.getElementById('toast')!, out = { frames: 0, under: [] as string[] };
+      for (let i = 0; i < 60 && note.classList.contains('show'); i++, out.frames++) {
+        t.frame(1 / 30, false);
+        const b = note.getBoundingClientRect();
+        for (const l of document.querySelectorAll('.tlabel.on')) { const q = l.getBoundingClientRect(); if (q.left < b.right && q.right > b.left && q.top < b.bottom && q.bottom > b.top) out.under.push(`${i}: ${l.textContent}`); }
+      }
+      return out;
+    });
+    expect(got.frames, 'the note was up').toBeGreaterThan(40);
+    expect(got.under, who).toEqual([]);
+  }
+});
+
 test('on a phone on its side, the first time you come: the words are never across the face of whoever says them, or under the map', async ({ page }) => {
   test.skip(!test.info().project.use.hasTouch, 'a phone');
   await page.setViewportSize({ width: 844, height: 390 });
+  await page.route((u) => u.pathname.endsWith('/onepassword/live/head.json'), async (r) => {
+    const head = await (await r.fetch()).json(); head.stories[head.tower[0]][0] = 'Ask HN: What would you have to see before you moved every password you have to somewhere else?';
+    await r.fulfill({ json: head });
+  });
   await page.goto(`/?record&manual&webgl&data=/fx/onepassword/live/&play=${PLAY}&narrate`);
   await page.waitForFunction(() => (window as unknown as W).__ready === true);
   const got = await page.evaluate(async () => {
@@ -563,6 +650,13 @@ test('on a phone on its side, the first time you come: the words are never acros
     const rows: { at: number; who: string; card: boolean; seat: boolean; over: string }[] = [];
     t.enter(0);
     for (let n = 0; n < 900 && !$('card').classList.contains('go'); n++) { t.frame(1 / 30, false); if (n % 5 === 4) await wait(0); }
+    /** the lines of text in an element, as they are on the screen, and whether any comes nearer than `by` to a point */
+    const wordsIn = (el: HTMLElement) => { const r = document.createRange(); r.selectNodeContents(el); return [...r.getClientRects()].filter((q) => q.width > 1); };
+    const across = (words: DOMRect[], x: number, y: number, by: number) => words.some((w) => Math.hypot(Math.max(w.left - x, 0, x - w.right), Math.max(w.top - y, 0, y - w.bottom)) < by);
+    const map = () => { const m = $('map').getBoundingClientRect(); return [m.left + m.width / 2, m.top + m.height / 2, m.width / 2 - 2] as const; };
+    for (let n = 0; n < 12; n++) t.frame(1 / 30, false);
+    await wait(500);
+    const title = { lines: wordsIn($('card')).length, map: map()[2] > 30 && +getComputedStyle($('map')).opacity > 0.5, under: across(wordsIn($('card')), ...map()) };
     for (let n = 1; n <= 30 * 16; n++) {
       t.frame(1 / 30, false);
       if (n % 15) continue;
@@ -570,17 +664,17 @@ test('on a phone on its side, the first time you come: the words are never acros
       const say = t.saying(), h = subs.classList.contains('show') && say && t.heads().find((x: { name: string }) => x.name === say.who);
       if (!h || t.floorView().busy) continue;
       // the words themselves (the box they're in is as wide as the picture), the middle of the face, the round map
-      const r = document.createRange(); r.selectNodeContents(subs);
-      const words = [...r.getClientRects()].filter((q) => q.width > 1), q = t.project(h.x, h.y - (t.scene().cam[1] - t.towerDebug().cam[1]) - t.towerDebug().roomY, h.z), m = $('map').getBoundingClientRect();
-      const across = (x: number, y: number, by: number) => words.some((w) => Math.hypot(Math.max(w.left - x, 0, x - w.right), Math.max(w.top - y, 0, y - w.bottom)) < by);
+      const words = wordsIn(subs), q = t.project(h.x, h.y - (t.scene().cam[1] - t.towerDebug().cam[1]) - t.towerDebug().roomY, h.z);
       rows.push({ at: n / 30, who: say.who, card: $('timeline').dataset.state === 'open', seat: $('sitdown').classList.contains('show'),
-        over: [q && across(q.x, q.y, q.r * 0.7) && 'their face', across(m.left + m.width / 2, m.top + m.height / 2, m.width / 2 - 2) && 'the map'].filter(Boolean).join(', ') });
+        over: [q && across(words, q.x, q.y, q.r * 0.7) && 'their face', across(words, ...map()) && 'the map'].filter(Boolean).join(', ') });
     }
-    return rows;
+    return { title, rows };
   });
-  expect(got.length, 'somebody to look at').toBeGreaterThan(8);
-  expect(got.some((r) => r.card && r.seat), 'the line showing itself, with a seat on offer').toBe(true);
-  expect(got.filter((r) => r.over)).toEqual([]);
+  expect(got.title, 'the floor\'s name, a long one, beside the map').toEqual({ lines: expect.any(Number), map: true, under: false });
+  expect(got.title.lines).toBeGreaterThan(2);
+  expect(got.rows.length, 'somebody to look at').toBeGreaterThan(8);
+  expect(got.rows.some((r) => r.card && r.seat), 'the line showing itself, with a seat on offer').toBe(true);
+  expect(got.rows.filter((r) => r.over)).toEqual([]);
 });
 
 test('someone whose hour is up while they\'re speaking finishes, in the room', async ({ page }) => {

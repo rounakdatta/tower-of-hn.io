@@ -6,6 +6,7 @@ import { emoGain, type AudioEngine } from './audio.ts';
 import type { Crowd } from './people.ts';
 import { FACE, Stirs, tone, RISE_LEAD, Performer, type Plan, type Stir } from './performer.ts';
 import { BEAT, BREATH, HUSH, MORE, goOn, lineEnd, pause, talking } from './pace.ts';
+import { sayer } from './caption.ts';
 export { FACE };
 import type { TableSpot } from './interior.ts';
 import type { Rig } from './rig.ts';
@@ -511,11 +512,11 @@ export class Director {
 
 
   private onClip(s: Scheduled, now: number) {
-    const name = s.clip.who;
+    const { name, quoting } = sayer(s.clip, s.turn.by, this.crowd.people[s.who]?.name);
     const look = this.crowd.people[s.who]?.look;
     const to = s.clip.who === s.turn.by && s.turn.replyTo ? this.spot?.table.turns.find((u) => u.id === s.turn.replyTo)?.by : undefined;
     const turn = s.turn;
-    this.ui.subtitle({ name, to, text: s.clip.t, clip: s.clip, color: look ? `#${look.outfit.clone().lerp(new THREE.Color(1, 1, 1), 0.45).getHexString()}` : '#ff9a3c', emotion: s.side.emotion, stance: s.side.stance, intensity: s.side.intensity,
+    this.ui.subtitle({ name, to, quoting, text: s.clip.t, clip: s.clip, color: look ? `#${look.outfit.clone().lerp(new THREE.Color(1, 1, 1), 0.45).getHexString()}` : '#ff9a3c', emotion: s.side.emotion, stance: s.side.stance, intensity: s.side.intensity,
       you: this.isMe(name), onWho: () => this.onWho(name, turn.by === name ? turn.id : undefined) });
     // a link said where it stood rides on its sentence's clip (shown as written, with the link's text in it); one standing
     // alone has a clip of its own, shown as its URL
