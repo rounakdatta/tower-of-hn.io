@@ -1695,10 +1695,9 @@ async function warmShaders() {
     const some = all.splice(0, few).flat();
     try {
       await on(some, () => renderer.compileAsync(scene, camera));
-      if (mode === 'tower') {
-        await new Promise((r) => requestAnimationFrame(r));
-        on(some, () => { target.viewport.set(0, 0, 1, 1); try { renderer.render(scene, camera); } finally { target.viewport.set(0, 0, target.width, target.height); } });
-      }
+      // (a picture between one lot and the next, always: three.js waits for one only after 8 ms of building, and not for long)
+      await new Promise((r) => requestAnimationFrame(r));
+      if (mode === 'tower') on(some, () => { target.viewport.set(0, 0, 1, 1); try { renderer.render(scene, camera); } finally { target.viewport.set(0, 0, target.width, target.height); } });
     } catch { /* then it's built when it's first drawn */ }
     for (const o of some) o.layers.set(0);
     backstage = all.length;

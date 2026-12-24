@@ -126,7 +126,7 @@ It runs on the homelab (`homelab.setup/kubernetes/apps/towerofhn`), at https://t
 
 Both images are private, in GHCR. `docs/DEPLOY.md` covers the costs and the reasoning.
 
-- **Switches.** How the room plays is switched in towerd's `CLIENT_FLAGS` and carried to every page in `head.json`. The live site runs `stream,cue,quick,crowd,timeline,floor,fast`; `reply` (replying to HN) is off. `docs/LAUNCH.md` has each one and how to roll it back; `?play=` tries a set on one page. The hall as it looks and sounds since 0.5.21 has no switch: roll the web image back to 0.5.19 for the one before.
+- **Switches.** How the room plays is switched in towerd's `CLIENT_FLAGS` and carried to every page in `head.json`. The live site runs `stream,cue,quick,crowd,timeline,floor,fast`; `reply` (replying to HN) is off. `docs/LAUNCH.md` has each one and how to roll it back; `?play=` tries a set on one page. The hall as it looks and sounds since 0.5.22 has no switch: roll the web image back to 0.5.19 for the one before.
 - **Support.** `SPONSOR_URL` (GitHub Sponsors) and `SPONSOR_COFFEE` (Buy Me a Coffee) put two small icons by the name, a line at the foot of the start page and a `/support` page. Unset, nothing of it is in the page.
 - **Release.** Push an annotated tag `vX.Y.Z` on its own; CI builds and pushes both images at that version. Then bump the three image tags in homelab.setup's `values.yaml` (tag AND digest; the voice image is used twice), deploy that branch with `deploy-stuff.yml --ref`, check it, and merge.
 - **Housekeeping is automatic.**

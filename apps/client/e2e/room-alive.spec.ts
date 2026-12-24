@@ -122,10 +122,14 @@ test('the floor\'s name comes up as you land, and nothing is written through it:
 
 test('quicker than the shaders: straight in through the door and onto a floor, they\'re built one at a time between frames, and it\'s all there', async ({ page }) => {
   await page.setViewportSize({ width: 480, height: 270 });
-  // which frame each shader is built in (built as they came into view, eight of them held one frame up)
+  // which frame each shader is built in (built as they came into view, eight of them held one frame up). Frames are slow to
+  // come for as long as there's something to build: whoever goes in is quicker than that on any machine, and three.js
+  // doesn't wait longer than a tenth of a second for one (four shaders went between two of them)
   await page.addInitScript(() => {
-    const w = window as unknown as { __links: number[]; __frame: number }, P = WebGL2RenderingContext.prototype, link = P.linkProgram;
+    const w = window as unknown as Window & { __links: number[]; __frame: number; __dbg?: T }, P = WebGL2RenderingContext.prototype, link = P.linkProgram;
+    const raf = w.requestAnimationFrame.bind(window);
     w.__links = []; w.__frame = 0;
+    w.requestAnimationFrame = (f) => raf((t) => { if (w.__dbg?.backstage()) setTimeout(() => raf(f), 800); else f(t); });
     const loop = () => { w.__frame++; requestAnimationFrame(loop); }; requestAnimationFrame(loop);
     P.linkProgram = function (p) { w.__links.push(w.__frame); return link.call(this, p); };
   });
