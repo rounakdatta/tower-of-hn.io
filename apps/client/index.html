@@ -136,15 +136,17 @@
   #labels .tlabel .kick { font-style:normal; font-size:10.5px; font-weight:750; letter-spacing:.06em; text-transform:uppercase; color:var(--hn) }
   #labels { opacity:0; transition:opacity .6s }
   #labels.show { opacity:1 }
+  /* (a sign says for itself that it's there: with the rest of them faded out, it isn't, once they have) */
+  #labels:not(.show) .tlabel { visibility:hidden; transition:visibility .6s }
   @media (max-width: 699px) { #labels .tlabel .gist { font-size:12px } #labels .tlabel .meta { font-size:11px } }
   /* the floor at a glance (minimap): top right, out of both thumbs' way */
   #map { position:fixed; right:max(12px, env(safe-area-inset-right)); top:calc(env(safe-area-inset-top) + 74px); width:150px; height:150px; z-index:4; border-radius:50%;
-    opacity:0; pointer-events:none; transition:opacity .5s; cursor:pointer; filter:drop-shadow(0 6px 18px rgba(0,0,0,.35)) }
-  #map.show { opacity:1; pointer-events:auto }
+    opacity:0; visibility:hidden; pointer-events:none; transition:opacity .5s, visibility .5s; cursor:pointer; filter:drop-shadow(0 6px 18px rgba(0,0,0,.35)) }
+  #map.show { opacity:1; visibility:visible; pointer-events:auto }
   @media (max-width: 699px) { #map { width:96px; height:96px; right:10px; top:calc(env(safe-area-inset-top) + 84px) } }
   #map.big { width:min(86vw, 84vh, 440px); height:min(86vw, 84vh, 440px); right:auto; left:50%; top:50%; transform:translate(-50%, -50%); z-index:9;
     box-shadow:0 0 0 100vmax rgba(0,0,0,.6) }
-  body:not([data-mode="floor"]) #map { opacity:0; pointer-events:none }
+  body:not([data-mode="floor"]) #map { opacity:0; visibility:hidden; pointer-events:none }
   body:not([data-mode="floor"]) #labels { display:none }
 
   .lb { position:fixed; left:0; right:0; height:0; background:#000; transition:height .9s cubic-bezier(.2,.8,.2,1); pointer-events:none; z-index:2 }
@@ -231,7 +233,7 @@
     background:rgba(255,255,255,.82); box-shadow:0 2px 12px rgba(0,0,0,.35) }
   /* a card is open: the hint and (on a phone, where the card spans the screen) the table labels, the caption under it and the stick step back */
   body.card-open #hint { opacity:0 }
-  @media (max-width: 899px) { body.card-open :is(#labels, #stick, #subs:not(.beside)) { opacity:0; pointer-events:none } }
+  @media (max-width: 899px) { body.card-open :is(#labels, #stick, #subs:not(.beside)) { opacity:0; pointer-events:none } body.card-open #labels .tlabel { visibility:hidden; transition:visibility .6s } }
   #profile { position:fixed; left:max(12px, env(safe-area-inset-left)); right:max(12px, env(safe-area-inset-right)); bottom:calc(12px + env(safe-area-inset-bottom)); z-index:6; padding:18px 18px 14px; border-radius:18px; background:rgba(14,16,24,.93);
              border:1px solid var(--line); box-shadow:0 18px 60px rgba(0,0,0,.5);
              opacity:0; visibility:hidden; transform:translateY(16px); pointer-events:none; transition:opacity .3s, transform .3s, visibility .3s; max-height:min(70vh, 560px); overflow:auto }

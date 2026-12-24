@@ -860,12 +860,11 @@ function replySheet() {
     r.onOpen = (on) => {
       document.body.classList.toggle('reply-open', on);
       // seated: the table waits while you answer (you won't miss a word), and goes on when you're done
-      if (on && mode === 'table' && !director.paused) { director.togglePause(); pausedForReply = true; syncPause(); }
+      if (on && mode === 'table' && !director.paused) { director.togglePause(); pausedForReply = true; }
       if (!on && pausedForReply) {
         pausedForReply = false;
         if (director.paused) director.togglePause();
         else audio.wake();
-        syncPause();
       }
       if (on) { walk.release(); ui.profile(null); }
       // whoever you're answering turns to you while you do
@@ -899,7 +898,10 @@ function syncReplies() {
 }
 director.isMe = (n) => !!you.me && n === you.me;
 director.onWho = (n, turn) => showProfile(n, turn);
-function syncPause() { const b = document.getElementById('pause'); if (b) b.textContent = director.paused ? 'Play' : 'Pause'; }
+/** The button says what it will do, whatever paused the table: itself, Space, the phone's lock screen, a reply being
+ *  written; and a new table starts unpaused (each used to say so for itself: Space and the next table didn't) */
+const pauseButton = document.getElementById('pause')!;
+function pauseSays() { const says = director.paused ? 'Play' : 'Pause'; if (pauseButton.textContent !== says) pauseButton.textContent = says; }
 /** Answer `by`: their comment at the table you're at, else at the nearest table they've spoken at, the latest. */
 function replyTo(by: string, prefer?: number) {
   if (!activeFloor || !replyOn()) return;
@@ -1542,15 +1544,20 @@ document.getElementById('lean')!.onclick = () => {
 };
 document.getElementById('leave')!.onclick = () => stepOut(1);
 document.getElementById('next')!.onclick = () => nextTable();
-document.getElementById('pause')!.onclick = (e) => { director.togglePause(); (e.target as HTMLElement).textContent = director.paused ? 'Play' : 'Pause'; };
+pauseButton.onclick = () => director.togglePause();
+/** Is Space somebody else's? A field's, or the button's that the Tab key is on. One that was clicked keeps the focus too, and
+ *  there it's still the pause: it isn't pressed a second time */
+let tabbed = false;
+addEventListener('pointerdown', () => { tabbed = false; }, true);
+const spaceTaken = (on: EventTarget | null) => !!(on as HTMLElement | null)?.closest?.(tabbed ? 'button, input, textarea' : 'input, textarea');
 addEventListener('keydown', (e) => {
+  if (e.key === 'Tab') tabbed = true;
   // (an Esc that gave the mouse back is only that: it doesn't also leave the floor)
   if (reply?.open) { if (e.key === 'Escape') reply.escape(); return; }      // typing a reply never drives the room
   if (e.key === 'Escape' && document.body.classList.contains('card-open')) { ui.profile(null); return; }   // one thing at a time
   if (e.key === 'Escape' && map.opened) { map.open(false); return; }
   if (e.key === 'Escape') { if (walk.locked || performance.now() - walk.unlockedAt < 500) return; if (mode === 'table') stepOut(1); else if (only) hearEveryone(); else if (mode === 'floor') { leanBack = false; stepOut(1); } }
-  else if (e.key === ' ' && mode === 'table') { e.preventDefault(); director.togglePause(); }
-  else if (e.key === ' ' && mode === 'floor' && building && !(e.target as HTMLElement)?.closest?.('button, input, textarea')) { e.preventDefault(); floorVoice.togglePause(); }
+  else if (e.key === ' ' && (mode === 'table' || (mode === 'floor' && building)) && !spaceTaken(e.target)) { e.preventDefault(); (mode === 'table' ? director : floorVoice).togglePause(); }
   else if (line && mode === 'table' && /^(ArrowLeft|ArrowRight|Home|End)$/.test(e.key) && !(e.target as HTMLElement)?.closest?.('[role=slider], input, textarea')) {
     // (seated, the arrows step through the conversation: one comment, ten with Shift; Home and End: its ends)
     e.preventDefault();
@@ -1779,7 +1786,7 @@ function media(title: string, by?: string) {
 if (navigator.mediaSession && !recording) {
   const ms = navigator.mediaSession;
   const toggle = (want: boolean) => {
-    if (mode === 'table' && director.paused === want) { director.togglePause(); $id('pause').textContent = director.paused ? 'Play' : 'Pause'; }
+    if (mode === 'table' && director.paused === want) director.togglePause();
     else if (mode === 'floor' && building && floorVoice.playing && floorVoice.paused === want) floorVoice.togglePause();
   };
   ms.setActionHandler('play', () => { toggle(true); audio.wake(); });
@@ -1964,7 +1971,7 @@ function frame(dt: number, draw = true) {
   }
   neonTick(clock);
   if ((mode === 'floor' || mode === 'table') && !building && ++lampTick % 4 === 0) lampMoods(dt * 4);
-  director.update(clock, dt);
+  director.update(clock, dt); pauseSays();
   if (line) lineFrame(dt);
   if (building) {
     costed('actors', floorActors);
