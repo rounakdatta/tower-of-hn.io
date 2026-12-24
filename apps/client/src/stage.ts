@@ -196,7 +196,7 @@ export class Stage {
     if (i < 0) return null;
     if (!quiet) this.crowd.fadeIn(i);
     this.room.forget(i);                                      // (a slot someone else had: nothing of theirs carries over)
-    this.audience.away(a, true, this.clock(), this.clock() >= this.cutUntil);   // (in the crowd they fade, however far off: only a cut doesn't)
+    this.audience.away(a, true, this.clock());                // (in the crowd they fade, however far off)
     this.homing.delete(i);
     void now;
     return { i, from, quiet };
@@ -209,9 +209,9 @@ export class Stage {
   }
 
   /** Person i, who came with no walk, is here now: if you can see that, however far off, they fade in (from as much of
-   *  them as was there), but not into the first picture after a cut: they're in it */
+   *  them as was there) */
   appear(i: number, at: { x: number; z: number }, from = 0) {
-    if (this.clock() >= this.cutUntil && this.seen(new THREE.Vector3(at.x, this.crowd.group.position.y, at.z), Infinity)) this.crowd.fadeIn(i, from);
+    if (this.seen(new THREE.Vector3(at.x, this.crowd.group.position.y, at.z), Infinity)) this.crowd.fadeIn(i, from);
   }
 
   /** A place at the front of `spot` for crowd person i, nearest `from`: a free one, or one made free (whoever there has
@@ -269,15 +269,13 @@ export class Stage {
     }
   }
 
-  /** until this moment (scene clock) whoever steps forward is simply there: you've just landed, or a seek cuts to them
+  /** until this moment (scene clock) whoever steps forward is simply there: you've just landed, or a seek goes to them
    *  (TIMELINE) */
   instantUntil = -1;
-  private cutUntil = -1;
-  cutting() { this.instantUntil = this.cutUntil = this.clock() + 1.2; }
 
   /**
    * A table's front as of a moment (TIMELINE: a seek): everyone standing there who isn't in `keep` (who says this
-   * comment, the next two, the one answered) goes straight back to their place, with no walk: the camera is cutting.
+   * comment, the next two, the one answered) is back in their place, with no walk.
    */
   reset(spot: TableSpot, keep: Set<string>) {
     const fr = this.fronts.get(spot);
@@ -297,14 +295,14 @@ export class Stage {
 
   /** Crowd person i is one of the audience again (a: their place there takes over), their head turned as they had it. If
    *  that isn't just where they are (they've been kept from it, or stepped aside for you), one fades into the other; and
-   *  whose hour is up has nobody to take over from them: they fade. (Not at a cut) */
+   *  whose hour is up has nobody to take over from them: they fade. */
   rejoin(i: number, a: number) {
     const { way, down } = this.crowd.headWay(i), now = this.clock(), there = this.audience.headAt(a, this.head2);
     there.y += this.audience.group.position.y;
-    const off = now >= this.cutUntil && this.crowd.headPos(i, this.head1).distanceTo(there) > 0.03;
+    const off = this.crowd.headPos(i, this.head1).distanceTo(there) > 0.03;
     this.audience.turnedFrom(a, way, down, now);
     this.audience.away(a, false, now, off);
-    this.crowd.hide(i, off || (now >= this.cutUntil && !this.audience.present(a)));
+    this.crowd.hide(i, off || !this.audience.present(a));
   }
   private head1 = new THREE.Vector3();
   private head2 = new THREE.Vector3();

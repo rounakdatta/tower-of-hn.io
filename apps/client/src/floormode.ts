@@ -138,13 +138,13 @@ export class FloorMode {
   /** the tables there's talk at: the one being heard first, then the liveliest others */
   get liveliest(): readonly number[] { return this.lit; }
   /** `heard`: the table being heard: yours, or the one whoever is speaking is at, to their last word (the floor's clock
-   *  has moved on to the next comment by then). -1, nobody speaking: the one the clock is at. `cut`: the camera is
-   *  cutting, so the lights do too. `mine`: the table you're on your feet beside (-1: none) */
+   *  has moved on to the next comment by then). -1, nobody speaking: the one the clock is at. `cut`: the picture has cut,
+   *  so the lights do too. `mine`: the table you're on your feet beside (-1: none) */
   frame(now: number, dt: number, heard = -1, cut = false, mine = -1) {
     const c = this.clock, plan = this.plan;
     if (!c || !plan) return;
     this.hall.update(now);
-    const fast = 1 - Math.exp(-dt * 5), slow = 1 - Math.exp(-dt * 3);
+    const fast = cut ? 1 : 1 - Math.exp(-dt * 5), slow = cut ? 1 : 1 - Math.exp(-dt * 3);
     const first = heard >= 0 ? heard : this.said >= 0 ? c.comments[this.said].table : -1;
     for (let k = 0; k < this.looks.length; k++) {
       const l = this.looks[k], n = this.now[k];

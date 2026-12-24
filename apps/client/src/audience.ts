@@ -330,17 +330,20 @@ export class Audience {
   }
   /** someone came in: sort again soon (not every frame of a drag: their fade takes longer than the wait) */
   private soon = false;
-  /** (the building) Person i, an actor until now (away at a table), isn't in the room at the floor's moment: their
-   *  instance takes over where the actor stood and fades out from there (no pop: sorted at once, or their chair was empty
-   *  for a moment, and then there they were again, fading). */
-  vanish(i: number, now: number, fade = true) {
+  /** (the building) Person i, an actor until now (away at a table), isn't in the room at the floor's moment: their place is
+   *  empty. */
+  vanish(i: number) {
     if (i < 0 || i >= this.n) return;
-    const o = i * 4;
-    this.live[o] = 0; this.live[o + 1] = 0; this.live[o + 2] = -100; this.live[o + 3] = fade ? now : now - 10;
+    this.live.set([0, 0, -100, -100], i * 4);
     this.liveTex.needsUpdate = true;
     this.lastSort = -1;
   }
-
+  /** Nobody is half way: whoever was coming is here, and whoever was going has gone (the picture cuts). */
+  whole(now: number) {
+    let some = false;
+    for (let o = 2; o < this.n * 4; o += 4) for (const k of [o, o + 1]) if (now - this.live[k] < FADE) { this.live[k] = -100; some = true; }
+    if (some) { this.liveTex.needsUpdate = true; this.lastSort = -1; }
+  }
 
   /** the voice the floor is hearing: whose (a crowd index), where their head is, since when, and where the one before was */
   readonly voice = { who: -1, at: new THREE.Vector3(), since: -100, was: new THREE.Vector3() };
@@ -377,16 +380,18 @@ export class Audience {
     this.turnHeads(now);
   }
 
-  /** Every head that's drawn comes round a little further to what it's looking at: those far off, every third frame. */
+  /** Every head that's drawn comes round a little further to what it's looking at: those far off, every third frame, but
+   *  not the first they're in (after a cut they looked where they had when last seen, and somewhere else a frame later). */
   private turnHeads(now: number) {
-    this.frame++;
+    if (now !== this.turned) { this.turned = now; this.frame++; }
     this.lods.forEach((d, l) => {
       const ids = d.pid.array, n = (d.meshes[0].geometry as THREE.InstancedBufferGeometry).instanceCount;
-      for (let k = 0; k < n; k++) if (l < 2 || (ids[k] + this.frame) % 3 === 0) this.turnHead(ids[k], now);
+      for (let k = 0; k < n; k++) if (l < 2 || (ids[k] + this.frame) % 3 === 0 || this.heads.behind(ids[k], now)) this.turnHead(ids[k], now);
     });
     this.headTex.needsUpdate = true;
   }
   private frame = 0;
+  private turned = -1;
   private turnHead(i: number, now: number) {
     const to = this.lookingAt(i, now), phase = this.data[this.off(i) + 3];
     this.heads.look(i, to.yaw, to.down, now, 0.85 + ((phase * 3.7) % 1) * 0.4);
@@ -498,6 +503,8 @@ export class Audience {
     this.turnHead(i, now);
     return { yaw: this.heads.at[i * 4], down: this.heads.at[i * 4 + 1] };
   }
+  /** ...and which way it's drawn (for checks: asked where it is now, it goes there) */
+  headDrawn(i: number) { return this.heads.at[i * 4]; }
   /** ...and person i takes over from whoever has been acting for them, whose head is turned like this (`way`: in the world) */
   turnedFrom(i: number, way: number, down: number, now: number) {
     const yaw = way - this.places[i].facing;

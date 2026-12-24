@@ -1157,10 +1157,11 @@ test('somebody stepping out of the crowd to say something, or back into it, fade
       if (on >= 0) { await to(on); if (answer === 'here') far.again++; }
     }
     // ...and up and away, straight from a table somebody has come over to
-    const over = (k: number) => (t.people() as { name: string; x: number; z: number }[]).some((p) => { const own = t.floorPlace(p.name); return Math.hypot(own.x - p.x, own.z - p.z) > 0.35 && Math.hypot(p.x - t.tables()[k].x, p.z - t.tables()[k].z) < 2.6 && inView(p); });
+    const over = (k: number) => (t.people() as { name: string; x: number; z: number }[]).filter((p) => { const own = t.floorPlace(p.name); return Math.hypot(own.x - p.x, own.z - p.z) > 0.35 && Math.hypot(p.x - t.tables()[k].x, p.z - t.tables()[k].z) < 2.6 && inView(p); }).length;
     let k = -1;
     do { t.sit(++k); for (let n = 0; n < 75; n++) { t.frame(1 / 30, false); if (n % 10 === 9) await new Promise((r) => setTimeout(r, 2)); } } while (!over(k) && k < t.tables().length - 1);
-    const left = await watch(1, 'leaving the floor', () => document.getElementById('back')!.click());
+    const left = over(k);
+    await watch(1, 'leaving the floor', () => document.getElementById('back')!.click());   // (a little later you're well out, behind closed glass, and the room goes)
     return { sudden, feet, across, far, left };
   });
   expect(sudden).toEqual([]);
@@ -1170,7 +1171,7 @@ test('somebody stepping out of the crowd to say something, or back into it, fade
   expect(far.again, 'and on to a third table').toBeGreaterThan(test.info().project.use.hasTouch ? 0 : 2);
   expect(far.seated, 'given the word where they sat, far off').toBeGreaterThan(2);
   expect(Math.min(far.came, far.went), 'and they were seen to go, and to be there').toBeGreaterThan(2);
-  expect(left.went, 'were there as you left').toBeGreaterThan(0);
+  expect(left, 'had come over to your table, and were in the picture as you left').toBeGreaterThan(0);
 });
 
 test('...and half way there\'s half of them to see', async ({ page }) => {

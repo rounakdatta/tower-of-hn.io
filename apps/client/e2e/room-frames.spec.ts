@@ -4,7 +4,7 @@
 // against the one before, on real machines, did: heads that snapped round, a speaker gone from in front of you as you sat
 // down beside them, the next table's people on this one's picture.)
 import { test, expect, type Page } from '@playwright/test';
-import { call, enter, fixed, step } from './room/drive.ts';
+import { call, drag, enter, fixed, step } from './room/drive.ts';
 
 type T = Record<string, (...a: any[]) => any>;
 interface Seen { name: string; as: 'actor' | 'crowd'; x: number; y: number; z: number; way: number; see: number; in: boolean }
@@ -13,8 +13,9 @@ interface Got {
   /** somebody in the picture who wasn't where, or how, they were; and the light, the lens or the glow, in one step */
   jumps: string[]; steps: string[];
   /** ...and that there was something to see: how far heads turned, all together (whole turns), how often somebody was taken
-   *  over by an actor or handed back, cuts, frames that weren't drawn, how far the lens and the lift's light went */
-  turned: number; handed: number; cuts: number; waits: number; soft: number; lift: number;
+   *  over by an actor or handed back, cuts, frames that weren't drawn, how far the lens, the lift's light and the tables'
+   *  lamps went, and how many people came or went */
+  turned: number; handed: number; cuts: number; waits: number; soft: number; lift: number; lamps: number; came: number;
   /** the closest the lens came to a head (m) */
   close: number;
 }
@@ -23,12 +24,13 @@ type Win = { __tohn: T; __here: () => Promise<void>; __watch: (what: string, sec
 /** in the page: `__watch(what, secs, till)` steps the scene and compares, till `till` says something or the time's up */
 const watcher = (page: Page) => page.evaluate(() => {
   const w = window as unknown as Win, t = w.__tohn, DEG = 180 / Math.PI, FPS = 60;
-  const got: Got = (w.__got = { jumps: [], steps: [], turned: 0, handed: 0, cuts: 0, waits: 0, soft: 0, lift: 0, close: 9 });
+  const got: Got = (w.__got = { jumps: [], steps: [], turned: 0, handed: 0, cuts: 0, waits: 0, soft: 0, lift: 0, lamps: 0, came: 0, close: 9 });
   const apart = (p: Seen, q: Seen) => Math.hypot(q.x - p.x, q.y - p.y, q.z - p.z), turn = (p: Seen, q: Seen) => Math.abs(Math.atan2(Math.sin(q.way - p.way), Math.cos(q.way - p.way))) * DEG;
+  let was: Seen[] | null = null, light = t.picture(), lamps = new Map<number, number>(), cuts = -1;
   // (whoever is drawn twice, an actor fading into the crowd's copy of them a step away, is both: each goes on from itself.
-  // Somebody walking briskly goes 2.5 cm a frame; the quickest glance is 8 degrees)
-  const like = (p: Seen, list: Seen[]) => list.find((q) => q.name === p.name && apart(p, q) < 0.04 && turn(p, q) < 10 && q.see > p.see - 0.2);
-  let was: Seen[] | null = null, light = t.picture(), cuts = -1;
+  // Somebody walking briskly goes 2.5 cm a frame; head and shoulders together come round 7 degrees at the most, and those far
+  // off in the crowd three frames' worth of a head at a time: 13)
+  const like = (p: Seen, list: Seen[]) => list.find((q) => q.name === p.name && apart(p, q) < 0.04 && turn(p, q) < (p.as === 'crowd' && q.as === 'crowd' ? 13.5 : 8) && q.see > p.see - 0.2);
   w.__watch = async (what, secs, till) => {
     for (let n = 0; n < secs * FPS; n++) {
       const said = till?.();
@@ -37,19 +39,21 @@ const watcher = (page: Page) => page.evaluate(() => {
       if (n % 10 === 9) await w.__here();
       const p = t.picture() as { drawn: boolean; soft: number; lift: number; glow: number }, v = t.floorView() as { cuts: number };
       if (!p.drawn) { got.waits++; continue; }             // (nobody sees this one)
-      const now = (t.everybody() as Seen[]).filter((q) => q.see > 0.02), at = `${what}, ${(n / FPS).toFixed(2)} s`, [x, y, z] = t.scene().cam as number[];
+      const now = (t.everybody() as Seen[]).filter((q) => q.see > 0.02), at = `${what}, ${(n / FPS).toFixed(2)} s`, on = new Map((t.lamps() as { table: number; up: number }[]).filter((l) => l.table >= 0).map((l) => [l.table, l.up]));
+      const [x, y, z] = t.scene().cam as number[];
       if (v.cuts !== cuts) got.cuts++;
       else if (was) {
         for (const [one, other, why] of [[was, now, 'gone'], [now, was, 'new']] as const) for (const q of one) {
           if (!q.in || q.see <= 0.3) continue;
           const same = like(q, other);
           if (!same) got.jumps.push(`${at}: ${q.name} (${q.as}) ${why}; ${other.filter((o) => o.name === q.name).map((o) => `${o.as} ${apart(q, o).toFixed(2)} m, ${turn(q, o).toFixed(0)} degrees`).join(' and ') || 'nowhere'}`);
-          else if (why === 'new') { got.turned += turn(q, same) / 360; if (q.as !== same.as) got.handed++; }
+          else if (why === 'new') { got.turned += turn(q, same) / 360; if (q.as !== same.as) got.handed++; if (q.see > 0.5 !== same.see > 0.5) got.came++; }
         }
+        for (const k of new Set([...on.keys(), ...lamps.keys()])) { const a = lamps.get(k) ?? 0, b = on.get(k) ?? 0; got.lamps += Math.abs(a - b); if (Math.abs(a - b) > 0.12) got.steps.push(`${at}: the lamp over table ${k}, ${a.toFixed(2)} to ${b.toFixed(2)}`); }
         for (const k of ['soft', 'lift', 'glow'] as const) { const by = Math.abs(p[k] - light[k]); if (by > 0.1) got.steps.push(`${at}: ${k}, ${light[k].toFixed(2)} to ${p[k].toFixed(2)}`); if (k !== 'glow') got[k] += by; }
       }
       for (const q of now) if (q.in && q.see > 0.5) got.close = Math.min(got.close, Math.hypot(q.x - x, q.y - y, q.z - z));
-      was = now; light = p; cuts = v.cuts;
+      was = now; light = p; lamps = on; cuts = v.cuts;
     }
     return null;
   };
@@ -105,6 +109,31 @@ test('nobody you can see is elsewhere, or looking elsewhere, from one frame to t
   expect(got.waits, 'frames of the last picture going dark').toBeGreaterThan(30);
   expect(got.soft, 'the lens opened, and closed').toBeGreaterThan(1.9);
   expect(got.lift, 'the lift\'s light came up, and went').toBeGreaterThan(1);
+});
+
+test('...and when you jump along the floor\'s line, on your feet or at a table, or drag it: the room goes over to that moment, and only the picture cuts', async ({ page }) => {
+  // (the moment you let go, the lamp over you went out and people were there or gone: the lights cut with your hand, not with
+  // the camera, which was still where it had been)
+  await fixed(page);
+  await enter(page, 'onepassword', '&narrate&t=2h');
+  await watcher(page);
+  const watch = (what: string, secs: number) => page.evaluate(([what, secs]) => (window as unknown as Win).__watch(what, secs), [what, secs] as const) as Promise<unknown>;
+  const jump = async (u: number, how: string) => { await (await drag(page, u, u, 1, 0)).up(); await watch(`a jump to ${u * 100}%, ${how}`, 5); };
+  const k = await page.evaluate(async () => { const { __tohn: t, __watch: watch } = window as unknown as Win; await watch('in the hall', 4); return (await watch('in the hall', 60, () => t.floorSpeaking()) as { table: number }).table; });
+  await call(page, 'goTo', k); await watch('over to a table', 6);
+  for (const u of [0.65, 0.3, 0.9]) await jump(u, 'on foot');
+  const line = await drag(page, 0.9, 0.9, 1, 0);
+  for (let u = 0.88; u > 0.2; u -= 0.04) { await line.to(u); await watch(`dragged to ${Math.round(u * 100)}%, on foot`, 0.1); }
+  await line.up(); await watch('let go', 5);
+  const onFoot = await page.evaluate(() => { const w = window as unknown as Win, { came, lamps } = w.__got; w.__got.came = w.__got.lamps = 0; return { came, lamps }; });
+  await call(page, 'sit', k); await watch('sitting down', 5);
+  for (const u of [0.65, 0.3, 0.9]) await jump(u, 'at a table');
+  const got = await page.evaluate(() => (window as unknown as Win).__got);
+  expect(got.jumps).toEqual([]);
+  expect(got.steps, 'the lamps, the lens, the glow').toEqual([]);
+  // and there was something to see
+  expect(onFoot.came, 'people who came or went, in the picture').toBeGreaterThan(40); expect(onFoot.lamps, 'lamps up and down').toBeGreaterThan(6);
+  expect(got.cuts, 'cuts, from a table').toBeGreaterThan(5); expect(got.turned, 'whole turns of heads').toBeGreaterThan(20);
 });
 
 test('a cut waits for the dark: the last picture is what goes dark, and nothing more is drawn till the next one is there', async ({ page }) => {

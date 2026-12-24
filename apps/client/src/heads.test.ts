@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Heads, TURN } from './heads.ts';
+import { Heads, QUICK, TURN } from './heads.ts';
 
 const DEG = 180 / Math.PI;
 /** a head shown what `at` says to look at (deg), frame by frame: how far it is round (deg), and the most it moved in a frame */
@@ -22,6 +22,14 @@ test('a head comes round to whoever speaks, in the time a head takes, and stays 
   assert.ok(half > 0.15 && half < 0.45, `half way after ${half} s`);
   assert.ok(r.most * 60 < 300, `${r.most * 60} degrees a second at the most`);
   assert.ok(Math.max(...r.path) < 50.5, 'and never past them');
+});
+
+test('from over one shoulder to over the other: as fast as a head goes, no faster, and it comes to rest there', () => {
+  for (const fps of [20, 60, 120]) {
+    const r = watch((t) => (t > 0.5 ? 140 : -140), 3, fps), top = QUICK * DEG;
+    assert.ok(r.most * fps < top * 1.001 && r.most * fps > top * 0.9, `${r.most * fps} degrees a second at ${fps} pictures a second`);
+    assert.ok(Math.abs(r.end - TURN * DEG) < 0.5 && Math.max(...r.path) < TURN * DEG + 0.5, `${r.end}, and never past it`);
+  }
 });
 
 test('however short the word that turned it: it sets off again from where it had got to', () => {

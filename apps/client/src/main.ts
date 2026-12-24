@@ -134,7 +134,7 @@ uGlow.value = lite ? 0 : 1;
 /** shallow focus only at the table: film-like close-ups, no cost elsewhere. It comes and goes as a lens is opened and closed
  *  (`shallow`, 0..1), unless the picture cuts: from one frame to the next, everything behind the table went soft as you sat
  *  down at it, and sharp as you got up */
-let shallow = 0, lensCuts = 0;
+let shallow = 0, cutsDrawn = 0;
 function setDof(on: boolean) { dofOn = on; }
 function goLite(on: boolean) {
   if (lite === on) return;
@@ -319,7 +319,7 @@ function seekTo(k: number) {
   for (const u of turns.slice(k, k + 3)) keep.add(u.by);
   const to = turns[k]?.replyTo !== undefined ? turns.find((u) => u.id === turns[k].replyTo)?.by : undefined;
   if (to) keep.add(to);
-  stage.cutting();
+  stage.instantUntil = clock + 1.2;                       // (whoever says it is simply there)
   stage.reset(sp, keep);
   audience.playhead(k);
   director.seek(k, clock);
@@ -397,7 +397,7 @@ function floorSeek(k: number) {
   const t = c.comments[k].at;
   floorShow(t, true);
   seatLead = t;
-  stage.cutting();                                       // (whoever says it is simply there)
+  stage.instantUntil = clock + 1.2;                       // (whoever says it is simply there)
   if (mode === 'table') { director.seek(seatIndex(k), clock); return; }
   floorVoice.start(builtFloor, c, spots, k);
   // the caption at once (its words were fetched while the finger rested): the voice follows a moment later
@@ -640,21 +640,19 @@ function midComment(i: number) {
   const p = director.position();
   return !!p && director.spot?.table.turns[p.k]?.by === crowd.people[i].name;
 }
-/** is crowd person i acting in the very place the audience has them (a)? Then its copy of them takes over, and nobody sees it */
-const inPlace = (i: number, a: number) => { const p = crowd.people[i].pose.pos, at = hallAudience.places[a]; return Math.hypot(at.x - p.x, at.z - p.z) < 0.35; };
 /** (FLOOR_TIMELINE) Nobody stands at a table who isn't in the room at the floor's moment: an actor whose hour is up (a
- *  speaker lingering at a front, someone in a chair at your table) becomes their place in the audience again, fading
- *  out where they stood. What the room shows is the moment's, whoever happens to be acting. */
+ *  speaker lingering at a front, someone in a chair at your table) fades out where they are. What the room shows is the
+ *  moment's, whoever happens to be acting. */
 function floorActors() {
   for (let i = 0; i < crowd.people.length; i++) {
     const p = crowd.people[i];
     if (p.hidden) continue;
     const a = hallStage.ix.get(p.name);
-    if (a === undefined || floorMode.here(a) || midComment(i)) continue;
-    // (in their own chair, their place is where the actor sat, and fades out there; brought from elsewhere, the actor does)
-    const there = inPlace(i, a);
-    room.leave(i); hallStage.free(i); crowd.hide(i, !there);
-    hallAudience.vanish(a, clock, there);
+    // (only just come over: once they've finished fading from where they were)
+    if (a === undefined || floorMode.here(a) || midComment(i) || hallAudience.visible(a, clock)) continue;
+    // (as they are: handed to the crowd's copy of them to fade, they had their hands down and their head round in one frame)
+    room.leave(i); hallStage.free(i); crowd.hide(i, true);
+    hallAudience.vanish(a);
     for (const sp of spots) { const k = sp.seats.findIndex((st) => st.name === p.name); if (k >= 0) sp.seats.splice(k, 1); }
   }
 }
@@ -690,8 +688,11 @@ function floorMap() {
 function seatActors(s: TableSpot) {
   for (const st of floorMode.plan?.tables[s.index]?.seats ?? []) {
     if (st.who < 0 || !floorMode.here(st.who)) continue;
-    const name = floorMode.plan!.people[st.who].name;
-    if (crowd.index(name) < 0) hallStage.seat(name, s);
+    const name = floorMode.plan!.people[st.who].name, i = crowd.index(name), over = i >= 0 && room.bound(i) !== s;
+    // (still over at another table, where they'd been called to say something, or on their way back from it: gone from
+    // there, and in it. You had an empty chair in front of you for as long as it took them to cross the hall)
+    if (over) { room.leave(i); crowd.hide(i, true); }
+    if (over || i < 0) hallStage.seat(name, s, over);
   }
 }
 /** Seated in a building: the floor keeps the director's time (your table's comment being said, gliding toward its
@@ -1938,7 +1939,6 @@ function frame(dt: number, draw = true) {
       }
     }
   }
-  if (building) costed('tables', () => floorMode.frame(clock, dt, mode === 'table' && director.spot ? director.spot.index : floorVoice.current()?.spot.index ?? only?.table ?? -1, clock - floorJumpAt < 0.1, mode === 'floor' && !follow ? lastNear?.index ?? -1 : -1));
   // on foot beside a table: offer to sit down there
   if (mode === 'floor' && walk.enabled) {
     const here = nearTable();
@@ -1961,6 +1961,10 @@ function frame(dt: number, draw = true) {
   neonTick(clock);
   if ((mode === 'floor' || mode === 'table') && !building && ++lampTick % 4 === 0) lampMoods(dt * 4);
   director.update(clock, dt); rig.settle(clock); pauseSays();
+  // (a cut is a picture made anew: nothing in it is still on its way, no lamp half up and nobody half there; and nothing
+  // but a cut may have it so. A jump along the line had the lamp over you out, and people gone, before the camera had left)
+  const cut = rig.cuts !== cutsDrawn; cutsDrawn = rig.cuts;
+  if (building) costed('tables', () => floorMode.frame(clock, dt, mode === 'table' && director.spot ? director.spot.index : floorVoice.current()?.spot.index ?? only?.table ?? -1, cut, mode === 'floor' && !follow ? lastNear?.index ?? -1 : -1));
   if (line) lineFrame(dt);
   if (building) {
     costed('actors', floorActors);
@@ -1973,6 +1977,7 @@ function frame(dt: number, draw = true) {
       else if (mode === 'table') seatedFrame();
     }
   }
+  if (cut) { crowd.whole(); audience.whole(clock); }
   crowd.update(dt);
   if (room.stage && (interior.group.visible || building)) {
     stage.tidy(audio.now());
@@ -1986,7 +1991,7 @@ function frame(dt: number, draw = true) {
   ui.update();
   // (a machine that can't keep up loses the glow and the soft focus as a lamp is turned down: gone in one frame, the picture blinked)
   const by = dt / 0.7, open = dofOn && !lite;
-  shallow = rig.cuts !== lensCuts ? +open : clamp(shallow + (open ? by : -by)); lensCuts = rig.cuts;
+  shallow = cut ? +open : clamp(shallow + (open ? by : -by));
   uGlow.value = clamp(uGlow.value + (lite ? -by : by)); bloomed.strength.value = 0.62 * uGlow.value;
   if (shallow) {
     // the more of the room is in the picture, the deeper the focus: a face alone for a close-up, everyone at the table for
@@ -2184,7 +2189,7 @@ if (recording) {
       const out: { name: string; as: string; x: number; y: number; z: number; way: number; see: number; in: boolean }[] = [], h = new THREE.Vector3(), q = { x: 0, y: 0, r: 0 };
       const add = (name: string, as: string, way: number, see: number) => { if (see <= 0) return; const { x, y, z } = h; out.push({ name, as, x, y, z, way, see, in: onScreen(h, q) && Math.abs(q.x - innerWidth / 2) < innerWidth / 2 + q.r && Math.abs(q.y - innerHeight / 2) < innerHeight / 2 + q.r }); };
       crowd.people.forEach((p, i) => { crowd.headPos(i, h); add(p.name, 'actor', crowd.headWay(i).way, crowd.visible(i)); });
-      audience.places.forEach((p, i) => { audience.headAt(i, h); h.y += roomY; add(audience.names[i], 'crowd', p.facing + audience.headTurn(i, clock).yaw, audience.visible(i, clock)); });
+      audience.places.forEach((p, i) => { audience.headAt(i, h); h.y += roomY; add(audience.names[i], 'crowd', p.facing + audience.headDrawn(i), audience.visible(i, clock)); });
       return out;
     },
     /** whose voice is heard now, in which comment, whose mouth is saying it (nobody's, if they aren't there), and how much of the line is left (s) */
@@ -2197,7 +2202,12 @@ if (recording) {
     /** (CROWD_V2) what the audience's shaders are told: where heads turn, the last reaction (x, z, start, kind) */
     audienceState: () => ({ focus: audience.voice.at.toArray(), focusAt: audience.voice.since, react: audience.u.react.value.toArray(), at: audience.u.at.value }),
     /** debug: the lens anywhere (room space: y from the floor), looking at a point, with a field of view */
-    lens: (x: number, y: number, z: number, tx: number, ty: number, tz: number, fov = 50) => { rig.fovTarget = fov; rig.cut(new THREE.Vector3(x, roomY + y, z), new THREE.Vector3(tx, roomY + ty, tz), 0); },
+    lens: (x: number, y: number, z: number, tx: number, ty: number, tz: number, fov = 50) => {
+      const p = new THREE.Vector3(x, roomY + y, z), at = new THREE.Vector3(tx, roomY + ty, tz);
+      rig.fovTarget = fov;
+      // (held there, asked every frame: one cut, not one a frame)
+      if (rig.pos.equals(p) && rig.target.equals(at)) rig.drop(); else rig.cut(p, at, 0);
+    },
     /** a plan of the room from above (for checks): tables, the people at them, the audience on the ground, the lens */
     plan: () => ({ R, tables: spots.filter((s) => !s.bar).map((s) => [+s.pos.x.toFixed(2), +s.pos.z.toFixed(2), +s.radius.toFixed(2)]),
       crowd: crowd.people.map((p, i) => [+(p.pose.pos.x + (p.shove?.x ?? 0)).toFixed(2), +(p.pose.pos.z + (p.shove?.z ?? 0)).toFixed(2), p.pose.seated ? 1 : 0, crowd.isWalking(i) ? 1 : 0, p.hidden ? 1 : 0, +(crowd.extent(i)?.body ?? 0.2).toFixed(2)]),

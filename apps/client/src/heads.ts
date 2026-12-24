@@ -11,6 +11,8 @@ export const TURN = 1.05;
 const BEHIND = 2.5;
 /** how quickly a head comes round (1/s, a spring's: nine tenths of the way in four of these), and the eyes, well ahead of it */
 const HEAD = 6.5, EYES = 25;
+/** and no faster than this, however far it has to go (rad/s): from over one shoulder to over the other, a spring whips it */
+export const QUICK = 4.5;
 
 export class Heads {
   /** four numbers each, as the shader reads them: how far round it's turned (rad, from the way they face), how far down, and
@@ -45,10 +47,13 @@ export class Heads {
   }
   /** (a critically damped spring, as it is `dt` later exactly: any step will do) */
   private ease(o: number, k: number, to: number, w: number, dt: number, e: number) {
-    const x = this.at[o] - to, c = this.v[k] + w * x;
-    this.at[o] = to + (x + c * dt) * e;
-    this.v[k] = (this.v[k] - c * w * dt) * e;
+    const x = this.at[o] - to, c = this.v[k] + w * x, most = QUICK * dt;
+    this.at[o] += Math.max(-most, Math.min(most, (x + c * dt) * e - x));
+    this.v[k] = Math.max(-QUICK, Math.min(QUICK, (this.v[k] - c * w * dt) * e));
   }
+
+  /** nobody has looked after person i's head for a while: they weren't in the picture */
+  behind(i: number, now: number) { return now - this.when[i] > 0.2; }
 
   /** Person i's head is like this now, and still: they were acting, and are one of the crowd again. */
   set(i: number, yaw: number, down: number, now: number) {

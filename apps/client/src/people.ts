@@ -7,6 +7,7 @@ import { attribute, int, ivec2, textureLoad, texture, float, vec3 } from 'three/
 import { hash32 } from './util.ts';
 import { R, ROOM } from './world.ts';
 import { bodyGeo, headGeo, hairGeo, shadeGeo, bodyMaterial, headMaterial, hairMaterial, shadeMaterial, lookOf, writeLook, LOOK, type Look, type N, type Person as Drawn } from './figure.ts';
+import { QUICK } from './heads.ts';
 import { BONES, BONE, SEAT_LIFT, paceOf, restInto, restsOf, shifted, solve, stance } from './pose.ts';
 export { lookOf, type Look } from './figure.ts';
 /** how much of a smile someone has when nothing's going on (audience.ts says the same in the shader) */
@@ -40,6 +41,9 @@ const EASE = {
 } as const satisfies Record<string, readonly [rate: number, weight: 0 | 1]>;
 type Field = keyof typeof EASE;
 const FIELDS = Object.keys(EASE) as Field[], NF = FIELDS.length, RATE = FIELDS.map((f) => EASE[f][0] as number), HEAVY = FIELDS.map((f) => EASE[f][1] === 1), STAND_F = FIELDS.indexOf('stand');
+/** how fast each may go, at the most (per second): a head, and slower than that the shoulders. Asked to look over their
+ *  other shoulder, somebody whipped round at 700 degrees a second. (The rest: as fast as it likes) */
+const TOP = FIELDS.map((f) => (f === 'yaw' ? QUICK : f === 'turn' ? QUICK * 0.67 : 1e9));
 /** Live expression of one person. The numbers live in one typed array (a plain object's fractions get re-boxed on every
  *  write in V8, which made garbage every frame), with names on them. */
 export type Expr = { [K in Field]: number } & { readonly v: Float64Array };
@@ -269,6 +273,8 @@ export class Crowd {
   }
   /** ...where they'd be seen to appear: not all at once */
   fadeIn(i: number, from = 0) { this.people[i].see = from; this.fading.add(i); }
+  /** Nobody is half way: whoever was coming is here, and whoever was going has gone (the picture cuts). */
+  whole() { for (const i of this.fading) { const p = this.people[i]; p.see = p.hidden ? 0 : 1; } this.fading.clear(); }
   /** Person i leaves the room for their place in the audience (not drawn, or with `fade`, not for long; their slot is
    *  kept). */
   hide(i: number, fade = false) {
@@ -695,8 +701,8 @@ export class Crowd {
         const x = e[k] - t[k];
         if (!HEAVY[k]) { e[k] = t[k] + x * DECAY[k]; continue; }
         // a spring, exactly damped: it speeds up, slows down, never overshoots (sitting down is slower than getting up)
-        const down = k === STAND_F && x > 0, w = down ? 4.2 : RATE[k], z = down ? sit : DECAY[k], c = sp[k] + w * x;
-        e[k] = t[k] + (x + c * dt) * z; sp[k] = (sp[k] - c * w * dt) * z;
+        const down = k === STAND_F && x > 0, w = down ? 4.2 : RATE[k], z = down ? sit : DECAY[k], c = sp[k] + w * x, top = TOP[k], most = top * dt;
+        e[k] += Math.max(-most, Math.min(most, (x + c * dt) * z - x)); sp[k] = Math.max(-top, Math.min(top, (sp[k] - c * w * dt) * z));
       }
       if (!p.walk && p.gait[1] > 0) p.gait[1] = p.gait[1] < 0.004 ? 0 : p.gait[1] * stop;   // the last step closes up
       if (p.expr.lean > 0.02 && !p.walk) this.roomToLean(i);
