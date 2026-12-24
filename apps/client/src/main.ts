@@ -2238,6 +2238,9 @@ if (recording) {
     pacer.building = true;
     warmShaders().finally(() => { pacer.building = false; });
   });
+  // (a browser wakes its sound engine when the first one's made: 600 ms on a cold Mac, and the knock took that long to be
+  // answered. So one is made and thrown away while the door is still shut; the next takes 2)
+  if (!touch) there.then(() => { if (!audio.live) new AudioContext().close(); }).catch(() => { /* none to wake */ });
   ui.splash(() => audio.ensure(), there, () => {
     arrive();
     if (linked && sync.head?.tower.includes(linked)) { deepLinked = true; after(1.2, () => enterFloor(linked)); }

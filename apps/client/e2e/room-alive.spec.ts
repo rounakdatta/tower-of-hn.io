@@ -17,8 +17,9 @@ const press = (page: Page, x: number, y: number) => (test.info().project.use.has
 test('in the page\'s own time: the tower, the hall and a table are there on the screen, and nothing is built once the door is open', async ({ page }) => {
   await page.setViewportSize({ width: 480, height: 270 });  // (a renderer with no GPU, in real time)
   await page.addInitScript(() => {
-    const w = window as unknown as Window & { __built: number[]; __late: number }, P = WebGL2RenderingContext.prototype, link = P.linkProgram, raf = w.requestAnimationFrame.bind(window);
-    w.__built = []; w.__late = 0;
+    const w = window as unknown as Window & { __built: number[]; __late: number; __engines: number; AudioContext: typeof AudioContext }, P = WebGL2RenderingContext.prototype, link = P.linkProgram, raf = w.requestAnimationFrame.bind(window), Engine = w.AudioContext;
+    w.__built = []; w.__late = 0; w.__engines = 0;
+    w.AudioContext = class extends Engine { constructor(...a: ConstructorParameters<typeof AudioContext>) { super(...a); w.__engines++; } };
     P.linkProgram = function (p) { w.__built.push(performance.now()); return link.call(this, p); };
     w.requestAnimationFrame = (f) => raf((t) => { if (w.__late) setTimeout(() => raf(f), w.__late); else f(t); });
   });
@@ -36,7 +37,10 @@ test('in the page\'s own time: the tower, the hall and a table are there on the 
     if (indoors) expect(l.warm, `${what}: the room itself, in lamplight (the night outside is a picture too)`).toBeGreaterThan(0.1);
   };
   await seen('the tower, behind the door');
+  // (the first sound engine takes a browser up to 600 ms, and the knock waited for it: it's had one by now. Not on a phone)
+  expect(await page.evaluate(() => [(window as unknown as { __engines: number }).__engines, matchMedia('(hover: none)').matches]), 'sound engines before the knock').toEqual([test.info().project.use.hasTouch ? 0 : 1, !!test.info().project.use.hasTouch]);
   await page.click('#enter'); await page.waitForTimeout(3000);
+  expect((await dbg('mix') as { ctx: string }).ctx, 'and the one it plays on').toBe('running');
   await seen('the tower');
   await dbg('enter', 0);
   await mode('floor'); await expect(page.locator('body')).toHaveClass(/floorline/, { timeout: 60_000 });
