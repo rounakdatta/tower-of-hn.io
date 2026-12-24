@@ -651,7 +651,8 @@ test('the camera turns the way a head does, never round in a frame or two nor by
     return got.cuts;
   };
   const sat = async (what: string, k: number, go: () => Promise<unknown>) => {
-    const { cam } = await call<{ cam: number[] }>(page, 'floorView'), far = Math.hypot(cam[0] - tables[k].x, cam[1] - tables[k].z) > 4.5;
+    // (as the director has it: from the lens to the floor under the table)
+    const { cam } = await call<{ cam: number[] }>(page, 'scene'), { roomY } = await call<{ roomY: number }>(page, 'towerDebug'), far = Math.hypot(cam[0] - tables[k].x, cam[1] - roomY, cam[2] - tables[k].z) > 4.5;
     await go();
     const [cut] = await watch(what, 2.4);
     if (far) { expect(cut, `${what}, from across the hall: cut, when it's dark`).toBeGreaterThan(0.25); expect(cut).toBeLessThan(0.4); } else expect(cut, `${what}, from beside it: no cut`).toBeUndefined();
@@ -670,6 +671,83 @@ test('the camera turns the way a head does, never round in a frame or two nor by
   for (const m of moves) { expect(m.fastest, `${m.what}: degrees a second`).toBeLessThan(240); expect(m.boards, `${m.what}: frames of bare boards`).toBe(0); }
 });
 
+test('...and the way round it sets off is the way it goes, though somebody comes to stand where you\'re about to come down', async ({ page }) => {
+  await enter(page, 'onepassword', '&narrate&t=3h');
+  const flights = await page.evaluate(async () => {
+    const t = (window as unknown as { __tohn: T }).__tohn, c = t.crowd as any, out: { off: number; fastest: number; moved: number; turned: number }[] = [];
+    const step = async (n: number) => { for (let i = 0; i < n; i++) { t.frame(1 / 30, false); if (i % 10 === 9) await new Promise((r) => setTimeout(r, 4)); } };
+    const over = async (k: number) => { t.goTo(k); await step(130); return t.where() as { x: number; z: number; yaw: number }; };
+    const apart = (a: number[], b: number[]) => Math.acos(Math.min(1, a[0] * b[0] + a[1] * b[1] + a[2] * b[2])) * 180 / Math.PI;
+    const tables = t.tables() as { k: number; x: number; z: number }[], from = tables[14], to = tables.map((q) => ({ k: q.k, d: Math.hypot(q.x - from.x, q.z - from.z) })).filter((q) => q.d > 16).sort((a, b) => a.d - b.d)[0].k;
+    await over(14); const there = await over(to);
+    // facing away from it, a little to either side of straight away; and somebody a little to either side of the place you'd come down to
+    for (const off of [-8, -3, 3, 8]) for (const side of [-1, 1]) {
+      await over(14);
+      const w = t.where(), a = there.yaw + Math.PI + off * Math.PI / 180; t.lookAt(w.x + Math.sin(a), w.z + Math.cos(a), 0); await step(2);
+      t.goTo(to);
+      let was = t.floorView().dir as number[], fastest = 0, turned = 0;
+      for (let n = 0; n < 90; n++) {
+        if (n === 24) c.people[t.people().find((p: { walking: boolean }) => !p.walking).i].pose.pos.set(there.x + Math.cos(there.yaw) * 0.25 * side, t.towerDebug().roomY, there.z - Math.sin(there.yaw) * 0.25 * side);
+        await step(1); const d = t.floorView().dir as number[], by = apart(was, d); fastest = Math.max(fastest, by * 30); turned += by; was = d;
+      }
+      const end = t.where(); out.push({ off, fastest, turned, moved: Math.hypot(end.x - there.x, end.z - there.z) });
+    }
+    return out;
+  });
+  expect(flights.filter((f) => f.moved > 0.15).length, 'came down beside them').toBeGreaterThan(5);
+  // (the place itself moves as you come down to it, which is a little more to turn: the other way round in one frame was thousands)
+  for (const f of flights) { expect(f.turned, 'degrees it turned').toBeGreaterThan(120); expect(f.fastest, `facing ${f.off} degrees off straight away: degrees a second`).toBeLessThan(500); }
+});
+
+test('on foot too: over to a table behind you, the view gets up to speed and down again, and you get there looking at it; unless you\'re looking at something else, with a finger on it', async ({ page }) => {
+  await enter(page, 'onepassword', '&narrate&t=3h');
+  /** beside table k, looking straight away from the next one a few steps off: which that is */
+  const beside = (k: number) => page.evaluate(async (k) => {
+    const t = (window as unknown as { __tohn: T }).__tohn, step = async (n: number) => { for (let i = 0; i < n; i++) { t.frame(1 / 30, false); if (i % 10 === 9) await new Promise((r) => setTimeout(r, 4)); } };
+    t.goTo(k); await step(150);
+    const w = t.where(), to = (t.tables() as { k: number; x: number; z: number }[]).map((q) => ({ ...q, d: Math.hypot(q.x - w.x, q.z - w.z) })).filter((q) => q.k !== k && q.d > 4 && q.d < 8).sort((a, b) => a.d - b.d)[0];
+    if (!to) return null;
+    t.lookAt(2 * w.x - to.x, 2 * w.z - to.z, 0); await step(20);
+    return to;
+  }, k);
+  const strolls: { fastest: number; jolt: number; turned: number; left: number }[] = [];
+  for (const k of [9, 14, 27, 2, 5]) {
+    const to = await beside(k);
+    if (!to) continue;
+    strolls.push(await page.evaluate(async (to) => {
+      const t = (window as unknown as { __tohn: T }).__tohn, DEG = 180 / Math.PI, short = (a: number) => Math.atan2(Math.sin(a), Math.cos(a)), yaw = () => { const d = t.floorView().dir; return Math.atan2(d[0], d[2]); };
+      let was = yaw(), speed = 0, fastest = 0, jolt = 0, turned = 0, left = NaN;
+      t.goTo(to.k);
+      for (let n = 0; n < 300 && Number.isNaN(left); n++) {
+        t.frame(1 / 30, false); if (n % 10 === 9) await new Promise((r) => setTimeout(r, 4));
+        const now = yaw(), v = short(now - was) * DEG * 30; fastest = Math.max(fastest, Math.abs(v)); jolt = Math.max(jolt, Math.abs(v - speed)); turned += Math.abs(v) / 30; speed = v; was = now;
+        const w = t.where(); if (n > 30 && !w.walking) left = Math.abs(short(Math.atan2(to.x - w.x, to.z - w.z) - now)) * DEG;
+      }
+      return { fastest, jolt, turned, left };
+    }, to));
+  }
+  expect(strolls.length, 'tables gone over to on foot').toBeGreaterThan(2);
+  for (const s of strolls) {
+    expect(s.turned, 'degrees it turned').toBeGreaterThan(90);
+    expect(s.fastest, 'degrees a second').toBeLessThan(200); expect(s.jolt, '...and what it gained or lost of that in a thirtieth of a second').toBeLessThan(40);
+    expect(s.left, 'degrees from facing the table as you stop').toBeLessThan(30);
+  }
+  // a finger on the view, looking another way as you get there
+  const to = (await beside(14))!, vp = page.viewportSize()!, x = vp.width * 0.75, y = vp.height * 0.5, touch = !!test.info().project.use.hasTouch;
+  const cdp = touch ? await page.context().newCDPSession(page) : null, at = (type: string, x?: number) => cdp!.send('Input.dispatchTouchEvent', { type, touchPoints: x === undefined ? [] : [{ x, y, id: 1 }] } as never);
+  await call(page, 'goTo', to.k); await step(page, 60);
+  if (touch) { await at('touchStart', x); await at('touchMove', x - 20); await at('touchMove', x - vp.width * 0.5); } else { await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x - 20, y); await page.mouse.move(x - vp.width * 0.5, y); }
+  const look = async () => { const d = (await call<{ dir: number[] }>(page, 'floorView')).dir; return Math.atan2(d[0], d[2]); };
+  // (a finger's moves reach the page with its next frames)
+  await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+  await step(page, 1); const held = await look();
+  await until(page, 'there', (t) => !t.where().walking, null, 20); await step(page, 60);
+  expect(await look(), 'looking where the finger has the view').toBeCloseTo(held, 2);
+  if (touch) await at('touchEnd'); else await page.mouse.up();
+  await step(page, 60);
+  expect(await look(), 'and left it').toBeCloseTo(held, 2);
+});
+
 test('up from a table, you see the face of whoever you were listening to', async ({ page }) => {
   await enter(page, 'onepassword', '&narrate&t=3h');
   const seen = await page.evaluate(async () => {
@@ -678,7 +756,7 @@ test('up from a table, you see the face of whoever you were listening to', async
     for (const k of [0, 1, 2, 4, 9, 14]) {
       t.sit(k);
       for (let n = 0, on = 0; n < 900 && on < 75; n++) { t.frame(1 / 30, false); on = t.saying()?.mouth ? on + 1 : 0; if (n % 4 === 0) await new Promise((r) => setTimeout(r, 10)); }
-      const who = t.saying()?.mouth, people = (t.crowd as any).people, i = people.findIndex((p: { name: string }) => p.name === who);
+      const who = t.saying()?.mouth, crowd = t.crowd as any, i = crowd.index(who);
       t.standUp(); let lamp = 9;
       for (let n = 0; n < 60; n++) {
         t.frame(1 / 30, false); if (n % 10 === 9) await new Promise((r) => setTimeout(r, 4));
@@ -686,7 +764,7 @@ test('up from a table, you see the face of whoever you were listening to', async
       }
       const h = t.heads().find((h: { name: string }) => h.name === who), c = t.scene().cam;
       if (i < 0 || !h) continue;
-      const d = people[i].pose.facing - Math.atan2(c[0] - h.x, c[2] - h.z), at = t.project(h.x, h.y - y, h.z);
+      const d = crowd.people[i].pose.facing - Math.atan2(c[0] - h.x, c[2] - h.z), at = t.project(h.x, h.y - y, h.z);
       out.push({ who, lamp, off: Math.abs(Math.atan2(Math.sin(d), Math.cos(d))) * 180 / Math.PI, inside: !!at && at.x > 0 && at.x < innerWidth && at.y > 0 && at.y < innerHeight });
     }
     return out;
@@ -870,16 +948,21 @@ test('somebody stepping out of the crowd to say something, or back into it, fade
     const feet = await watch(75, 'on foot');
     // ...and from one end of the hall: whoever comes in, with the word at once; and people called to a table at the other
     // end, or given the word in their own chair there
-    const R = t.floor().R as number, end = () => t.lens(0, 3, R - 2, 0, 1, -R, 60), across = await watch(75, 'across the hall', end, end), off = (p: { x: number; z: number }) => Math.hypot(p.x, p.z - (R - 2)), far = { called: 0, seated: 0, came: 0, went: 0 };
+    const R = t.floor().R as number, end = () => t.lens(0, 3, R - 2, 0, 1, -R, 60), across = await watch(75, 'across the hall', end, end), off = (p: { x: number; z: number }) => Math.hypot(p.x, p.z - (R - 2)), far = { called: 0, again: 0, seated: 0, came: 0, went: 0 };
     for (const p of t.shown() as Seen[]) {
       if (far.called + far.seated >= 8) break;
       end(); t.frame(1 / 30, false);
       const own = t.floorPlace(p.name), chair = far.seated < far.called, tables = t.tables() as { x: number; z: number }[];
       if (!own?.here || off(own) < 18 || !inView(own) || (chair && !own.seated)) continue;
-      const k = chair ? own.home : tables.findIndex((q, j) => j !== own.home && off(q) > 18 && inView(q) && Math.hypot(q.x - own.x, q.z - own.z) > 5);
+      const another = (from: { x: number; z: number }) => tables.findIndex((q, j) => j !== own.home && off(q) > 18 && inView(q) && Math.hypot(q.x - from.x, q.z - from.z) > 5);
       let answer = '';
-      const { came, went } = await watch(1, `${p.name}, ${off(own).toFixed(0)} m away`, () => { answer = t.callOver(p.name, k); }, undefined, p.name);
-      if (answer === 'here') { far[chair ? 'seated' : 'called']++; if (!chair) { far.came += came; far.went += went; } }
+      const to = async (k: number) => { const seen = await watch(1, `${p.name}, ${off(own).toFixed(0)} m away`, () => { answer = t.callOver(p.name, k); }, undefined, p.name); if (answer === 'here' && !chair) { far.came += seen.came; far.went += seen.went; } };
+      const k = chair ? own.home : another(own); await to(k);
+      if (answer !== 'here') continue;
+      far[chair ? 'seated' : 'called']++;
+      // (and from there, where they're one of the people acting now, to a third)
+      const on = chair ? -1 : another(tables[k]);
+      if (on >= 0) { await to(on); if (answer === 'here') far.again++; }
     }
     // ...and up and away, straight from a table somebody has come over to
     const over = (k: number) => (t.people() as { name: string; x: number; z: number }[]).some((p) => { const own = t.floorPlace(p.name); return Math.hypot(own.x - p.x, own.z - p.z) > 0.35 && Math.hypot(p.x - t.tables()[k].x, p.z - t.tables()[k].z) < 2.6 && inView(p); });
@@ -892,6 +975,7 @@ test('somebody stepping out of the crowd to say something, or back into it, fade
   expect(feet.came + across.came, 'came over, or in, where you could see it').toBeGreaterThan(test.info().project.use.hasTouch ? 2 : 8);   // (a phone's picture is a third as wide)
   expect(feet.went + across.went, 'and went').toBeGreaterThan(2);
   expect(far.called, 'called over from far off').toBeGreaterThan(2);
+  expect(far.again, 'and on to a third table').toBeGreaterThan(test.info().project.use.hasTouch ? 0 : 2);
   expect(far.seated, 'given the word where they sat, far off').toBeGreaterThan(2);
   expect(Math.min(far.came, far.went), 'and they were seen to go, and to be there').toBeGreaterThan(2);
   expect(left.went, 'were there as you left').toBeGreaterThan(0);

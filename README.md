@@ -87,7 +87,7 @@ The voice and the tags drive the performance, and nothing is canned:
 - **Comebacks.** Someone hitting back at whoever challenged them (the tagger reads each reply against what it answers, and knows a reply back in a back-and-forth) leans in with narrowed eyes and a half smile, points, and comes in fast; if it really stings they stand. The one it's aimed at looks stung, the rest of the table goes "oooh".
 - **Voices.** Heated and excited lines carry, sad and tender ones sit back (within ±2.5 dB).
 - **Timing.** Heated replies cut in over the last word, a joke gets room for its laugh, an answer to a question comes quickly, and a change of subject takes a breath.
-- **The camera.** A small virtual cinematographer models everyone as capsules and won't shoot through a head. It keeps faces visible and changes angle and size on long comments. Its shots:
+- **The camera.** A small virtual cinematographer models everyone as capsules and won't shoot through a head. It keeps faces visible and changes angle and size on long comments. Between them, and on your own feet, it turns as a head does: up to speed and down again, the short way round, never by way of the floor. Its shots:
   - a rise shot, then a hero angle looking up at the one standing, over the shoulder of the one being told off
   - a reverse looking down at them
   - reaction cutaways to whoever is being answered

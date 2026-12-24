@@ -151,6 +151,7 @@ export class Director {
     for (const s of this.sched) { try { s.src.stop(); } catch { /* already done */ } }
     this.sched = []; this.current = null; this.playing = false;
     this.glances = []; this.events = [];
+    this.rig.drop();                                     // (a cut that was waiting for the dark: the camera is someone else's)
     // only this table's people: the other tables in earshot are acting for themselves now
     this.crowd.settle(this.spot ? this.spot.seats.map((s) => this.ix(s.name)).filter((i) => i >= 0 && !easing.includes(i)) : []);
     this.perf?.reset();

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DIVE, ride, turned, WHIP, type P3 } from './gaze.ts';
+import { DIVE, ride, turned, WHIP, type P3, type Way } from './gaze.ts';
 
 const DEG = 180 / Math.PI, ease = (k: number) => k * k * k * (k * (k * 6 - 15) + 10);
 const lerp = (a: P3, b: P3) => (e: number) => ({ x: a.x + (b.x - a.x) * e, y: a.y + (b.y - a.y) * e, z: a.z + (b.z - a.z) * e });
@@ -35,6 +35,23 @@ test('it goes the short way round, whichever side that is', () => {
   // looking a little left of behind, then a little right of it: through behind, not all the way round by the front
   const o = v(0, 1.7, 0), l = v(-1, 1.7, -4), r = v(1, 1.7, -4);
   for (const [a, b] of [[l, r], [r, l]]) for (let e = 0; e <= 1; e += 0.1) assert.ok(turned(e, o, a, o, b, o, true, v(0, 0, 0)).z < -3.9, `${e.toFixed(1)} of the way`);
+});
+
+test('the way round it sets off is the way it goes, though where it ends moves a little meanwhile and makes the other way the shorter', () => {
+  // from facing away from a table to standing at it: just under half a turn; and half way there somebody's in the place
+  const o = v(0, 1.7, 0), l = v(0, 1.7, -3), table = v(0, 1.3, 4);
+  for (const on of [false, true]) for (const side of [-0.1, 0.1]) {
+    const way: Way = {}; let was = NaN, most = 0, t = l, end = o;
+    for (let k = 0; k <= 30; k++) {
+      const e = ease(k / 30); end = v(side - 2 * side * e, 1.7, 2.2);
+      const p = lerp(o, end)(e); t = turned(e, o, l, end, table, p, on, v(0, 0, 0), way);
+      const yaw = Math.atan2(t.x - p.x, t.z - p.z);
+      if (k) most = Math.max(most, Math.abs(Math.atan2(Math.sin(yaw - was), Math.cos(yaw - was))) * DEG);
+      was = yaw;
+    }
+    assert.ok(most < 15, `${most.toFixed(0)} degrees in a thirtieth of the way`);
+    near(t, table, 'and it ends on the table');
+  }
 });
 
 test('low down it keeps its eyes up; high over the hall it looks down at the tables, never straight down', () => {

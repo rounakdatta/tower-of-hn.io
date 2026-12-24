@@ -27,13 +27,19 @@ export function ride(place: (k: number) => { p: P3; t: P3 }, dur: number, n = 40
   return { swing: (most * n) / dur, dive: ends - low };
 }
 
+/** how far round a turn goes in all (radians), kept from one frame of it to the next */
+export interface Way { by?: number }
+
 /** The point to look at from `at`, `e` of the way through a turn that starts at p0 looking at t0, and ends at p1 looking at
  *  t1 (exactly, both). `on` it: the turn is to where t1 is from `at`, so it's in the picture well before the camera gets to
- *  p1 (but a camera on its way over t1 would be spun round by that: then it's to where t1 will be). */
-export function turned<T extends P3>(e: number, p0: P3, t0: P3, p1: P3, t1: P3, at: P3, on: boolean, out: T): T {
+ *  p1 (but a camera on its way over t1 would be spun round by that: then it's to where t1 will be). The way round it set off
+ *  is the way it goes: p1 moves a little meanwhile (somebody's standing where you come down), and what was just under half a
+ *  turn to the left is then just under half a turn to the right, which was the picture round in one frame. */
+export function turned<T extends P3>(e: number, p0: P3, t0: P3, p1: P3, t1: P3, at: P3, on: boolean, out: T, way: Way = {}): T {
   const a = gaze(p0, t0), z = gaze(p1, t1), b = on ? gaze(at, t1) : z, level = a.pitch + (b.pitch - a.pitch) * e;
   const over = at.y - (t0.y + (t1.y - t0.y) * e), down = Math.min(level, -Math.atan2(over, AHEAD)), k = Math.sin(Math.PI * e) ** 2;
-  const pitch = level + (down - level) * k, yaw = a.yaw + (short(z.yaw - a.yaw) + short(b.yaw - z.yaw)) * e, far = a.far + (b.far - a.far) * e, h = Math.cos(pitch) * far;
+  const round = short(z.yaw - a.yaw) + short(b.yaw - z.yaw), by = way.by = way.by === undefined ? round : way.by + short(round - way.by);
+  const pitch = level + (down - level) * k, yaw = a.yaw + by * e, far = a.far + (b.far - a.far) * e, h = Math.cos(pitch) * far;
   out.x = at.x + Math.sin(yaw) * h; out.y = at.y + Math.sin(pitch) * far; out.z = at.z + Math.cos(yaw) * h;
   return out;
 }

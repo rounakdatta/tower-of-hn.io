@@ -1,7 +1,7 @@
 // The camera rig: film cuts, smooth glides, and a slow drift so no shot is ever dead still.
 import * as THREE from 'three/webgpu';
 import { easeCalm } from './util.ts';
-import { DIVE, ride, turned, WHIP } from './gaze.ts';
+import { DIVE, ride, turned, WHIP, type Way } from './gaze.ts';
 
 export class Rig {
   pos = new THREE.Vector3();
@@ -74,13 +74,15 @@ export class Rig {
   /** How the move just begun takes the camera's gaze from its first thing to its last (gaze.ts): it slides there, unless that
    *  would whip the picture round or dive at the floor. Then it turns: on to it, if that's as smooth, or to where it will be. */
   private gaze: 'slide' | 'on' | 'turn' = 'slide';
+  private way: Way = {};
   private aim(dur: number) {
     const p = new THREE.Vector3(), t = new THREE.Vector3();
-    const by = (gaze: typeof this.gaze) => { this.gaze = gaze; return ride((k) => { this.place(k, p, t); return { p, t }; }, dur); };
+    const by = (gaze: typeof this.gaze) => { this.gaze = gaze; this.way = {}; return ride((k) => { this.place(k, p, t); return { p, t }; }, dur); };
     const slide = by('slide');
     if (slide.swing <= WHIP && slide.dive <= DIVE) return;
     const turn = by('turn').swing, on = by('on').swing;
     this.gaze = slide.dive <= DIVE && slide.swing <= Math.min(on, turn) ? 'slide' : on <= Math.max(WHIP, turn * 1.2) ? 'on' : 'turn';
+    this.way = {};
   }
   /** Where the move it's on has the camera, `k` of its time gone, and what the camera looks at there. */
   private place(k: number, pos: THREE.Vector3, look: THREE.Vector3) {
@@ -92,7 +94,7 @@ export class Rig {
       pos.y += Math.sin(Math.PI * k) * 0.35 * this.arc * from.p.distanceTo(to.p) / 10;
     }
     // (the route's own ends, read as they are: `steer` moves where it comes down)
-    if (this.gaze !== 'slide') turned(e, r?.pos.points[0] ?? from.p, r?.look.points[0] ?? from.t, r?.pos.points.at(-1) ?? to.p, r?.look.points.at(-1) ?? to.t, pos, this.gaze === 'on', look);
+    if (this.gaze !== 'slide') turned(e, r?.pos.points[0] ?? from.p, r?.look.points[0] ?? from.t, r?.pos.points.at(-1) ?? to.p, r?.look.points.at(-1) ?? to.t, pos, this.gaze === 'on', look, this.way);
   }
   /** 0..1 along the current flight (1 when there is none) */
   progress(now: number) { return this.route ? Math.min(1, (now - this.route.t0) / this.route.dur) : 1; }
