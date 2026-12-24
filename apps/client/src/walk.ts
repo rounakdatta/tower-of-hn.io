@@ -154,7 +154,7 @@ export class WalkCam {
   /** Walk to p (inside the room, never into a table or a person), round whatever is in between, then face `face`. */
   goTo(p: THREE.Vector3, face?: number, mark = true) {
     const q = this.near(p);
-    this.dest = { path: this.route(this.pos, q), face };
+    this.dest = { path: this.route(this.pos, q), face }; this.turnTo = null;
     this.stall = { t: 0, left: Infinity };
     if (mark) { this.marker.position.set(q.x, this.roomY + 0.025, q.z); this.marker.visible = true; this.markerMat.opacity = 0.9; }
   }
@@ -180,7 +180,7 @@ export class WalkCam {
       this.stickEl.style.transform = `translate(${e.clientX}px, ${e.clientY}px)`;
       this.knobEl.style.transform = 'translate(-50%, -50%)';
       this.stickEl.classList.add('show');
-    }
+    } else this.held();
   }
   private move(e: PointerEvent) {
     if (!this.enabled && !this.led()) return;

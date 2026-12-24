@@ -732,15 +732,30 @@ test('on foot too: over to a table behind you, the view gets up to speed and dow
     expect(s.fastest, 'degrees a second').toBeLessThan(200); expect(s.jolt, '...and what it gained or lost of that in a thirtieth of a second').toBeLessThan(40);
     expect(s.left, 'degrees from facing the table as you stop').toBeLessThan(30);
   }
+  // somewhere else instead, while you're still turning to a table: you go there looking where you're going
+  const past = await page.evaluate(async () => {
+    const t = (window as unknown as { __tohn: T }).__tohn, step = async (n: number) => { for (let i = 0; i < n; i++) { t.frame(1 / 30, false); if (i % 10 === 9) await new Promise((r) => setTimeout(r, 4)); } }, look = () => { const d = t.floorView().dir; return Math.atan2(d[0], d[2]); }, short = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+    const w = t.where(), k = (t.tables() as { k: number; x: number; z: number }[]).map((q) => ({ k: q.k, d: Math.hypot(q.x - w.x, q.z - w.z) })).sort((a, b) => a.d - b.d)[0].k, c = t.tables()[k];
+    t.lookAt(2 * w.x - c.x, 2 * w.z - c.z, 0); await step(20);
+    const away = look(); t.goTo(k); await step(8); const turning = Math.abs(short(look() - away));
+    t.walkTo(w.x + Math.sin(away) * 4, w.z + Math.cos(away) * 4); await step(30);
+    return { turning, off: Math.abs(short(look() - away)) };
+  });
+  expect(past.turning, 'turning to the table').toBeGreaterThan(0.1); expect(past.off, 'and then where you\'re going (radians)').toBeLessThan(0.6);
   // a finger on the view, looking another way as you get there
   const to = (await beside(14))!, vp = page.viewportSize()!, x = vp.width * 0.75, y = vp.height * 0.5, touch = !!test.info().project.use.hasTouch;
   const cdp = touch ? await page.context().newCDPSession(page) : null, at = (type: string, x?: number) => cdp!.send('Input.dispatchTouchEvent', { type, touchPoints: x === undefined ? [] : [{ x, y, id: 1 }] } as never);
-  await call(page, 'goTo', to.k); await step(page, 60);
-  if (touch) { await at('touchStart', x); await at('touchMove', x - 20); await at('touchMove', x - vp.width * 0.5); } else { await page.mouse.move(x, y); await page.mouse.down(); await page.mouse.move(x - 20, y); await page.mouse.move(x - vp.width * 0.5, y); }
   const look = async () => { const d = (await call<{ dir: number[] }>(page, 'floorView')).dir; return Math.atan2(d[0], d[2]); };
-  // (a finger's moves reach the page with its next frames)
-  await page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
-  await step(page, 1); const held = await look();
+  await call(page, 'goTo', to.k); await step(page, 12);
+  const turning = await look(); await step(page, 1);
+  expect(Math.abs(await look() - turning), 'being turned to where you\'re going').toBeGreaterThan(0.02);
+  // (what a finger does reaches the page with its next frames)
+  const landed = () => page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+  if (touch) await at('touchStart', x); else { await page.mouse.move(x, y); await page.mouse.down(); }
+  await landed(); const still = await look(); await step(page, 12);
+  expect(await look(), 'under a finger it stays as it is').toBeCloseTo(still, 3);
+  if (touch) { await at('touchMove', x - 20); await at('touchMove', x - vp.width * 0.5); } else { await page.mouse.move(x - 20, y); await page.mouse.move(x - vp.width * 0.5, y); }
+  await landed(); await step(page, 1); const held = await look();
   await until(page, 'there', (t) => !t.where().walking, null, 20); await step(page, 60);
   expect(await look(), 'looking where the finger has the view').toBeCloseTo(held, 2);
   if (touch) await at('touchEnd'); else await page.mouse.up();
