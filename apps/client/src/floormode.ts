@@ -128,17 +128,19 @@ export class FloorMode {
   /** Per frame: the tables ease toward the moment's (a lamp warms with its first comment, brightens with each one,
    *  cools as the table goes quiet), the light follows the liveliest, the walls draw back if they're moving. */
   private lit: number[] = [];
+  /** the tables the three lamps are over */
+  readonly lamps: number[] = [];
   /** each table's own conversation, whose places are at it, and when they're next looked in on */
   private chats: Chat[] = [];
   private places: number[][] = [];
   private lookIn = 0;
   private free = (i: number) => this.here(i) && !this.audience.isAway(i);
-  /** the tables the light is on: the one being heard first, then the liveliest others */
+  /** the tables there's talk at: the one being heard first, then the liveliest others */
   get liveliest(): readonly number[] { return this.lit; }
   /** `heard`: the table being heard: yours, or the one whoever is speaking is at, to their last word (the floor's clock
    *  has moved on to the next comment by then). -1, nobody speaking: the one the clock is at. `cut`: the camera is
-   *  cutting, so the lights do too */
-  frame(now: number, dt: number, heard = -1, cut = false) {
+   *  cutting, so the lights do too. `mine`: the table you're on your feet beside (-1: none) */
+  frame(now: number, dt: number, heard = -1, cut = false, mine = -1) {
     const c = this.clock, plan = this.plan;
     if (!c || !plan) return;
     this.hall.update(now);
@@ -162,6 +164,10 @@ export class FloorMode {
     }
     this.lit.length = 0;
     for (const k of [first, a, b]) if (k >= 0) this.lit.push(k);
+    // (and over the table you're standing at, before the liveliest: somebody you had just been listening to was left in the
+    // dark, white hair and all, as soon as you got up)
+    const lamps = this.lamps; lamps.length = 0;
+    for (const k of [first, this.now[mine]?.open ? mine : -1, a, b]) if (k >= 0 && lamps.length < 3 && !lamps.includes(k)) lamps.push(k);
     // the other tables' own conversations move on (chatter.ts): ten times a second is plenty
     if (now >= this.lookIn || cut) {
       this.lookIn = now + 0.1;
@@ -171,7 +177,7 @@ export class FloorMode {
         if (chat(this.chats[k], now, this.places[k], this.free, talking, listen)) this.audience.chat(k, this.chats[k]);
       }
     }
-    this.hall.light(plan, this.lit, cut ? Infinity : dt);
+    this.hall.light(plan, lamps, cut ? Infinity : dt);
   }
 
   /** how many are in the room, of those whose place is at each table */

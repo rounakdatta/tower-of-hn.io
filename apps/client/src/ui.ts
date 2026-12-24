@@ -6,7 +6,7 @@ import type { TableSpot } from './interior.ts';
 import type { Line } from './performer.ts';
 import { MOOD, moodOf, tableMood, deliveryWord, rowOf, peopleOf } from './mood.ts';
 import { Subtitles, type Caption } from './subtitles.ts';
-import type { Box } from './caption.ts';
+import { across, type Box, type Face } from './caption.ts';
 
 interface Sign { el: HTMLButtonElement; key: string; w: number; h: number; /** the frame it was last placed in */ shown: number; on: boolean; /** (a building) its counts as written, and where they're written */ counts?: string; nodes?: (Element | null)[]; /** its transform and opacity as written */ tf?: string; op?: string }
 
@@ -276,8 +276,8 @@ export class UI {
   rects: Box[] = [];
   /** where the title bar ends (signs stay under it, and under a hint that's there) and where the map is (they wait beside it: it's glass, and words
    *  under it show through), measured when the window's size changes */
-  private under = 0; private sized = ''; private map = { x: 0, y: 0, w: 0, h: 0 };
-  signs(you: THREE.Vector3, focus: TableSpot | null, speaking: (s: TableSpot) => Line | null) {
+  private under = 0; private sized = ''; map = { x: 0, y: 0, w: 0, h: 0 };
+  signs(you: THREE.Vector3, focus: TableSpot | null, speaking: (s: TableSpot) => Line | null, faces: readonly Face[] = []) {
     const data = this.signData;
     if (!data || !this.labelsOn || !this.camera) { this.rects.length = 0; return; }
     // (the viewport read once: on a phone, reading it after a write to the page makes the browser lay the page out again,
@@ -285,6 +285,8 @@ export class UI {
     const vw = innerWidth, vh = innerHeight;
     if (this.sized !== `${vw}x${vh}`) { const b = $('floorbar'), h = b.offsetHeight, m = $('map'); this.under = Math.max(64, b.offsetTop + h + 8); this.map = { x: m.offsetLeft, y: m.offsetTop, w: m.offsetWidth, h: m.offsetHeight }; if (h && !m.classList.contains('big')) this.sized = `${vw}x${vh}`; }
     const compact = vw < 700, max = compact ? 4 : 6, box = $('labels'), frame = ++this.frameNo;
+    // (how big a head a metre off is on the screen: what's bigger than one at the table is nearer than the table)
+    const head = (0.19 * vh) / (2 * Math.tan((this.camera.fov * Math.PI) / 360));
     // candidates: tables in front of you, near enough to matter, the one you're with first, then the nearest (the bar
     // is one sign, however many remarks it holds)
     this.cand.length = 0;
@@ -319,6 +321,8 @@ export class UI {
       this.fill(slot, c.s, data, c.s === focus, speaking(c.s), compact);
       const w = slot.w * k, h = slot.h * k, x = Math.max(w / 2 + 8, Math.min(vw - w / 2 - 8, c.x)), y = Math.max(h / 2 + under, c.y - h / 2);
       if (this.taken(x, y, w, h)) continue;              // waits for room
+      // (behind somebody: it waits for them to be out of the way, a little further than it took to go)
+      if (across({ x: x - w / 2, y: y - h / 2, w, h }, faces, head / Math.max(0.5, Math.hypot(c.s.pos.x - you.x, c.s.pos.z - you.z) - 0.6)) > (slot.on ? 0.24 : 0.1)) continue;
       this.rects.push({ x: x - w / 2, y: y - h / 2, w, h });
       // (a sign that hasn't moved isn't written again: a write is parsed CSS. In a building, whole pixels: the camera's
       // slow drift over the hall moves signs by fractions of one, which would rewrite every sign every frame)
@@ -332,6 +336,8 @@ export class UI {
     }
     for (const sl of this.signFor.values()) if (sl.on && sl.shown !== frame) { sl.el.classList.remove('on'); sl.on = false; }
   }
+  /** the signs that are up, and where they are on the screen (tests) */
+  shownSigns() { return [...this.signFor].filter(([, sl]) => sl.on).map(([s, sl]) => { const b = sl.el.getBoundingClientRect(); return { table: s.index, x: b.x, y: b.y, w: b.width, h: b.height }; }); }
   private newSign(box: HTMLElement, spot: TableSpot): Sign {
     const el = document.createElement('button');
     el.className = 'tlabel';

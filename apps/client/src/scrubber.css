@@ -35,8 +35,8 @@ body:is(.reply-open, .card-open) .tl * { pointer-events:none }
 .tl-lit .tl-hist path { fill:#ffd2a8; fill-opacity:.7 }
 .tl-ticks { position:absolute; left:0; right:0; top:5px; height:6px; opacity:0; transition:opacity .2s }
 .tl-tick path { fill:var(--ink); fill-opacity:.42 }
-.tl-total { position:absolute; right:0; bottom:10px; padding:1px 7px; border-radius:7px; background:rgba(8,10,16,.72); border:1px solid var(--line); color:var(--mute); font-size:11.5px; line-height:1.35;
-            font-weight:600; font-variant-numeric:tabular-nums; white-space:nowrap; backdrop-filter:blur(8px); opacity:0; transition:opacity .2s }
+.tl-total { position:absolute; right:0; bottom:10px; padding:1px 7px; border-radius:7px; background:var(--glass); border:1px solid var(--line); color:var(--mute); font-size:11.5px; line-height:1.35;
+            font-weight:600; font-variant-numeric:tabular-nums; white-space:nowrap; opacity:0; transition:opacity .2s }
 .tl:is([data-state="open"], [data-state="drag"]) :is(.tl-bars, .tl-ticks, .tl-total) { opacity:1 }
 
 /* the floor's line (FLOOR_TIMELINE). People going: a fainter trace hanging under the line, so the room's ebb reads as well as
@@ -74,7 +74,7 @@ body:is(.reply-open, .card-open) .tl * { pointer-events:none }
 .tl-guide { position:absolute; left:0; bottom:0; width:1px; height:calc(var(--rise) + 12px); margin-left:-.5px; background:var(--ink);
             opacity:0; visibility:hidden; transition:opacity .15s, visibility 0s .15s }
 .tl-card { position:absolute; left:0; bottom:calc(var(--rise) + 12px); width:320px; padding:9px 12px 10px; border-radius:12px; background:var(--glass); border:1px solid var(--line);
-           backdrop-filter:blur(14px) saturate(1.2); box-shadow:0 12px 40px rgba(0,0,0,.35);
+           box-shadow:0 12px 40px rgba(0,0,0,.35);
            opacity:0; visibility:hidden; transition:opacity .15s, visibility 0s .15s }
 .tl:is([data-state="open"], [data-state="drag"]) :is(.tl-card, .tl-guide) { opacity:1; visibility:visible; transition:opacity .15s }
 .tl:is([data-state="open"], [data-state="drag"]) .tl-guide { opacity:.38 }
@@ -90,10 +90,6 @@ body:is(.reply-open, .card-open) .tl * { pointer-events:none }
    so it never takes a tap meant for them. At rest it stops short of the subtitles (22 px above the line), so a speaker's name stays a button */
 .tl-hit { position:absolute; left:0; right:0; top:calc(var(--reach) * -1); height:calc(var(--reach) * 2); pointer-events:auto; touch-action:none; cursor:pointer; -webkit-tap-highlight-color:transparent }
 @media (hover: none) { .tl-hit { height:calc(var(--reach) + var(--bar)) } }
-/* Safari before 18 knows only the prefixed name. It has its own block because the build's CSS minifier, given both names in one
-   rule, keeps just the last of them (index.html's inline styles are spared, being left alone): written together, a browser
-   would get one name or the other, and for want of the right one no blur at all */
-@supports (-webkit-backdrop-filter: none) { .tl-card { -webkit-backdrop-filter:blur(14px) saturate(1.2) } .tl-total { -webkit-backdrop-filter:blur(8px) } }
 /* reduced motion: the same information, all there at once */
 @media (prefers-reduced-motion: reduce) { .tl, .tl * { transition:none !important } .tl:not([data-state="hidden"]) { animation:none } }
 @media (forced-colors: active) { .tl-rail { background:GrayText } .tl-done, .tl-knob { background:CanvasText; forced-color-adjust:none; opacity:1 } }

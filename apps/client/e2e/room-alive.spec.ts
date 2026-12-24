@@ -787,12 +787,12 @@ test('up from a table, you see the face of whoever you were listening to', async
       const h = t.heads().find((h: { name: string }) => h.name === who), c = t.scene().cam;
       if (i < 0 || !h) continue;
       const d = crowd.people[i].pose.facing - Math.atan2(c[0] - h.x, c[2] - h.z), at = t.project(h.x, h.y - y, h.z);
-      out.push({ who, lamp, off: Math.abs(Math.atan2(Math.sin(d), Math.cos(d))) * 180 / Math.PI, inside: !!at && at.x > 0 && at.x < innerWidth && at.y > 0 && at.y < innerHeight });
+      out.push({ who, lamp, off: Math.abs(Math.atan2(Math.sin(d), Math.cos(d))) * 180 / Math.PI, inside: !!at && at.x > innerWidth * 0.15 && at.x < innerWidth * 0.85 && at.y > 0 && at.y < innerHeight });
     }
     return out;
   });
   expect(seen.length, 'people listened to').toBe(6);
-  for (const s of seen) { expect(s.off, `${s.who}: how far from facing you (degrees)`).toBeLessThan(90); expect(s.inside, `${s.who}: in the picture`).toBe(true); expect(s.lamp, 'metres from the middle of the lamp over the table, on the way (its shade is 0.24)').toBeGreaterThan(0.35); }
+  for (const s of seen) { expect(s.off, `${s.who}: how far from facing you (degrees)`).toBeLessThan(90); expect(s.inside, `${s.who}: well in the picture, not half off the side of a phone`).toBe(true); expect(s.lamp, 'metres from the middle of the lamp over the table, on the way (its shade is 0.24)').toBeGreaterThan(0.35); }
 });
 
 test('whoever came over to your table to say something is still there when you get up from it, and goes back when they\'ve stood a while', async ({ page }) => {

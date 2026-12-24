@@ -52,6 +52,17 @@ export interface Face { x: number; y: number; r: number }
 export interface Box { x: number; y: number; w: number; h: number }
 const over = (a: Box, b: Box) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 const hits = (b: Box, q: Face) => { const dx = q.x - Math.max(b.x, Math.min(q.x, b.x + b.w)), dy = q.y - Math.max(b.y, Math.min(q.y, b.y + b.h)); return dx * dx + dy * dy < q.r * q.r; };
+/** How much of the most covered face a box lies over (0..1), of those bigger than `nearer`: heads nearer than what the box is
+ *  about. A sign over a table is on the page, so it was written across the forehead of whoever stood in front of the table. */
+export function across(b: Box, faces: readonly Face[], nearer: number): number {
+  let most = 0;
+  for (const f of faces) {
+    if (f.r <= nearer) continue;
+    const w = Math.min(b.x + b.w, f.x + f.r) - Math.max(b.x, f.x - f.r), h = Math.min(b.y + b.h, f.y + f.r) - Math.max(b.y, f.y - f.r);
+    if (w > 0 && h > 0) most = Math.max(most, (w * h) / (4 * f.r * f.r));
+  }
+  return most;
+}
 /** Where a caption can be, best first: beside the head, beside it but up over the neighbours, or above it. The number is kept
  *  between calls: odd ones are on the right (or above), even ones on the left; 0 is nowhere yet. */
 export type Spot = 0 | 1 | 2 | 3 | 4 | 5;

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { hidden, clearest, facesAway, past, reach, turnsTo, type Dot } from './view.ts';
+import { hidden, clearest, facesAway, past, reach, toSee, turnsTo, type Dot } from './view.ts';
 
 const eye: Dot = { x: 0, y: 1.8, z: 0 }, face: Dot = { x: 3, y: 1.55, z: 0 };
 const on = (t: number, up = 0, side = 0): Dot => ({ x: 3 * t, y: 1.8 - 0.25 * t + up, z: side });
@@ -87,4 +87,17 @@ test('on the way up from a table you go past the lamp over its middle, never thr
     else { round++; assert.ok(Math.abs(d(via, lamp) - 0.6) < 1e-9, `${d(via, lamp).toFixed(2)} m clear`); assert.ok(d(via, a) < d(a, b) + 0.6 && d(via, b) < d(a, b) + 0.6); }
   }
   assert.ok(round > 50 && straight > 50, `${round} round it, ${straight} straight`);
+});
+
+test('up from a table you look at its middle, turned only as far as it takes to have whoever you listened to well in the picture', () => {
+  const at = { x: 0, z: 0 }, p = (a: number, r = 2.4) => ({ x: Math.sin(a) * r, z: Math.cos(a) * r }), off = (a: number, b: number) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
+  let turned = 0;
+  // (all the way round, across the seam at half a turn as well)
+  for (let k = 0; k < 24; k++) for (const side of [-1.4, -0.4, -0.2, 0, 0.1, 0.31, 0.9]) {
+    const mid = k * 0.2618, look = toSee(at, p(mid), p(mid + side, 1.2), 0.3), from = off(look, mid), head = off(mid + side, look);
+    assert.ok(Math.abs(head) < 0.3 + 1e-9, `${side} to the side of the middle: ${head.toFixed(2)} to the side of where you look`);
+    if (Math.abs(side) <= 0.3) assert.ok(Math.abs(from) < 1e-9, 'in the picture as it is: straight at the middle');
+    else { turned++; assert.ok(Math.abs(Math.abs(head) - 0.3) < 1e-9 && Math.sign(from) === Math.sign(side), 'no further than it takes'); }
+  }
+  assert.equal(turned, 24 * 4);
 });

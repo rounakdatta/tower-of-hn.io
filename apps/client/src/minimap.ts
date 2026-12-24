@@ -1,11 +1,13 @@
 // The floor at a glance: the whole room in a small circle, turned so that whatever is ahead of you is up. Tables
 // wear their mood (one palette with the signs: red a row, yellow laughter, blue thinking aloud), the ones talking
-// right now pulse, the one you're with is ringed, and everyone else is a faint dot. Tap a table to walk over.
+// right now pulse, the one you're with is ringed, and everyone else is a faint dot. Tap a table to walk over; under a
+// finger it opens big first, with what the tables are about (mapnames.ts says which names fit, and where).
 // Drawn at a dozen frames a second, on a 2D canvas: next to nothing.
 import type { TableSpot } from './interior.ts';
 import type { Turn } from './sync.ts';
 import { ROOM } from './world.ts';
 import { MOOD, tableMood } from './mood.ts';
+import { mapName, placeNames, NAME_H, type Box } from './mapnames.ts';
 
 type P = { x: number; z: number };
 
@@ -28,10 +30,10 @@ export class Minimap {
     this.g = this.cv.getContext('2d')!;
     // the map's own taps never reach the room behind it
     for (const ev of ['pointerdown', 'pointerup', 'pointermove', 'wheel'] as const) this.cv.addEventListener(ev, (e) => e.stopPropagation(), { passive: true });
-    // on a phone the small map opens big first (tables you can actually hit, with names); then a tap walks there
+    // under a finger the small map opens big first (tables you can actually hit, with names); then a tap walks there
     this.cv.addEventListener('click', (e) => {
       e.stopPropagation();
-      if (!this.big && matchMedia('(max-width: 699px)').matches) { this.open(true); return; }
+      if (!this.big && matchMedia('(max-width: 699px), (hover: none)').matches) { this.open(true); return; }
       this.pick(e.offsetX, e.offsetY);
       this.open(false);
     });
@@ -43,7 +45,12 @@ export class Minimap {
   private size = 0;
 
   private big = false;
-  open(on: boolean) { this.big = on; this.cv.classList.toggle('big', on); this.last = -1; }
+  get opened() { return this.big; }
+  /** the names on the open map, where they are, and the key's place (tests) */
+  readonly names: { text: string; box: Box; lit: boolean }[] = []; key: Box = { x: 0, y: 0, w: 0, h: 0 };
+  /** (its new size is read here, the once: drawn at the old one until the layout reported, it was a blur with one giant word on
+   *  it for a frame) */
+  open(on: boolean) { if (on === this.big) return; this.big = on; this.cv.classList.toggle('big', on); this.size = this.cv.clientWidth; this.last = -1; }
   show(on: boolean) { this.cv.classList.toggle('show', on); if (!on) { this.last = -1; this.open(false); } }
 
   private moodColor(turns: Turn[]) {
@@ -109,7 +116,8 @@ export class Minimap {
     g.clearRect(0, 0, css, css);
     // the room: a dark disc inside its glass
     g.beginPath(); g.arc(s, s, s - 1.5, 0, Math.PI * 2);
-    g.fillStyle = 'rgba(12,14,20,0.66)'; g.fill();
+    // (open, it's what you're reading: the room doesn't show through the names)
+    g.fillStyle = this.big ? 'rgba(12,14,20,0.95)' : 'rgba(12,14,20,0.66)'; g.fill();
     g.lineWidth = 1; g.strokeStyle = 'rgba(255,255,255,0.16)'; g.stroke();
     // the bar along its wall, the lift in the wall
     const bar = spots.find((x) => x.bar);
@@ -149,29 +157,36 @@ export class Minimap {
       if (o.focus === sp) { g.lineWidth = 1.6; g.strokeStyle = 'rgba(255,255,255,0.95)'; g.stroke(); }
     }
     // opened big: the busiest tables say what they are (a few words, so it stays a map), and what colours mean
+    this.names.length = 0;
     if (this.big) {
       g.font = '600 10.5px system-ui, -apple-system, sans-serif'; g.textBaseline = 'middle'; g.textAlign = 'left';
       const here = new Set(spots.filter((x) => !x.bar).map((x) => tableMood(x.table.turns).mood));
       const keys = ([['heated', MOOD.heated.color, 'heated'], ['laughing', MOOD.playful.color, 'playful'], ['thoughtful', MOOD.thoughtful.color, 'thoughtful'], ['sombre', MOOD.somber.color, 'somber'], ['tense', MOOD.tense.color, 'tense']] as const)
         .filter((k) => here.has(k[2] as never)).slice(0, 3);
       const widths = keys.map(([w]) => g.measureText(w).width + 18), total = widths.reduce((a, b) => a + b, 0);
+      const ly = s + (s - 6) * 0.76;                    // as low as the circle is still wide enough for the line
       let lx = s - total / 2;
-      const ly = s + (s - 6) * 0.5;                     // where the circle is still wide enough for the line
+      this.key = { x: lx, y: ly - 8, w: total, h: 16 };
       keys.forEach(([w, c], i) => {
         g.beginPath(); g.arc(lx + 4, ly, 3.5, 0, Math.PI * 2); g.fillStyle = c; g.fill();
         g.fillStyle = 'rgba(255,244,232,0.8)'; g.fillText(w, lx + 11, ly);
         lx += widths[i];
       });
-      g.font = '600 11px system-ui, -apple-system, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'top';
-      const named = spots.filter((x) => !x.bar).sort((a, b) => b.table.turns.length - a.table.turns.length).slice(0, 7);
-      for (const sp of named) {
-        this.toMap(sp.pos.x, sp.pos.z, q);
-        const words = (sp.table.gist ?? sp.table.turns[0]?.by ?? '').split(/\s+/).slice(0, 3).join(' ').replace(/[,.;:]$/, '');
-        const text = words.length > 22 ? words.slice(0, 21) + '…' : words;
-        const r = Math.max(3, sp.radius * k);
-        g.lineWidth = 3; g.strokeStyle = 'rgba(8,8,12,0.85)'; g.strokeText(text, q.x, q.z + r + 3);
-        g.fillStyle = 'rgba(255,244,232,0.92)'; g.fillText(text, q.x, q.z + r + 3);
-      }
+      // whoever is talking first, then the tables with somebody at them, then those still to open (fainter): the busiest of each
+      g.font = '600 11.5px system-ui, -apple-system, sans-serif'; g.textBaseline = 'middle';
+      const open = (x: TableSpot) => !o.lit || o.lit(x) > 0, rank = (x: TableSpot) => (o.talking?.(x) ? 2e4 : 0) + (open(x) ? 1e4 : 0) + x.table.turns.length;
+      const all = spots.filter((x) => !x.bar).map((sp) => { this.toMap(sp.pos.x, sp.pos.z, q); return { sp, x: q.x, y: q.z, r: Math.max(3, sp.radius * k) }; }).sort((a, b) => rank(b.sp) - rank(a.sp));
+      const named = all.slice(0, 8).map((t) => { const text = mapName(t.sp.table.gist ?? t.sp.table.turns[0]?.by ?? ''); return { ...t, text, w: g.measureText(text).width }; });
+      this.toMap(you.x, you.z, q);
+      const at = placeNames(named, s, [this.key, { x: q.x - 7, y: q.z - 8, w: 14, h: 15 }], all.filter((t) => open(t.sp)));
+      g.lineWidth = 3; g.strokeStyle = 'rgba(8,8,12,0.85)';
+      named.forEach((t, i) => {
+        const box = at[i], lit = open(t.sp);
+        if (!box) return;
+        this.names.push({ text: t.text, box, lit });
+        g.strokeText(t.text, box.x, box.y + NAME_H / 2);
+        g.fillStyle = `rgba(255,244,232,${lit ? 0.94 : 0.55})`; g.fillText(t.text, box.x, box.y + NAME_H / 2);
+      });
     }
     // you: a soft cone of what you see, and an arrow (always pointing up: the map turns, not you)
     this.toMap(you.x, you.z, q);

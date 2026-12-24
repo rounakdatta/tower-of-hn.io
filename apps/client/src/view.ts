@@ -55,6 +55,12 @@ export function facesAway(at: Spot, head: Spot, c: Spot) {
   const x = at.x - head.x, z = at.z - head.z, u = c.x - head.x, v = c.z - head.z;
   return x * u + z * v < 0.2 * Math.hypot(x, z) * Math.hypot(u, v);
 }
+/** (on the floor plan) Which way to look from `at` (atan2(x, z)): at `mid`, or turned from there toward `head` just far enough
+ *  that they're no more than `most` (radians) to the side. */
+export function toSee(at: Spot, mid: Spot, head: Spot, most: number): number {
+  const a = Math.atan2(mid.x - at.x, mid.z - at.z), d = Math.atan2(head.x - at.x, head.z - at.z) - a, off = Math.atan2(Math.sin(d), Math.cos(d));
+  return Math.abs(off) <= most ? a : a + off - Math.sign(off) * most;
+}
 /** (on the floor plan) Half way from a to b; or, where the way there goes over `c`, the point beside it, `clear` of it. */
 export function past(c: Spot, a: Spot, b: Spot, clear: number): Spot {
   const x = b.x - a.x, z = b.z - a.z, l = Math.hypot(x, z) || 1, along = ((c.x - a.x) * x + (c.z - a.z) * z) / l, side = ((c.x - a.x) * z - (c.z - a.z) * x) / l;
