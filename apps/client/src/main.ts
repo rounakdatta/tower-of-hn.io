@@ -2165,8 +2165,8 @@ if (recording) {
     },
     /** everybody there is to see, and how much of them (0..1): the crowd's people, and the audience's copies of them */
     shown: () => [...crowd.people.map((p, i) => ({ name: p.name, x: p.pose.pos.x, z: p.pose.pos.z, see: crowd.visible(i) })), ...audience.places.map((p, i) => ({ name: audience.names[i], x: p.x, z: p.z, see: audience.visible(i, clock) }))].filter((p) => p.see > 0),
-    /** whose voice is heard now, in which comment, and whose mouth is saying it (nobody's, if they aren't there) */
-    saying: () => { const l = mode === 'table' ? director.line : building ? floorVoice.current() : null; return l ? { who: l.clip.who, by: l.turn.by, id: l.turn.id, mouth: l.who < 0 || crowd.isHidden(l.who) ? null : crowd.people[l.who]?.name ?? null } : null; },
+    /** whose voice is heard now, in which comment, whose mouth is saying it (nobody's, if they aren't there), and how much of the line is left (s) */
+    saying: () => { const l = mode === 'table' ? director.line : building ? floorVoice.current() : null; return l ? { who: l.clip.who, by: l.turn.by, id: l.turn.id, left: l.end - audio.now(), mouth: l.who < 0 || crowd.isHidden(l.who) ? null : crowd.people[l.who]?.name ?? null } : null; },
     speaking: () => { const l = director.line; return l && l.who >= 0 ? { name: crowd.people[l.who]?.name ?? '', i: l.who } : null; },
     /** (TIMELINE) where the table has got to, its turns, and the comment at t seconds into the conversation */
     position: () => director.position(),

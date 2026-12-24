@@ -1468,28 +1468,41 @@ test('somebody who takes the place in front of the lens doesn\'t hide whoever is
       const a = t.scene().cam as number[], b = head(speaker()), ab = b.map((v, k) => v - a[k]), len = ab.reduce((s, v) => s + v * v, 0);
       return Math.min(...t.heads().filter((h: { name: string }) => h.name !== t.saying().mouth).map((h: { x: number; y: number; z: number }) => { const c = [h.x, h.y, h.z], k = ab.reduce((s, v, i) => s + v * (c[i] - a[i]), 0) / len; return k > 0 && k < 0.93 ? Math.hypot(...a.map((v, i) => v + ab[i] * k - c[i])) : 9; }));
     };
-    /** on to a close shot of whoever is speaking that has stayed for a second and a half */
-    const close = async () => {
+    /** is the picture whoever is speaking, up close? */
+    const theirs = () => { const s = t.shot(), by = t.saying()?.mouth; return !!by && s.includes(by) && /^(single|medium)/.test(s); };
+    /** on to such a shot that has stayed for a second and a half, with this much of their line left (s) */
+    const close = async (from = 0, to = Infinity) => {
       let was = '', held = 0;
-      for (let n = 0; n < 1500 && held < 45; n++) { await step(1); const s = t.shot(), by = t.saying()?.mouth; held = by && s === was && s.includes(by) && /^(single|medium)/.test(s) ? held + 1 : 0; was = s; }
-      return held === 45;
+      for (let n = 0; n < 2400; n++) {
+        await step(1); held = theirs() && t.shot() === was ? held + 1 : 0; was = t.shot();
+        if (held >= 45 && t.saying().left > from && t.saying().left <= to) return true;
+      }
+      return false;
     };
-    /** a while of the same comment: how often the lens is somewhere else from one frame to the next */
+    /** a while of the same comment: how often one shot of them gives way to another (a look at a listener, and back, isn't that) */
     const cutsIn = async (frames: number) => {
       const id = t.saying().id; let cuts = 0;
-      for (let n = 0; n < frames && t.saying()?.id === id; n++) { const [x, y, z] = t.scene().cam as number[]; await step(1); const c = t.scene().cam as number[]; if (Math.hypot(c[0] - x, c[1] - y, c[2] - z) > 0.3) cuts++; }
+      for (let n = 0; n < frames && t.saying()?.id === id; n++) {
+        const [x, y, z] = t.scene().cam as number[], was = theirs(); await step(1); const c = t.scene().cam as number[];
+        if (was && theirs() && t.saying().id === id && Math.hypot(c[0] - x, c[1] - y, c[2] - z) > 0.3) cuts++;
+      }
       return cuts;
     };
-    const out: { alone: number; put: number; after: number; cuts: number }[] = [], round: number[] = [];
-    for (let k = 0; k < 6 && out.length < 3 && await close(); k++) {
-      const alone = clear(), cam = t.scene().cam as number[], me = speaker(), them = head(me), other = crowd.people.findIndex((p: { hidden: boolean }, i: number) => !p.hidden && i !== me), p = crowd.people[other], h = head(other), far = 0.55 / Math.hypot(...them.map((v, i) => v - cam[i]));
+    /** somebody's head, half a metre from the lens, right in the way (as from a chair beside it), until they're put back */
+    const inTheWay = () => {
+      const cam = t.scene().cam as number[], me = speaker(), them = head(me), other = crowd.people.findIndex((p: { hidden: boolean }, i: number) => !p.hidden && i !== me), p = crowd.people[other], h = head(other), far = 0.55 / Math.hypot(...them.map((v, i) => v - cam[i]));
       const at = cam.map((v, i) => v + (them[i] - v) * far), pos = p.pose.pos.clone();
-      // somebody's head, half a metre from the lens, right in the way (as from a chair beside it)
       p.pose.pos.set(pos.x + at[0] - h[0], pos.y + at[1] - h[1], pos.z + at[2] - h[2]);
-      const put = clear(), cuts = await cutsIn(30);
+      return () => p.pose.pos.copy(pos);
+    };
+    const out: { alone: number; put: number; after: number; cuts: number }[] = [], round: number[] = [], soon: { put: number; cuts: number }[] = [];
+    for (let k = 0; k < 6 && out.length < 3 && await close(2.5); k++) {
+      const alone = clear(), me = speaker(), back = inTheWay(), put = clear(), cuts = await cutsIn(30);
       if (t.saying()?.mouth && speaker() === me) out.push({ alone, put, after: clear(), cuts });
-      p.pose.pos.copy(pos); await step(90);
+      back(); await step(90);
     }
+    // the same with the end of the line in sight: the next cut is that other angle
+    for (let k = 0; k < 3 && await close(0.6, 0.9); k++) { const left = t.saying().left, back = inTheWay(); soon.push({ put: clear(), cuts: await cutsIn(Math.floor(left * 30) - 1) }); back(); await step(30); }
     // everybody else close round them: no angle is clear
     for (let k = 0; k < 4 && await close(); k++) {
       const me = speaker(), them = head(me), others = crowd.people.filter((p: { hidden: boolean }, i: number) => !p.hidden && i !== me), was = others.map((p: any) => p.pose.pos.clone());
@@ -1497,9 +1510,11 @@ test('somebody who takes the place in front of the lens doesn\'t hide whoever is
       round.push(await cutsIn(150));
       others.forEach((p: any, k: number) => p.pose.pos.copy(was[k])); await step(60);
     }
-    return { out, round };
+    return { out, round, soon };
   });
   expect(got.out.length, 'times it was tried').toBeGreaterThan(1);
+  expect(got.soon.length, 'times the line was nearly over').toBeGreaterThan(1);
+  for (const g of got.soon) { expect(g.put, 'somebody in the way').toBeLessThan(0.05); expect(g.cuts, 'cuts just before the next one').toBe(0); }
   expect(got.round.length, 'times there was no clear angle').toBeGreaterThan(2); expect(Math.max(...got.round), 'cuts in five seconds of it: the camera doesn\'t go on looking').toBeLessThan(3);
   for (const g of got.out) {
     // (metres between the line from the lens to their face and the nearest other head)

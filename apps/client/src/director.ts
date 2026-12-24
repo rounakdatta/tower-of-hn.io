@@ -469,9 +469,11 @@ export class Director {
       this.speakerShot(cur.who, !!p?.gesture && at - p.start < p.gestureLen);
     } else if (cur && this.clear && this.onCamera === cur.who && now - this.cutAt > 1) {
       // somebody new took the chair in front of the lens, or got up there: the back of their head was half the picture, and
-      // whoever was speaking behind it. Another angle (once: a shot that was never clear is the best there is)
+      // whoever was speaking behind it. Another angle (once: a shot that was never clear is the best there is), but not two
+      // cuts on top of each other: the next one may be due any moment
       this.behind = this.covered(cur.who, this.rig.pos) ? this.behind + dt : 0;
-      if (this.behind > 0.3) this.speakerShot(cur.who);
+      const due = Math.min(cur.end - at, (this.heroAt || Infinity) - now, (this.reactionAt || Infinity) - now);
+      if (this.behind > 0.3 && due > 1) this.speakerShot(cur.who);
     }
   }
   private clear = false;
