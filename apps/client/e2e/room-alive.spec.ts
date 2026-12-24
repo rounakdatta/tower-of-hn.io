@@ -1455,6 +1455,59 @@ test('a link someone brings up floats over their hair, not across a face, howeve
   expect(await pressed(), 'nobody showing it').toMatchObject({ on: false, seen: false, hit: false });
 });
 
+test('somebody who takes the place in front of the lens doesn\'t hide whoever is speaking: the camera finds another angle, once', async ({ page }) => {
+  await fixed(page);
+  await enter(page, 'onepassword', '&narrate&t=1h');
+  await call(page, 'sit');
+  const got = await page.evaluate(async () => {
+    const t = (window as unknown as { __tohn: T }).__tohn, crowd = t.crowd as any;
+    const step = async (n: number) => { for (let i = 0; i < n; i++) { if (i % 10 === 0) await (window as unknown as { __here: () => Promise<void> }).__here(); t.frame(1 / 30, false); } };
+    const speaker = () => crowd.index(t.saying()?.mouth ?? ''), head = (i: number) => { const h = crowd.headPos(i); return [h.x, h.y, h.z]; };
+    /** how far the nearest other head is from the line between the lens and their face */
+    const clear = () => {
+      const a = t.scene().cam as number[], b = head(speaker()), ab = b.map((v, k) => v - a[k]), len = ab.reduce((s, v) => s + v * v, 0);
+      return Math.min(...t.heads().filter((h: { name: string }) => h.name !== t.saying().mouth).map((h: { x: number; y: number; z: number }) => { const c = [h.x, h.y, h.z], k = ab.reduce((s, v, i) => s + v * (c[i] - a[i]), 0) / len; return k > 0 && k < 0.93 ? Math.hypot(...a.map((v, i) => v + ab[i] * k - c[i])) : 9; }));
+    };
+    /** on to a close shot of whoever is speaking that has stayed for a second and a half */
+    const close = async () => {
+      let was = '', held = 0;
+      for (let n = 0; n < 1500 && held < 45; n++) { await step(1); const s = t.shot(), by = t.saying()?.mouth; held = by && s === was && s.includes(by) && /^(single|medium)/.test(s) ? held + 1 : 0; was = s; }
+      return held === 45;
+    };
+    /** a while of the same comment: how often the lens is somewhere else from one frame to the next */
+    const cutsIn = async (frames: number) => {
+      const id = t.saying().id; let cuts = 0;
+      for (let n = 0; n < frames && t.saying()?.id === id; n++) { const [x, y, z] = t.scene().cam as number[]; await step(1); const c = t.scene().cam as number[]; if (Math.hypot(c[0] - x, c[1] - y, c[2] - z) > 0.3) cuts++; }
+      return cuts;
+    };
+    const out: { alone: number; put: number; after: number; cuts: number }[] = [], round: number[] = [];
+    for (let k = 0; k < 6 && out.length < 3 && await close(); k++) {
+      const alone = clear(), cam = t.scene().cam as number[], me = speaker(), them = head(me), other = crowd.people.findIndex((p: { hidden: boolean }, i: number) => !p.hidden && i !== me), p = crowd.people[other], h = head(other), far = 0.55 / Math.hypot(...them.map((v, i) => v - cam[i]));
+      const at = cam.map((v, i) => v + (them[i] - v) * far), pos = p.pose.pos.clone();
+      // somebody's head, half a metre from the lens, right in the way (as from a chair beside it)
+      p.pose.pos.set(pos.x + at[0] - h[0], pos.y + at[1] - h[1], pos.z + at[2] - h[2]);
+      const put = clear(), cuts = await cutsIn(30);
+      if (t.saying()?.mouth && speaker() === me) out.push({ alone, put, after: clear(), cuts });
+      p.pose.pos.copy(pos); await step(90);
+    }
+    // everybody else close round them: no angle is clear
+    for (let k = 0; k < 4 && await close(); k++) {
+      const me = speaker(), them = head(me), others = crowd.people.filter((p: { hidden: boolean }, i: number) => !p.hidden && i !== me), was = others.map((p: any) => p.pose.pos.clone());
+      others.forEach((p: any, k: number) => { const a = (k / others.length) * Math.PI * 2, h = head(crowd.people.indexOf(p)), q = p.pose.pos; q.set(q.x + them[0] + Math.sin(a) * 0.55 - h[0], q.y + them[1] - h[1], q.z + them[2] + Math.cos(a) * 0.55 - h[2]); });
+      round.push(await cutsIn(150));
+      others.forEach((p: any, k: number) => p.pose.pos.copy(was[k])); await step(60);
+    }
+    return { out, round };
+  });
+  expect(got.out.length, 'times it was tried').toBeGreaterThan(1);
+  expect(got.round.length, 'times there was no clear angle').toBeGreaterThan(2); expect(Math.max(...got.round), 'cuts in five seconds of it: the camera doesn\'t go on looking').toBeLessThan(3);
+  for (const g of got.out) {
+    // (metres between the line from the lens to their face and the nearest other head)
+    expect(g.alone, 'a clear view to begin with').toBeGreaterThan(0.17); expect(g.put, 'and then not').toBeLessThan(0.05);
+    expect(g.cuts, 'cuts in the second after').toBe(1); expect(g.after, 'a clear view again').toBeGreaterThan(0.25);
+  }
+});
+
 test('code somebody shows is there to read as they talk, without the step in it was written with, and what they say goes round it', async ({ page }) => {
   // (every comment shows some, stepped in as Hacker News asks for it, and enough of it to be in the way)
   const more = Array.from({ length: 8 }, (_, i) => `      python${i + 2}.7: this one is deprecated now - you want to try python${i + 3}`).join('\n');

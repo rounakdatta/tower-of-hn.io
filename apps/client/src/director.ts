@@ -467,7 +467,23 @@ export class Director {
       this.shotUntil = 0;
       const p = this.plans.get(cur.turn.id);
       this.speakerShot(cur.who, !!p?.gesture && at - p.start < p.gestureLen);
+    } else if (cur && this.clear && this.onCamera === cur.who && now - this.cutAt > 1) {
+      // somebody new took the chair in front of the lens, or got up there: the back of their head was half the picture, and
+      // whoever was speaking behind it. Another angle (once: a shot that was never clear is the best there is)
+      this.behind = this.covered(cur.who, this.rig.pos) ? this.behind + dt : 0;
+      if (this.behind > 0.3) this.speakerShot(cur.who);
     }
+  }
+  private clear = false;
+  private behind = 0;
+  private face = new THREE.Vector3();
+  /** Is there a head between the lens and person i's face? */
+  private covered(i: number, lens: THREE.Vector3) {
+    const face = this.crowd.headPos(i, this.face), h = this.tmp;
+    const over = () => { const [d, t] = segPoint(lens, face, h); return t > 0 && t < 0.93 && d < 0.17; };
+    for (let j = 0; j < this.crowd.people.length; j++) if (j !== i && !this.crowd.isHidden(j)) { this.crowd.headPos(j, h); if (over()) return true; }
+    if (this.audience) for (const j of this.audience.near(lens.x, lens.z, lens.distanceTo(face), this.audNear)) { this.audience.headAt(j, h); h.y += this.roomY; if (over()) return true; }
+    return false;
   }
 
   /** Someone still on their way when their words were lined up says them from the moment they're here */
@@ -754,6 +770,7 @@ export class Director {
     if (o.how === 'glide') this.rig.glide(best, target, 2.2, o.now ?? 0, 0.2, 0);
     else this.rig.cut(best, target, 0.12, o.how === 'dip' ? (o.now ?? 0) + DARK : 0);
     this.cutAt = this.clockNow;
+    this.clear = this.onCamera >= 0 && !this.covered(this.onCamera, best); this.behind = 0;
     this.shot = `${o.name ?? 'shot'} ${bestScore.toFixed(1)}`;
     return bestScore;
   }
