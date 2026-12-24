@@ -58,6 +58,9 @@ export class Room {
   /** person index for a name on this floor (one person per commenter) */
   who(name: string) { return this.crowd.index(name); }
 
+  /** ...if that's who will come to `spot` when they're called; -1: they'll come out of the audience there (callOver) */
+  whoFor(spot: TableSpot, name: string) { const i = this.who(name); return i >= 0 && this.stage?.tooFar(i, spot) ? -1 : i; }
+
   /** They're speaking (somewhere) until `until`: nobody calls them away mid-sentence. */
   speaking(i: number, until: number) { this.busyUntil.set(i, Math.max(this.busyUntil.get(i) ?? 0, until)); }
 

@@ -91,14 +91,17 @@ test('a drag across the whole conversation fetches only where it rested, and ask
   const own = new Set((await page.evaluate(() => (window as unknown as W).__tohn.turns() as { id: number }[])).map((u) => u.id));
   const ofTable = () => sidecars.filter((u) => own.has(Number(/\/c\/(\d+)\./.exec(u)?.[1]))).length;
   const before = ofTable();
-  // a fast drag, as a hand makes one: no rest anywhere until the end
+  // a fast drag, as a hand makes one: no rest anywhere until the end (but where a slow machine itself stood still in the
+  // middle of it for as long as a rest: those are counted)
+  await page.evaluate(() => { const w = window as unknown as { __rests: number }; let at = 0; w.__rests = 0; addEventListener('pointermove', () => { const now = performance.now(); if (at && now - at > 130) w.__rests++; at = now; }, true); });
   const d = await drag(page, 0.05, 0.95, 40, 0);
   const during = (await (await page.request.get('/__wants')).json()) as unknown[];
   expect(during, 'voicing asked for while dragging').toEqual([]);
   // resting at the end: its words (and the next comment's) are fetched once the finger has been still 150 ms; the
   // forty comments it passed, never
   await page.waitForTimeout(400);
-  expect(ofTable() - before, 'sidecars fetched for a 40-step drag').toBeLessThanOrEqual(2);
+  const rests = await page.evaluate(() => (window as unknown as { __rests: number }).__rests);
+  expect(ofTable() - before, `sidecars fetched for a 40-step drag (and ${rests} rests on the way)`).toBeLessThanOrEqual(2 * (1 + rests));
   await d.up();
   await step(page, 30);
   const wants = (await (await page.request.get('/__wants')).json()) as { table: number; from: number }[];

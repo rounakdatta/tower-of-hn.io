@@ -53,17 +53,22 @@ export class UI {
     this.standing();
   }
   /** Where the floor's name (until `titled`, in the page's own time, as its animation is: the scene's stands still in a tab
-   *  that's hidden), a note and some code are, for signs and captions to keep clear of: measured as they come up, and again
+   *  that's hidden), a hint, a note and some code are, for signs and captions to keep clear of: measured as they come up, and again
    *  when the window or the screen changes under them. */
   private standing() {
     const c = $('card'), w = c.offsetWidth, h = c.offsetHeight;
     const up = (id: string, by: number) => { const e = $(id); return e.classList.contains('show') ? { x: e.offsetLeft - by, y: e.offsetTop - by, w: e.offsetWidth + by * 2, h: e.offsetHeight + by * 2 } : null; };
     this.title = { x: (innerWidth - w) / 2 - 14, y: innerHeight * 0.4 - h / 2 - 14, w: w + 28, h: h + 28 };
     this.note = up('toast', 4); this.panel = up('code', 10);
+    // (a hint only where it's up under the title, on a phone or in a small window: elsewhere it's along the bottom)
+    const words = document.createRange(); words.selectNodeContents($('hint'));
+    const b = words.getBoundingClientRect();
+    this.hinted = b.width && b.top < innerHeight / 3 ? { x: b.left, y: b.top, w: b.width, h: b.height } : null;
   }
   private title: Box = { x: 0, y: 0, w: 0, h: 0 };
   private titled = 0;
   private note: Box | null = null;
+  private hinted: Box | null = null;
   private panel: Box | null = null;
   /** the window has changed size: what's measured is measured again */
   resized() { this.under = 0; this.sized = ''; this.standing(); this.subs.resized(); }
@@ -80,7 +85,7 @@ export class UI {
     this.toastTimer = window.setTimeout(gone, act ? 6000 : 3600);
   }
   flash() { const f = $('fade'); f.classList.remove('go'); void f.offsetWidth; f.classList.add('go'); }
-  hint(text: string) { $('hint').textContent = text; }
+  hint(text: string) { $('hint').textContent = text; this.standing(); }
   /** under the aiming dot (first person at a desk): what a click would do */
   aim(text: string) { const el = $('aim'); if (el.textContent !== text) el.textContent = text; el.classList.toggle('show', !!text); }
 
@@ -266,10 +271,10 @@ export class UI {
    *  for it: a dark table with nobody at it says that itself) */
   asOf: ((s: TableSpot) => { turns: number; people: number } | null) | null = null;
   private cand: { s: TableSpot; d: number; x: number; y: number }[] = [];
-  /** the signs that are up, and while they are, the floor's name and a note (px, from their top left): a caption keeps
+  /** the signs that are up, and while they are, the floor's name, a hint and a note (px, from their top left): a caption keeps
    *  clear of them */
   rects: Box[] = [];
-  /** where the title bar ends (signs stay under it) and where the map is (they wait beside it: it's glass, and words
+  /** where the title bar ends (signs stay under it, and under a hint that's there) and where the map is (they wait beside it: it's glass, and words
    *  under it show through), measured when the window's size changes */
   private under = 0; private sized = ''; private map = { x: 0, y: 0, w: 0, h: 0 };
   signs(you: THREE.Vector3, focus: TableSpot | null, speaking: (s: TableSpot) => Line | null) {
@@ -297,6 +302,8 @@ export class UI {
     this.rects.length = 0;
     if (performance.now() < this.titled) this.rects.push(this.title);
     if (this.note) this.rects.push(this.note);
+    if (this.hinted) this.rects.push(this.hinted);
+    const under = this.hinted ? Math.max(this.under, this.hinted.y + this.hinted.h + 5) : this.under;
     let used = 0;
     // (a building's whole floor can be in view: a few more than fit are tried, the nearest first, and the rest wait)
     let tried = 0;
@@ -306,11 +313,11 @@ export class UI {
       const k = c.s === focus ? 1.04 : Math.max(0.8, Math.min(1, 1.08 - c.d * 0.035));
       // (a building: where it would go first, by its last size; its words only if it will show)
       if (this.asOf && slot.w) {
-        const w0 = slot.w * k, h0 = slot.h * k, x0 = Math.max(w0 / 2 + 8, Math.min(vw - w0 / 2 - 8, c.x)), y0 = Math.max(h0 / 2 + this.under, c.y - h0 / 2);
+        const w0 = slot.w * k, h0 = slot.h * k, x0 = Math.max(w0 / 2 + 8, Math.min(vw - w0 / 2 - 8, c.x)), y0 = Math.max(h0 / 2 + under, c.y - h0 / 2);
         if (this.taken(x0, y0, w0, h0)) continue;
       }
       this.fill(slot, c.s, data, c.s === focus, speaking(c.s), compact);
-      const w = slot.w * k, h = slot.h * k, x = Math.max(w / 2 + 8, Math.min(vw - w / 2 - 8, c.x)), y = Math.max(h / 2 + this.under, c.y - h / 2);
+      const w = slot.w * k, h = slot.h * k, x = Math.max(w / 2 + 8, Math.min(vw - w / 2 - 8, c.x)), y = Math.max(h / 2 + under, c.y - h / 2);
       if (this.taken(x, y, w, h)) continue;              // waits for room
       this.rects.push({ x: x - w / 2, y: y - h / 2, w, h });
       // (a sign that hasn't moved isn't written again: a write is parsed CSS. In a building, whole pixels: the camera's

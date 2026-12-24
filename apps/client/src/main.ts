@@ -24,7 +24,7 @@ import { Scrubber, lineModel } from './scrubber.ts';
 import { Director } from './director.ts';
 import { HallView, LAMP_Y, TABLE_TOP, TALL_TOP } from './hallview.ts';
 import { tableUnder } from './building.ts';
-import { clearest, hidden, reach, turnsTo, COMPANY } from './view.ts';
+import { clearest, facesAway, hidden, past, reach, turnsTo, COMPANY } from './view.ts';
 import { Portrait } from './portrait.ts';
 import { Pacer, beatOf } from './pacer.ts';
 import { PlaceCards } from './placecards.ts';
@@ -402,7 +402,7 @@ function followFrame() {
     // someone else at the same table: in view and facing about this way, the camera turns to them; beside it or
     // behind, it goes round the table (never through it) to face them
     const unknown = followWho < 0;
-    followWho = who;
+    followWho = who; followHop = 0;
     const a0 = Math.atan2(camera.position.z - sp.pos.z, camera.position.x - sp.pos.x), a1 = Math.atan2(cam.z - sp.pos.z, cam.x - sp.pos.x);
     const da = Math.atan2(Math.sin(a1 - a0), Math.cos(a1 - a0));
     if (unknown && Math.abs(da) >= 0.9) followMisses++;  // (it had set up for someone not in the room yet, on the wrong side)
@@ -417,7 +417,7 @@ function followFrame() {
   const mid = camera.position.clone().lerp(cam, 0.5);
   mid.y = Math.min(roomY + hallView.height - 0.8, Math.max(camera.position.y, cam.y) + Math.min(6, d * 0.2));
   const midLook = rig.target.clone().lerp(head, 0.5);
-  moveCam([camera.position.clone(), mid, cam], [rig.target.clone(), midLook, head.clone()], followTime(d));
+  moveCam([camera.position.clone(), mid, cam], [rig.target.clone(), midLook, head.clone()], followHop = followTime(d));
 }
 /** Where the camera stands to film whoever says `turn` at a table: across it from them (their face, over the tabletop), in
  *  the table's own lane (clear by construction), a little round from there toward the one they answer, and past anybody's
@@ -451,7 +451,9 @@ function headsRound(sp: TableSpot, who: number) {
 }
 /** how long the camera takes to cross the hall to a table d metres off */
 const followTime = (d: number) => Math.max(1.1, Math.min(3.2, 1.0 + d / 12));
-floorVoice.travel = (sp) => (follow && mode === 'floor' && sp !== followSpot ? followTime(Math.hypot(camera.position.x - sp.pos.x, camera.position.z - sp.pos.z)) : 0);
+/** ...and how long the hop it's on takes (0: it's there) */
+let followHop = 0;
+floorVoice.travel = (sp) => (!follow || mode !== 'floor' ? 0 : sp !== followSpot ? followTime(Math.hypot(camera.position.x - sp.pos.x, camera.position.z - sp.pos.z)) : rig.busy(clock) ? followHop : 0);
 /** (seated) comment k on the floor is which of this table's turns (the director plays them in the order written) */
 function seatIndex(k: number) {
   const id = floorMode.clock?.comments[k]?.id;
@@ -1417,12 +1419,14 @@ function standUp() {
   leanBack = false;
   hideLine();
   const sp = director.spot, said = director.said, table = sp ?? { pos: new THREE.Vector3(0, 0, 0), radius: 0.6 } as TableSpot;
-  const at = standAt(table, camera.position);
+  let at = standAt(table, camera.position);
   // (a building: nobody goes anywhere because you got up. They're at their ease, and back in the audience a little later, as
   // after any comment on the floor; swapped at once, somebody who had come over to say something was gone from in front of
   // you. And whoever was on their feet, saying it, you still face)
   const acting = building ? crowd.shown() : [], who = director.line?.who ?? -1;
-  const face = acting.includes(who) && !crowd.people[who].pose.seated ? crowd.headPos(who) : facing(table, highTable(sp) ? 1.25 : 1.0);
+  const heard = acting.includes(who), face = heard && !crowd.people[who].pose.seated ? crowd.headPos(who) : facing(table, highTable(sp) ? 1.25 : 1.0);
+  // (their face: a close-up is taken from inside the circle, and up toward the camera from there was up behind them)
+  if (heard && facesAway(at, crowd.headPos(who), table.pos)) at = standAt(table, followAim(table, who, director.line!.turn, new THREE.Vector3()));
   director.stop(acting); setDof(false);
   if (!building && sp && !sp.bar) mixer.handBack(sp, said);
   mixer.exclude = null;
@@ -1436,8 +1440,9 @@ function standUp() {
   // line, up over the hall instead, left you without them)
   ui.tableLabels(spots, roomY, walkToTable, bestSpot(false)); ui.showLabels(true); map.show(true);
   if (hearNext) { const who = hearNext; hearNext = ''; hearOnly(who); return; }     // (off to hear someone: the camera goes there, not to your feet)
-  // (up over whoever is between: they've stood closer round since you sat down)
-  moveCam([camera.position.clone(), camera.position.clone().lerp(stand, 0.5).setY(roomY + (building ? 2.15 : EYE)), stand], [rig.target.clone(), look, look], 1.3, () => { if (mode === 'floor' && !follow) begin(); }, steer);
+  // (up over whoever is between: they've stood closer round since you sat down. And beside the lamp, not through it)
+  const via = past(table.pos, camera.position, stand, 0.6);
+  moveCam([camera.position.clone(), new THREE.Vector3(via.x, roomY + (building ? 2.15 : EYE), via.z), stand], [rig.target.clone(), look, look], 1.3, () => { if (mode === 'floor' && !follow) begin(); }, steer);
 }
 
 /** Back out through the glass in front of you, still facing the room: the tower comes into view as you pull away,
@@ -1844,6 +1849,7 @@ function frame(dt: number, draw = true) {
   if (mode === 'tower' && (cam.enabled || !entered)) { cam.update(dt); tower.faceYaw = cam.theta; }
   else if (mode === 'floor' && walk.enabled) walk.update(dt);
   else rig.update(clock, dt);
+  rig.tally();
   if (activeFloor || doorSlot >= 0) { camera.getWorldDirection(fwd); mixer.update(camera.position, fwd, dt); }
   uLift.value = Math.max(0, uLift.value - dt * 0.45);
   // the floor we fly into (or out of): its glass clears as we come close; inside, there is no slab at all; well
@@ -2089,10 +2095,10 @@ if (recording) {
       if (room.stage) for (let i = 0; i < audience.n; i++) if (audience.present(i)) { audience.headAt(i, v); out.push({ name: audience.names[i], x: v.x, y: v.y + roomY, z: v.z, table: false }); }
       return out;
     },
-    /** whose voice is heard now, in which comment, and whose mouth is saying it (nobody's, if they aren't there) */
     /** everybody there is to see, and how much of them (0..1): the crowd's people, and the audience's copies of them */
     shown: () => [...crowd.people.map((p, i) => ({ name: p.name, x: p.pose.pos.x, z: p.pose.pos.z, see: crowd.visible(i) })), ...audience.places.map((p, i) => ({ name: audience.names[i], x: p.x, z: p.z, see: audience.visible(i, clock) }))].filter((p) => p.see > 0),
-    saying: () => { const l = mode === 'table' ? director.line : building ? floorVoice.current() : null; return l ? { who: l.clip.who, by: l.turn.by, id: l.turn.id, mouth: l.who < 0 ? null : crowd.people[l.who]?.name ?? null } : null; },
+    /** whose voice is heard now, in which comment, and whose mouth is saying it (nobody's, if they aren't there) */
+    saying: () => { const l = mode === 'table' ? director.line : building ? floorVoice.current() : null; return l ? { who: l.clip.who, by: l.turn.by, id: l.turn.id, mouth: l.who < 0 || crowd.isHidden(l.who) ? null : crowd.people[l.who]?.name ?? null } : null; },
     speaking: () => { const l = director.line; return l && l.who >= 0 ? { name: crowd.people[l.who]?.name ?? '', i: l.who } : null; },
     /** (TIMELINE) where the table has got to, its turns, and the comment at t seconds into the conversation */
     position: () => director.position(),
@@ -2183,10 +2189,10 @@ if (recording) {
     floorT: (u: number) => (floorMode.clock ? tOf(floorMode.clock, u) : 0),
     /** (FLOOR_TIMELINE) the floor's comments in the order written (for tests: their moments, tables, writers) */
     floorComments: () => floorMode.clock?.comments.map((x) => ({ i: x.i, id: x.id, at: x.at, table: x.table, by: x.by })) ?? [],
-    floorSpeaking: () => { const l = floorVoice.current(); return l ? { by: l.turn.by, id: l.turn.id, table: l.spot.index, seated: l.who >= 0 ? !!crowd.people[l.who]?.pose.seated : null, at: l.who >= 0 ? { x: crowd.people[l.who].pose.pos.x, z: crowd.people[l.who].pose.pos.z } : null } : null; },
+    floorSpeaking: () => { const l = floorVoice.current(); return l ? { by: l.turn.by, id: l.turn.id, table: l.spot.index, seated: l.who >= 0 ? !!crowd.people[l.who]?.pose.seated : null, at: l.who >= 0 && !crowd.isHidden(l.who) ? { x: crowd.people[l.who].pose.pos.x, z: crowd.people[l.who].pose.pos.z } : null } : null; },
     floorHeld: () => floorVoice.held,
-    /** (FLOOR_TIMELINE) the camera on foot: where it is (x, z), whether it's on its way somewhere, whether it's following */
-    floorView: () => ({ cam: [camera.position.x, camera.position.z], busy: rig.busy(clock), following: follow, misses: followMisses, cuts: rig.cuts }),
+    /** (FLOOR_TIMELINE) the camera on foot: where it is (x, z), which way it looks, whether it's on its way somewhere, whether it's following */
+    floorView: () => ({ cam: [camera.position.x, camera.position.z], dir: camera.getWorldDirection(new THREE.Vector3()).toArray(), busy: rig.busy(clock), following: follow, misses: followMisses, cuts: rig.cuts }),
     /** where the camera would stand for `name` speaking at table k before they're in the room (x, z) */
     floorAim: (k: number, name: string) => { const sp = spots[k], u = sp?.table.turns.find((x) => x.by === name), c = u ? followAim(sp, -1, u, new THREE.Vector3()) : null; return c ? [c.x, c.z] : null; },
     /** the name cards that are out: whose, at which table, where, how far up */

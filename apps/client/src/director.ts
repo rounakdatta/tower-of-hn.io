@@ -18,6 +18,9 @@ import { HALL } from './hall.ts';
 
 /** a table's clear lane ends this far from its edge: past it, the audience (hall.ts) */
 const HALL_LANE_EDGE = HALL.FRONT + HALL.LANE - 0.1;
+/** how the camera gets to a shot; and how long after you sit down the screen is at its darkest (index.html, #fade), s */
+type How = 'cut' | 'glide' | 'dip';
+const DARK = 0.315;
 
 /** How a speaker's face sits for each delivery (the voice moves it from there, syllable by syllable). */
 
@@ -136,7 +139,10 @@ export class Director {
     // let the establishing shot breathe (quick: the first voice comes in under the shot, so sitting down is answered at once)
     this.cursor = this.audio.now() + (this.sync.play('quick') ? 0.6 : 1.6);
     for (const s of spot.seats) { const i = this.ix(s.name); if (i >= 0) this.crowd.active.add(i); }
-    this.wide(now, true);
+    // (from beside it the camera glides round to it. From across the hall it went that way too, for two seconds at head
+    // height through everybody between, the table in the picture only as it got there: that's a cut, as the screen dips
+    // dark; and so is any of them under reduced motion, which is the same place, no travel)
+    this.wide(now, !this.crowd.calm && this.rig.pos.distanceTo(this.center()) < 4.5 ? 'glide' : 'dip');
     this.shotUntil = now + 2.6;
     this.prefetch();
   }
@@ -689,9 +695,9 @@ export class Director {
   /** who the current shot is on (they cheat their face toward the lens) */
   private onCamera = -1;
 
-  /** Try angles, distances and heights around a preferred direction; cut (or glide) to the best. */
+  /** Try angles, distances and heights around a preferred direction; cut (glide, or cut as the screen dips dark) to the best. */
   private frame(target: THREE.Vector3, dir: THREE.Vector3, dist: number, lift: number, fov: number, subjects: Subject[], near: Set<number>,
-    o: { glide?: number; now?: number; dry?: boolean; name?: string; exposure?: number } = {}): number {
+    o: { how?: How; now?: number; dry?: boolean; name?: string; exposure?: number } = {}): number {
     let best: THREE.Vector3 | null = null, bestScore = -Infinity;
     const Y = new THREE.Vector3(0, 1, 0);
     // only people near the shot can block it or crowd the lens (a floor can hold 200): find them once per shot
@@ -732,7 +738,8 @@ export class Director {
     this.rig.fovTarget = fov;
     this.exposure = o.exposure ?? 1;
     this.onCamera = subjects[0]?.i ?? -1;
-    if (o.glide) this.rig.glide(best, target, o.glide, o.now ?? 0, 0.2, 0); else this.rig.cut(best, target, 0.12);
+    if (o.how === 'glide') this.rig.glide(best, target, 2.2, o.now ?? 0, 0.2, 0);
+    else this.rig.cut(best, target, 0.12, o.how === 'dip' ? (o.now ?? 0) + DARK : 0);
     this.cutAt = this.clockNow;
     this.shot = `${o.name ?? 'shot'} ${bestScore.toFixed(1)}`;
     return bestScore;
@@ -742,7 +749,7 @@ export class Director {
   /** portrait: no over-the-shoulder shots (the shoulder would fill a narrow frame), more singles */
   private get tall() { return this.rig.camera.aspect < 0.8; }
 
-  private wide(now: number, glide = false) {
+  private wide(now: number, how: How = 'cut') {
     if (!this.spot) return;
     const c = this.center();
     // stand between the table and the middle of the room, looking out: the city glows behind them
@@ -762,10 +769,10 @@ export class Director {
       if (back.lengthSq() < 0.04) back.set(0, 0, 1);
       back.normalize();
       const from = c.clone().addScaledVector(back, this.spot.radius + HALL_LANE_EDGE);
-      this.frame(up, back, from.distanceTo(up.clone().setY(from.y)), 1.72 - (up.y - this.roomY), 62, [{ i: -1, head: target, w: 0.3 }], new Set(), { glide: glide ? 2.2 : 0, now, name: 'wide hall' });
+      this.frame(up, back, from.distanceTo(up.clone().setY(from.y)), 1.72 - (up.y - this.roomY), 62, [{ i: -1, head: target, w: 0.3 }], new Set(), { how, now, name: 'wide hall' });
       return;
     }
-    this.frame(target, inward, this.spot.radius * 2 + 1.9, 0.85, 52, [{ i: -1, head: target, w: 0.3 }], new Set(), { glide: glide ? 2.2 : 0, now, name: 'wide' });
+    this.frame(target, inward, this.spot.radius * 2 + 1.9, 0.85, 52, [{ i: -1, head: target, w: 0.3 }], new Set(), { how, now, name: 'wide' });
   }
 
   /** A close single on someone's face, from the open side of the table. */
@@ -884,7 +891,7 @@ export class Director {
   }
 
   /** The establishing shot again (scrubbing: the room filling and emptying is the thing to watch). */
-  establish(now: number) { if (this.spot) { this.wide(now, true); this.shotUntil = 0; this.reactionAt = 0; } }
+  establish(now: number) { if (this.spot) { this.wide(now, this.crowd.calm ? 'cut' : 'glide'); this.shotUntil = 0; this.reactionAt = 0; } }
 
   /** Scrubbing: hold the conversation (the sound too) until a seek lets it go on from wherever it was taken. */
   hold(on: boolean) {

@@ -162,7 +162,8 @@ export class FloorVoice {
     }
     if (end - now > lead) return null;
     const said = c.comments[a], spot = this.spots[said.table], turn = this.turnOf.get(said.id);
-    return spot && turn ? { spot, who: this.room.who(turn.by), turn } : null;
+    // (somebody still at another table: the camera looks to where they'll be, not back at where they are)
+    return spot && turn ? { spot, who: this.room.whoFor(spot, turn.by), turn } : null;
   }
 
   /** what's being said right now (for the caption), or null */

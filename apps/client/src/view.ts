@@ -48,3 +48,17 @@ export function clearest(c: { x: number; z: number }, r: number, y: number, a0: 
   }
   return best;
 }
+
+interface Spot { x: number; z: number }
+/** (on the floor plan) Would somebody whose head is at `head`, turned to `c`, have their back to you at `at`, or an ear? */
+export function facesAway(at: Spot, head: Spot, c: Spot) {
+  const x = at.x - head.x, z = at.z - head.z, u = c.x - head.x, v = c.z - head.z;
+  return x * u + z * v < 0.2 * Math.hypot(x, z) * Math.hypot(u, v);
+}
+/** (on the floor plan) Half way from a to b; or, where the way there goes over `c`, the point beside it, `clear` of it. */
+export function past(c: Spot, a: Spot, b: Spot, clear: number): Spot {
+  const x = b.x - a.x, z = b.z - a.z, l = Math.hypot(x, z) || 1, along = ((c.x - a.x) * x + (c.z - a.z) * z) / l, side = ((c.x - a.x) * z - (c.z - a.z) * x) / l;
+  if (along < 0.1 || along > l - 0.1 || Math.abs(side) >= clear) return { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 };
+  const off = side > 0 ? side - clear : side + clear;
+  return { x: a.x + (x * along + z * off) / l, z: a.z + (z * along - x * off) / l };
+}

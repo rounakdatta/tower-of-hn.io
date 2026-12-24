@@ -262,12 +262,23 @@ test('a small floor is still a room; a floor whose comments carry no times is th
   expect((await floor(page)).on, 'no times, no clock: the room as it was').toBe(false);
 });
 
-test('reduced motion: the same room at every moment, without the growing and the ripple', async ({ page }) => {
+test('reduced motion: the same room at every moment, without the growing and the ripple; and you\'re at a table, or up from it, without being flown there', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await enter(page, 'onepassword');
   await call(page, 'floorAt', 7800); await settle(page);
   await same(page, 'reduced motion');
   expect((await floor(page)).here).toBeGreaterThan(10);
+  const flown = () => page.evaluate(() => {
+    const t = (window as unknown as { __tohn: Record<string, (...a: any[]) => any> }).__tohn; let { cam, cuts } = t.floorView(), cut = 0, far = 0;
+    for (let n = 0; n < 75; n++) { t.frame(1 / 30, false); const v = t.floorView(), d = Math.hypot(v.cam[0] - cam[0], v.cam[1] - cam[1]); if (v.cuts !== cuts) cut++; else far = Math.max(far, d); ({ cam, cuts } = v); }
+    return { cut, far };
+  });
+  for (const go of [['sit', 0], ['a hand on the line'], ['standUp'], ['goTo', 9], ['sit', 9]]) {
+    // (dragging the line at a table brings its wide shot back)
+    const held = go[0] === 'a hand on the line' ? await drag(page, 0.3, 0.5, 4, 0) : void await call(page, go[0] as string, ...go.slice(1)), f = await flown();
+    await held?.up();
+    expect(f.cut, `${go.join(' ')}: a cut`).toBeGreaterThan(0); expect(f.far, 'metres in a frame, but for that').toBeLessThan(0.02);
+  }
 });
 
 test('cheap at any size: a scrub costs the CPU well under a millisecond a frame (800 people, and the 1Password floor), and 1,000 seeks leave the heap where it was', async ({ page }, info) => {
