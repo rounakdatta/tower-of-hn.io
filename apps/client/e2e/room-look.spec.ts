@@ -142,6 +142,19 @@ test('words on a card can be read whatever is behind it, a lit sign or a lamp; a
   const read = async (what: string, sel: string) => { const w = await worst(page, sel); expect(w.n, `${what}: words on it`).toBeGreaterThan(0); expect(w.ratio, `${what}: ${w.text}`).toBeGreaterThan(4.5); };
   await call(page, 'focus', 0); await step(page, 60); await page.waitForTimeout(300);
   await read('the floor\'s card', '#focus'); await read('the button', '#lean');
+  // (the line under the name is on no card: a shade over the top of the picture is all there is between it and the tower's lit
+  // signs, on a small screen. Its words against that shade, with pure white under it)
+  if ((page.viewportSize()?.width ?? 0) < 900) {
+    const live = page.locator('#live'), bare = await page.addStyleTag({ content: 'html, body { background:#fff !important } canvas { visibility:hidden } #live { color:transparent !important } #live::before { visibility:hidden } #brand { text-shadow:none !important }' });
+    const png = (await page.screenshot({ clip: (await live.boundingBox())! })).toString('base64'); await bare.evaluate((e) => (e as HTMLElement).remove());
+    const lit = await page.evaluate(async ([png, color]) => {
+      const im = await createImageBitmap(new Blob([Uint8Array.from(atob(png), (c) => c.charCodeAt(0))])), x = new OffscreenCanvas(im.width, im.height).getContext('2d')!; x.drawImage(im, 0, 0);
+      const lum = (c: ArrayLike<number>) => { const [r, g, b] = [c[0], c[1], c[2]].map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4)); return 0.2126 * r + 0.7152 * g + 0.0722 * b; }, d = x.getImageData(0, 0, im.width, im.height).data;
+      let most = 0; for (let i = 0; i < d.length; i += 4) most = Math.max(most, lum(d.subarray(i, i + 3)));
+      return (lum(color.match(/\d+/g)!.map(Number)) + 0.05) / (most + 0.05);
+    }, [png, await live.evaluate((e) => getComputedStyle(e).color)] as const);
+    expect(lit, 'the line under the name, over a lit sign').toBeGreaterThan(4.5);
+  }
   await call(page, 'enter', 0); await page.waitForFunction(() => (window as unknown as W).__tohn.mode() === 'floor');
   await step(page, 180); await named(page); await step(page, 10);
   await read('the title', '#floorbar'); await read('the tables\' signs', '#labels .tlabel.on');
