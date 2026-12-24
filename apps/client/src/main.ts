@@ -59,7 +59,7 @@ if (history.state?.lost) history.replaceState({ ...history.state, lost: undefine
 const startOver = (after: number[]) => { history.replaceState({ ...history.state, lost: after }, ''); location.reload(); };
 const says = document.querySelector('#splash p')!, way = document.getElementById('enter') as HTMLButtonElement;
 const asked = async () => {
-  says.textContent = 'This device keeps taking the picture away. It may be short of memory: closing other tabs can help.';
+  says.textContent = 'This device keeps taking the picture away. It may be short of memory: closing other tabs can help, and so can waiting a minute.';
   way.textContent = 'Try again'; way.disabled = false;
   await new Promise((press) => way.addEventListener('click', press, { once: true }));
   way.textContent = 'Waking the tower…'; way.disabled = true;
@@ -84,7 +84,7 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.08;
 document.body.prepend(renderer.domElement);
 try { await renderer.init(); } catch (e) {
-  // (just after it's been taken away, a browser may not give one for a while)
+  // (just after it's been taken away, a browser may not give one for a while: Chrome, for up to two minutes)
   if (lost.length) { await asked(); startOver(lost.slice(-2)); }
   // neither WebGPU nor WebGL2: say so on the door instead of leaving it waking forever
   else way.textContent = 'This browser can’t draw the tower: try a recent Chrome, Safari or Firefox';
