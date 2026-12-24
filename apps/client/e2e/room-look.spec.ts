@@ -75,12 +75,13 @@ test('in the hall: it snows outside and not in, the skylight shows the night\'s 
     const f = H / 2 / Math.tan((25 * Math.PI) / 180), at = stars.map((s) => { const x = s.x - W / 2, z = s.y - H / 2, k = 340 / Math.hypot(x, z, f); return [x * k, z * k]; }), steps = new Map<string, number>();
     for (const [i, a] of at.entries()) for (const [j, b] of at.entries()) if (i !== j && b[0] >= a[0] && Math.hypot(b[0] - a[0], b[1] - a[1]) < 40) { const k = `${Math.round(b[0] - a[0])},${Math.round(b[1] - a[1])}`; steps.set(k, (steps.get(k) ?? 0) + 1); }
     const wide = stars.filter((s) => s.size > 1);
-    return { n: stars.length, biggest: Math.max(...stars.map((s) => s.size)), inStep: Math.max(0, ...steps.values()), wide: wide.length, soft: wide.filter((s) => s.soft).length };
+    const counts = [...steps.values()], usual = counts.reduce((a, b) => a + b, 0) / counts.length;
+    return { n: stars.length, biggest: Math.max(...stars.map((s) => s.size)), inStep: Math.max(...counts) / usual, wide: wide.length, soft: wide.filter((s) => s.soft).length };
   }, height);
   expect(sky.n, 'stars in the skylight').toBeGreaterThan(60);
   expect(sky.biggest, 'the biggest of them, px across').toBeLessThan(12);
   expect(sky.wide, 'stars wider than a pixel').toBeGreaterThan(50); expect(sky.soft / sky.wide, 'of those, how many are brightest in the middle').toBeGreaterThan(0.8);
-  expect(sky.inStep / sky.n, 'how many of them have another just as far off, the same way (a hundredth, strewn at random; an eighth, in rows)').toBeLessThan(0.05);
+  expect(sky.inStep, 'how often the commonest step from one to another comes, against the usual one (3 times, strewn at random; 9, in rows)').toBeLessThan(5.5);
 
   // everyone here with white hair, at their own table, under its lamp: it's still hair (it was one flat white shape, with a glow)
   const white = await page.evaluate(async () => {
