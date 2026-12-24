@@ -141,12 +141,12 @@ export class Director {
     this.prefetch();
   }
 
-  stop() {
+  stop(easing: number[] = []) {
     for (const s of this.sched) { try { s.src.stop(); } catch { /* already done */ } }
     this.sched = []; this.current = null; this.playing = false;
     this.glances = []; this.events = [];
     // only this table's people: the other tables in earshot are acting for themselves now
-    this.crowd.settle(this.spot ? this.spot.seats.map((s) => this.ix(s.name)).filter((i) => i >= 0) : []);
+    this.crowd.settle(this.spot ? this.spot.seats.map((s) => this.ix(s.name)).filter((i) => i >= 0 && !easing.includes(i)) : []);
     this.perf?.reset();
     this.ui.subtitle(null); this.ui.placard(null); this.ui.code(null); this.ui.waiting(null);
   }

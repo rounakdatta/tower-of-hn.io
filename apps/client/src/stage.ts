@@ -35,7 +35,7 @@ export class Stage {
   /** people walking home (crowd index -> audience index) */
   private homing = new Map<number, number>();
   /** is a point (world) in view now? (main.ts: the camera's frustum) */
-  seen: (p: THREE.Vector3) => boolean = () => true;
+  seen: (p: THREE.Vector3, within?: number) => boolean = () => true;
   /** everyone on the floor (the honest count) */
   people = 0;
 
@@ -192,11 +192,18 @@ export class Stage {
     const facing = Math.atan2(t.x - from.x, t.z - from.z), turn = this.audience.placed(a) ? this.audience.headTurn(a, this.clock()) : { yaw: 0, down: 0 }, d = home.facing - facing;
     const i = this.crowd.show(name, { pos: from, facing, seated: false }, { yaw: Math.atan2(Math.sin(turn.yaw + d), Math.cos(turn.yaw + d)), down: turn.down });
     if (i < 0) return null;
+    if (!quiet) this.crowd.fadeIn(i);
     if (!had) this.room.forget(i);                            // (a slot someone else had: nothing of theirs carries over)
     this.audience.away(a, true, this.clock(), !quiet);
     this.homing.delete(i);
     void now;
     return { i, from, quiet };
+  }
+
+  /** Person i, who came with no walk, is standing here now: if you can see that, however far off, they fade in (but not
+   *  into the first picture after a cut: they're in it) */
+  appear(i: number, at: THREE.Vector3) {
+    if (this.clock() >= this.cutUntil && this.seen(new THREE.Vector3(at.x, this.crowd.group.position.y + 1.4, at.z), Infinity)) this.crowd.fadeIn(i);
   }
 
   /** A place at the front of `spot` for crowd person i, nearest `from`: a free one, or one made free (whoever there has
@@ -244,8 +251,11 @@ export class Stage {
     }
   }
 
-  /** until this moment (scene clock) whoever steps forward is simply there: a seek cuts to them (TIMELINE) */
+  /** until this moment (scene clock) whoever steps forward is simply there: you've just landed, or a seek cuts to them
+   *  (TIMELINE) */
   instantUntil = -1;
+  private cutUntil = -1;
+  cutting() { this.instantUntil = this.cutUntil = this.clock() + 1.2; }
 
   /**
    * A table's front as of a moment (TIMELINE: a seek): everyone standing there who isn't in `keep` (who says this
@@ -344,7 +354,7 @@ export class Stage {
     this.crowd.walkTo(i, this.room.route(pos, to), Math.atan2(home.x - to.x, home.z - to.z), () => {
       if (this.homing.get(i) !== a) return;
       this.homing.delete(i);
-      this.crowd.hide(i);
+      this.crowd.hide(i, true);
       this.audience.away(a, false, this.clock());
     }, 1.1);
     void now;

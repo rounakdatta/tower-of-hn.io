@@ -96,6 +96,7 @@ export class Room {
       const p = this.crowd.people[i];
       p.pose.pos.copy(place); p.pose.facing = Math.atan2(spot.pos.x - place.x, spot.pos.z - place.z);
       this.crowd.active.add(i);
+      this.stage!.appear(i, place);
       spot.seats.push({ name, pos: p.pose.pos, facing: p.pose.facing, seated: false });
       this.onArrive(i, spot);
       return 'here';

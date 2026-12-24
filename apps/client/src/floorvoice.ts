@@ -94,6 +94,8 @@ export class FloorVoice {
 
   /** the people at fronts the narration brought (crowd indices) */
   speakers() { return this.fronts.keys(); }
+  /** ...and whoever was at the table you've just got up from: at their ease, there a little longer, and then back too */
+  linger(who: number[]) { for (const i of who) { relax(this.crowd.target(i)!); this.fronts.set(i, this.audio.now()); } }
   /** Voices that landed since (comment id → its voicing): the comments still to come play them. */
   voices(v: Map<number, Turn['v']>) {
     for (const [id, x] of v) {
