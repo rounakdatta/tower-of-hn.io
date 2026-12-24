@@ -49,9 +49,33 @@ const beats: number[] = [];
 let timed = recording;
 if (!timed) requestAnimationFrame(function beat(t) { beats.push(t); if (!timed) requestAnimationFrame(beat); });
 
+// ---------------------------------------------------------------- the picture, taken away
+// A device can take the picture back: a phone short of memory, a tab left for an hour, a driver that fell over. three never gets
+// it again, and the voices went on in the dark. So the page starts over, and its address brings back the floor, the table and
+// the moment. Twice within five minutes, and it comes back as light as it gets; three times, and it waits to be asked
+const lost = ((history.state?.lost ?? []) as number[]).filter((t) => Date.now() - t < 300_000), frail = lost.length > 1;
+if (history.state?.lost) history.replaceState({ ...history.state, lost: undefined }, '');
+const startOver = (after: number[]) => { history.replaceState({ ...history.state, lost: after }, ''); location.reload(); };
+const says = document.querySelector('#splash p')!, way = document.getElementById('enter') as HTMLButtonElement;
+const asked = async () => {
+  says.textContent = 'This device keeps taking the picture away. It may be short of memory: closing other tabs can help.';
+  way.textContent = 'Try again'; way.disabled = false;
+  await new Promise((press) => way.addEventListener('click', press, { once: true }));
+  way.textContent = 'Waking the tower…'; way.disabled = true;
+};
+if (lost.length > 2) await asked();
+if (lost.length) says.textContent = 'This device took the picture away for a moment, so the page started over. Come back in: it goes on from where you were.';
+
 // ---------------------------------------------------------------- renderer + post
-const renderer = new THREE.WebGPURenderer({ antialias: true, forceWebGL: params.has('webgl') });
-const DPR_CAP = Math.min(devicePixelRatio, recording ? 1 : 1.75);
+const renderer = new THREE.WebGPURenderer({ antialias: true, forceWebGL: params.has('webgl') || frail });
+const gone = renderer.onDeviceLost;
+renderer.onDeviceLost = (info) => {
+  gone.call(renderer, info);
+  // (in a tab nobody's looking at, the voices have the floor until somebody does)
+  const again = () => { if (!document.hidden) startOver([...lost, Date.now()]); };
+  document.addEventListener('visibilitychange', again); again();
+};
+const DPR_CAP = Math.min(devicePixelRatio, recording ? 1 : frail ? 1.25 : 1.75);
 let dpr = DPR_CAP;
 renderer.setPixelRatio(dpr);
 renderer.setSize(innerWidth, innerHeight);
@@ -59,9 +83,10 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.08;
 document.body.prepend(renderer.domElement);
 try { await renderer.init(); } catch (e) {
+  // (just after it's been taken away, a browser may not give one for a while)
+  if (lost.length) { await asked(); startOver(lost.slice(-2)); }
   // neither WebGPU nor WebGL2: say so on the door instead of leaving it waking forever
-  const b = document.getElementById('enter') as HTMLButtonElement | null;
-  if (b) b.textContent = 'This browser can’t draw the tower: try a recent Chrome, Safari or Firefox';
+  else way.textContent = 'This browser can’t draw the tower: try a recent Chrome, Safari or Firefox';
   throw e;
 }
 
@@ -99,7 +124,7 @@ const liteOut = color.mul(vignette).mul(warm);
 /** the finish on the picture. Each kind keeps its own pipeline: one whose output changed was built again, bloom and all, in
  *  the frame you sat down and the frame you got up */
 const plain = new THREE.RenderPipeline(renderer, plainOut), film = new THREE.RenderPipeline(renderer, dofOut), bare = new THREE.RenderPipeline(renderer, liteOut);
-let dofOn = false, lite = params.has('lite');
+let dofOn = false, lite = params.has('lite') || frail;
 /** shallow focus only at the table: film-like close-ups, no cost elsewhere */
 function setDof(on: boolean) { dofOn = on; }
 function goLite(on: boolean) {
@@ -1133,7 +1158,8 @@ async function enterFloor(sid: number, push = false, listen = false) {
   roomY = floorY(rank) - FLOOR_H * 0.47;
   const slot = tower.slotOf.get(sid) ?? -1;
   prewarm(sid, 2);
-  nav(`?story=${sid}`, push && mode === 'tower');
+  // (a link goes on saying where it leads until you're there)
+  nav(deepLinked && sid === linked ? location.search : `?story=${sid}`, push && mode === 'tower');
   mode = 'floor'; ui.mode('floor'); cam.enabled = false; walk.disable(); awake();
   ui.tip(null); ui.hint(''); ui.sitDown(null);
   const out = new THREE.Vector2(camera.position.x, camera.position.z).normalize();
@@ -2312,7 +2338,7 @@ if (recording) {
     arrive();
     if (linked && sync.head?.tower.includes(linked)) { deepLinked = true; after(1.2, () => enterFloor(linked)); }
     else if (autopilot) after(4, () => sync.head && enterFloor(sync.head.tower[0]));
-  });
+  }, lost.length ? 'Come back in' : 'Enter the tower');
   // keep the conversation going when the tab is hidden (rAF stops; a timer keeps scheduling audio)
   let bg = 0;
   document.addEventListener('visibilitychange', () => {

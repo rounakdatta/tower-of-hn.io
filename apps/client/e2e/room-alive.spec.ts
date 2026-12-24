@@ -143,6 +143,56 @@ test('a tab opened behind another hasn\'t been waiting: come to it later, and th
   await expect(splash, 'and not for ever').toHaveClass(/gone/);
 });
 
+/** the site as it's served: its data at its own address, and how the room plays in the data (what the page itself writes in the
+ *  address bar names neither), in a browser with WebGL alone */
+async function served(page: Page, query: string) {
+  await page.setViewportSize({ width: 480, height: 270 });
+  await page.addInitScript(() => { Object.defineProperty(navigator, 'gpu', { value: undefined }); });
+  await page.route((u) => u.pathname.startsWith('/live/'), async (route) => {
+    const url = route.request().url().replace('/live/', '/fx/n50/live/');
+    if (!/head\.json/.test(url)) return route.continue({ url });
+    const response = await route.fetch({ url }); await route.fulfill({ response, json: { ...(await response.json()), play: PLAY.split(',') } });
+  });
+  await page.goto(`/${query}`);
+  return { way: page.locator('#enter'), says: page.locator('#splash p') };
+}
+const takeAway = (page: Page) => page.evaluate(() => { document.querySelector('canvas')!.getContext('webgl2')!.getExtension('WEBGL_lose_context')!.loseContext(); });
+test('the device takes the picture away on your way to a table somebody sent you to: once you\'re looking, the page starts over, says why at the door, and leads you there', async ({ page }) => {
+  const link = '?story=50700050&table=50700095&t=27m35s', { way, says } = await served(page, link), search = () => new URL(page.url()).search;
+  await expect(way).toHaveText('Enter the tower', { timeout: 60_000 }); await way.click();
+  await page.waitForFunction(() => document.body.dataset.mode === 'floor', undefined, { timeout: 60_000 });
+  type Tab = { __hidden: boolean };
+  await page.evaluate(() => { const w = window as unknown as Tab; w.__hidden = true; Object.defineProperty(document, 'hidden', { get: () => w.__hidden }); });
+  await takeAway(page); await page.waitForTimeout(1000);
+  expect(await page.evaluate(() => (window as unknown as Tab).__hidden), 'nobody\'s looking: the voices would go on').toBe(true);
+  await Promise.all([page.waitForEvent('load'), page.evaluate(() => { (window as unknown as Tab).__hidden = false; document.dispatchEvent(new Event('visibilitychange')); })]);
+  await expect(way).toHaveText('Come back in', { timeout: 60_000 }); await expect(says).toHaveText(/took the picture away/);
+  expect(search(), 'where they were going').toBe(link);
+  await way.click();
+  // (27m35s is pg's, and at no other table does pg say anything)
+  await page.waitForFunction(() => document.body.dataset.mode === 'table' && document.querySelector('#subs .who')?.textContent?.startsWith('pg'), undefined, { timeout: 150_000, polling: 100 });
+  await page.waitForTimeout(3000);
+  const l = await look(page);
+  expect(l.colours, 'a picture').toBeGreaterThan(120); expect(l.most, 'not one flat colour').toBeLessThan(0.6); expect(l.warm, 'the room, in lamplight').toBeGreaterThan(0.1);
+  await expect.poll(search, { message: 'the address goes on naming where you are' }).toMatch(/^\?story=50700050&table=50700095&t=\w+$/);
+  await page.reload();
+  await expect(says, 'started over by hand, it\'s a visit like any other').toHaveText(/^The Hacker News front page/); await expect(way).toHaveText('Enter the tower', { timeout: 60_000 });
+});
+
+test('...taken away again, it comes back as light as it gets; and a third time it waits to be asked: it never goes round and round by itself', async ({ page }) => {
+  const { way, says } = await served(page, '?debug'), light = () => page.evaluate(() => (window as unknown as { __dbg: { pacer: { lite: boolean } } }).__dbg.pacer.lite);
+  const again = async (words: string) => { await Promise.all([page.waitForEvent('load'), takeAway(page)]); await expect(way).toHaveText(words, { timeout: 60_000 }); };
+  await expect(way).toHaveText('Enter the tower', { timeout: 60_000 });
+  await again('Come back in'); expect(await light(), 'the first time, all of it').toBe(false);
+  await again('Come back in'); expect(await light(), 'the second').toBe(true);
+  await again('Try again'); await expect(says).toHaveText(/keeps taking the picture away/);
+  await page.waitForTimeout(3000);
+  expect(await page.locator('canvas').count(), 'nothing is asked of the device meanwhile').toBe(0);
+  await way.click();
+  await expect(way).toHaveText('Come back in', { timeout: 60_000 }); await expect(says).toHaveText(/took the picture away/);
+  await way.click(); await expect(page.locator('#splash')).toHaveClass(/gone/, { timeout: 60_000 });
+});
+
 test('there\'s a way in however small the window: half a phone\'s screen, a phone on its side', async ({ page }) => {
   await page.goto(`/?webgl&data=/fx/onepassword/live/&play=${PLAY}`);
   const enter = page.locator('#enter');
