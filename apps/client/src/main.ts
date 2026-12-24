@@ -2217,18 +2217,21 @@ if (recording) {
   const pacer = new Pacer(beatOf(beats), DPR_CAP, touch, (p) => { goLite(p.lite); if (p.dpr !== dpr) renderer.setPixelRatio((dpr = p.dpr)); });
   pacer.lite = pacer.tried = lite; timed = true;
   let shown = 0;
-  // the tower first, off the frame: it comes up whole, and the door answers meanwhile. Then its first frame has both kinds of
-  // finish built (one is seen), and what's indoors follows while you're still at the door
+  // the tower first, off the frame: it comes up whole, and the door answers meanwhile. Then its first frame has every kind of
+  // finish built (one is seen; a machine the glow is too much for stood still for a third of a second when it went), and
+  // what's indoors follows while you're still at the door
   let frames = 0, seen!: () => void;
-  const there = new Promise<void>((r) => { seen = r; setTimeout(r, 8000); });      // (nobody waits at the door for ever)
+  const there = new Promise<void>((r) => { seen = r; setTimeout(r, 15_000); });    // (nobody waits at the door for ever)
   scenePass.compileAsync(renderer).catch(() => { /* then it's built as it's drawn */ }).then(() => {
     let first = !lite;
     renderer.setAnimationLoop((t) => {
       const dt = pacer.tick(t, mode === 'table' || (mode === 'floor' && walk.enabled && !walk.busy));
       if (!dt) return;
-      if (first) { first = false; frame(0, false); renderer.setRenderTarget(null); film.render(); }
+      if (first) { first = false; frame(0, false); renderer.setRenderTarget(null); film.render(); bare.render(); }
       frame(dt);
-      if (++frames === 3) seen();                          // (by the third, the first is on the screen)
+      // (the tower's there once the graphics card is done with it, and a pixel can be read back: on a cold machine three frames
+      // had been asked for while it was still building the first, and the door opened on a picture that stood still for 4 s)
+      if (++frames === 3) renderer.readRenderTargetPixelsAsync(scenePass.renderTarget, 0, 0, 1, 1).then(seen, seen);
       if (fpsTag) fpsTick(t - shown);
       shown = t;
     });

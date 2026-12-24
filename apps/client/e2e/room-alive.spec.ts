@@ -17,18 +17,18 @@ const press = (page: Page, x: number, y: number) => (test.info().project.use.has
 test('in the page\'s own time: the tower, the hall and a table are there on the screen, and nothing is built once the door is open', async ({ page }) => {
   await page.setViewportSize({ width: 480, height: 270 });  // (a renderer with no GPU, in real time)
   await page.addInitScript(() => {
-    const w = window as unknown as { __built: number[] }, P = WebGL2RenderingContext.prototype, link = P.linkProgram;
-    w.__built = [];
+    const w = window as unknown as Window & { __built: number[]; __late: number }, P = WebGL2RenderingContext.prototype, link = P.linkProgram, raf = w.requestAnimationFrame.bind(window);
+    w.__built = []; w.__late = 0;
     P.linkProgram = function (p) { w.__built.push(performance.now()); return link.call(this, p); };
+    w.requestAnimationFrame = (f) => raf((t) => { if (w.__late) setTimeout(() => raf(f), w.__late); else f(t); });
   });
-  let bare = 0;                                            // (a machine this slow is given the plain finish: one shader, then)
-  page.on('console', (m) => { if (/^render: lite/.test(m.text())) bare = 1; });
+  let plain = false; page.on('console', (m) => { if (/^render: lite/.test(m.text())) plain = true; });
   const wrong: string[] = []; page.on('pageerror', (e) => wrong.push(e.message));
   await page.goto(`/?debug&webgl&data=/fx/onepassword/live/&play=${PLAY}`);
   const built = () => page.evaluate(() => (window as unknown as { __built: number[] }).__built.length);
   await page.waitForFunction(() => { const b = (window as unknown as { __built: number[] }).__built; return b.length > 0 && performance.now() - b[b.length - 1] > 6000; }, undefined, { timeout: 200_000 });
   const made = await built(), dbg = (fn: string, ...a: unknown[]) => page.evaluate(([fn, a]) => (window as unknown as { __dbg: T }).__dbg[fn as string](...(a as unknown[])), [fn, a] as const);
-  expect(made, 'the tower, the hall, its people, both finishes').toBeGreaterThan(35);
+  expect(made, 'the tower, the hall, its people, every finish').toBeGreaterThan(35);
   const mode = (m: string) => page.waitForFunction((m) => (window as unknown as { __dbg: T }).__dbg.mix().mode === m, m, { timeout: 60_000 });
   const seen = async (what: string, indoors = false) => {
     const l = await look(page);
@@ -48,17 +48,27 @@ test('in the page\'s own time: the tower, the hall and a table are there on the 
   await seen('the hall, on your feet again', true);
   await page.keyboard.press('Escape'); await mode('tower'); await page.waitForTimeout(3000);
   await seen('the tower, from outside again');
-  expect(await built() - made, 'shaders built after the door').toBeLessThanOrEqual(bare);
+  // (nor where the glow is too much for a machine, frame after frame, and goes: it stood still for a third of a second then)
+  await page.evaluate(() => { (window as unknown as { __late: number }).__late = 60; });
+  await expect.poll(() => plain, { message: 'the plain finish', timeout: 60_000 }).toBe(true); await page.waitForTimeout(1500);
+  await seen('the tower, plainly');
+  expect(await built() - made, 'shaders built after the door').toBe(0);
   expect(wrong, 'nothing went wrong').toEqual([]);
 });
 
+/** a page whose frames are held back, whose graphics card says it's still busy, and in how many frames something was drawn */
+type Slow = { __held: FrameRequestCallback[] | null; __busy: boolean; __drew: boolean; __drawn: number };
 test('the door opens onto the tower, not into the dark: knocked on before there\'s a picture, it says so, and opens once there is', async ({ page }) => {
   await page.setViewportSize({ width: 480, height: 270 });
-  // (a machine that's a long time over its first picture)
+  // (a machine that's a long time over its first picture: frames don't come at all, and when they do, its graphics card is
+  // still at the first. Nothing else opens the door here: it doesn't stay shut for ever, as the next test has it)
   await page.addInitScript(() => {
-    const w = window as unknown as { __held: FrameRequestCallback[] | null }, raf = requestAnimationFrame.bind(window);
-    w.__held = [];
+    const w = window as unknown as Slow, raf = requestAnimationFrame.bind(window), later = setTimeout.bind(window), P = WebGL2RenderingContext.prototype as any, done = P.clientWaitSync;
+    w.__held = []; w.__busy = true; w.__drawn = 0;
+    for (const k of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced']) { const draw = P[k]; P[k] = function (...a: unknown[]) { w.__drew = true; return draw.apply(this, a); }; }
     window.requestAnimationFrame = (f) => (w.__held ? w.__held.push(f) : raf(f));
+    window.setTimeout = ((f: () => void, ms = 0, ...a: unknown[]) => later(f, ms > 9000 ? 1e9 : ms, ...a)) as typeof setTimeout;
+    P.clientWaitSync = function (...a: unknown[]) { return w.__busy ? this.TIMEOUT_EXPIRED : done.apply(this, a); };
   });
   const wrong: string[] = []; page.on('pageerror', (e) => wrong.push(e.message));
   await page.goto(`/?debug&webgl&data=/fx/onepassword/live/&play=${PLAY}`);
@@ -68,12 +78,32 @@ test('the door opens onto the tower, not into the dark: knocked on before there\
   await expect(door).toHaveText('Waking the tower…');
   await page.waitForTimeout(1500);
   await expect(splash, 'nothing to see yet').toHaveClass(/show/);
-  await page.evaluate(() => { const w = window as unknown as { __held: FrameRequestCallback[] | null }, held = w.__held!; w.__held = null; for (const f of held) requestAnimationFrame(f); });
+  await page.evaluate(() => {
+    const w = window as unknown as Slow, held = w.__held!; w.__held = null; for (const f of held) requestAnimationFrame(f);
+    const count = () => { if (w.__drew) w.__drawn++; w.__drew = false; requestAnimationFrame(count); }; requestAnimationFrame(count);
+  });
+  await page.waitForFunction(() => (window as unknown as Slow).__drawn > 8, undefined, { timeout: 60_000 });
+  await expect(splash, 'eight pictures asked for, and the first isn\'t done').toHaveClass(/show/);
+  await expect(door).toHaveText('Waking the tower…');
+  await page.evaluate(() => { (window as unknown as Slow).__busy = false; });
   await expect(splash).toHaveClass(/gone/, { timeout: 60_000 });
   await page.waitForTimeout(1500);
   const l = await look(page);
   expect(l.colours, 'the tower').toBeGreaterThan(120); expect(l.most, 'not one flat colour').toBeLessThan(0.6);
   expect(wrong, 'nothing went wrong').toEqual([]);
+});
+
+test('the door doesn\'t stay shut for ever: a graphics card that never says it\'s done', async ({ page }) => {
+  await page.setViewportSize({ width: 480, height: 270 });
+  await page.addInitScript(() => {
+    const later = setTimeout.bind(window);
+    window.setTimeout = ((f: () => void, ms = 0, ...a: unknown[]) => later(f, ms > 9000 ? ms / 5 : ms, ...a)) as typeof setTimeout;      // (sooner, here)
+    WebGL2RenderingContext.prototype.clientWaitSync = function () { return this.TIMEOUT_EXPIRED; };
+  });
+  await page.goto(`/?webgl&data=/fx/onepassword/live/&play=${PLAY}`);
+  await page.click('#enter');
+  await expect(page.locator('#splash')).toHaveClass(/gone/, { timeout: 60_000 });
+  await expect(page.locator('body')).not.toHaveClass(/door/);
 });
 
 test('there\'s a way in however small the window: half a phone\'s screen, a phone on its side', async ({ page }) => {
