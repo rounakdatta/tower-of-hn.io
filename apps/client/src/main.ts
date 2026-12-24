@@ -27,6 +27,7 @@ import { tableUnder } from './building.ts';
 import { clearest, facesAway, hidden, past, reach, toSee, turnsTo, COMPANY } from './view.ts';
 import { Portrait } from './portrait.ts';
 import { Pacer, beatOf } from './pacer.ts';
+import { fingersPress } from './press.ts';
 import { PlaceCards } from './placecards.ts';
 import { FloorMode } from './floormode.ts';
 import { FloorVoice } from './floorvoice.ts';
@@ -858,7 +859,7 @@ function replySheet() {
       if (!on && pausedForReply) {
         pausedForReply = false;
         if (director.paused) director.togglePause();
-        else if (audio.ctx?.state === 'suspended') audio.ctx.resume().catch(() => {});
+        else audio.wake();
         syncPause();
       }
       if (on) { walk.release(); ui.profile(null); }
@@ -1524,6 +1525,7 @@ function leaveFloor() {
   audio.sfx('whoosh');
 }
 
+fingersPress();
 document.getElementById('back')!.onclick = () => { if (only) { hearEveryone(); return; } leanBack = false; stepOut(mode === 'table' ? 2 : 1); };
 document.getElementById('lean')!.onclick = () => {
   audio.ensure();
@@ -1775,7 +1777,7 @@ if (navigator.mediaSession && !recording) {
     if (mode === 'table' && director.paused === want) { director.togglePause(); $id('pause').textContent = director.paused ? 'Play' : 'Pause'; }
     else if (mode === 'floor' && building && floorVoice.playing && floorVoice.paused === want) floorVoice.togglePause();
   };
-  ms.setActionHandler('play', () => toggle(true));
+  ms.setActionHandler('play', () => { toggle(true); audio.wake(); });
   ms.setActionHandler('pause', () => toggle(false));
   try { ms.setActionHandler('nexttrack', () => { if (mode === 'table') nextTable(); }); } catch { /* not offered */ }
 }
@@ -1792,6 +1794,13 @@ async function awake() {
   } else if (!want && wake) { const w = wake; wake = null; w.release().catch(() => {}); }
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') awake(); });
+
+// ---------------------------------------------------------------- the sound, taken away
+// a phone takes it for a call, an alarm, another app, and doesn't always give it back: a hall of people talking, and not a word.
+// Coming back to the page fetches it, or the next touch (or the play button on the lock screen), unless it was here that it
+// was put on hold
+const onHold = () => (mode === 'table' ? director.paused : floorVoice.paused);
+if (!recording) for (const k of ['visibilitychange', 'touchend', 'click', 'keydown']) addEventListener(k, () => { if (!document.hidden && !onHold()) audio.wake(); }, { capture: true, passive: true });
 
 // ---------------------------------------------------------------- the neon sign
 // it catches when you come in, stutters, holds; now and then its orange "of" buzzes. Steady if motion is reduced.

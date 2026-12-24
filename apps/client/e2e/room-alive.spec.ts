@@ -14,12 +14,12 @@ const saidBy = (who: string) => FLOOR.tables.flatMap((t) => t.turns).filter((u) 
 /** a real click, or a real tap on a phone */
 const press = (page: Page, x: number, y: number) => (test.info().project.use.hasTouch ? page.touchscreen.tap(x, y) : page.mouse.click(x, y));
 
-test('in the page\'s own time: the tower, the hall and a table are there on the screen, and nothing is built once the door is open', async ({ page }) => {
+test('in the page\'s own time: the tower, the hall and a table are there on the screen, nothing is built once the door is open, and if a call takes the sound, coming back or the next touch fetches it', async ({ page }) => {
   await page.setViewportSize({ width: 480, height: 270 });  // (a renderer with no GPU, in real time)
   await page.addInitScript(() => {
-    const w = window as unknown as Window & { __built: number[]; __late: number; __engines: number; AudioContext: typeof AudioContext }, P = WebGL2RenderingContext.prototype, link = P.linkProgram, raf = w.requestAnimationFrame.bind(window), Engine = w.AudioContext;
+    const w = window as unknown as Window & { __built: number[]; __late: number; __engines: number; __engine: AudioContext; AudioContext: typeof AudioContext }, P = WebGL2RenderingContext.prototype, link = P.linkProgram, raf = w.requestAnimationFrame.bind(window), Engine = w.AudioContext;
     w.__built = []; w.__late = 0; w.__engines = 0;
-    w.AudioContext = class extends Engine { constructor(...a: ConstructorParameters<typeof AudioContext>) { super(...a); w.__engines++; } };
+    w.AudioContext = class extends Engine { constructor(...a: ConstructorParameters<typeof AudioContext>) { super(...a); w.__engines++; w.__engine = this; } };
     P.linkProgram = function (p) { w.__built.push(performance.now()); return link.call(this, p); };
     w.requestAnimationFrame = (f) => raf((t) => { if (w.__late) setTimeout(() => raf(f), w.__late); else f(t); });
   });
@@ -44,14 +44,22 @@ test('in the page\'s own time: the tower, the hall and a table are there on the 
   // (the first sound engine takes a browser up to 600 ms, and the knock waited for it: it's had one by now. Not on a phone)
   expect(await page.evaluate(() => [(window as unknown as { __engines: number }).__engines, matchMedia('(hover: none)').matches]), 'sound engines before the knock').toEqual([test.info().project.use.hasTouch ? 0 : 1, !!test.info().project.use.hasTouch]);
   await page.click('#enter'); await page.waitForTimeout(3000);
-  expect((await dbg('mix') as { ctx: string }).ctx, 'and the one it plays on').toBe('running');
+  const sound = async () => (await dbg('mix') as { ctx: string }).ctx;
+  expect(await sound(), 'and the one it plays on').toBe('running');
   await seen('the tower');
+  // (what a phone does for a call: the sound's gone, and nobody here asked for that)
+  const taken = async () => { await page.evaluate(() => (window as unknown as { __engine: AudioContext }).__engine.suspend()); expect(await sound(), 'taken away').toBe('suspended'); }, comeBack = () => page.evaluate(() => { document.dispatchEvent(new Event('visibilitychange', { bubbles: true })); });
+  await taken(); await press(page, 240, 60); await expect.poll(sound, { message: 'back with the next touch' }).toBe('running');
+  await taken(); await comeBack(); await expect.poll(sound, { message: 'or as you come back from it' }).toBe('running');
   await dbg('enter', 0);
-  await mode('floor'); await expect(page.locator('body')).toHaveClass(/floorline/, { timeout: 60_000 });
+  await mode('floor'); await expect(page.locator('body')).toHaveClass(/floorline/, { timeout: 120_000 });   // (a flight of a few seconds, at a frame a second)
   await page.waitForTimeout(4000);
   await seen('the hall', true);
   await dbg('sit'); await mode('table'); await page.waitForTimeout(4000);
   await seen('a table', true);
+  await page.keyboard.press(' '); await expect.poll(sound, { message: 'on hold' }).toBe('suspended');
+  await page.evaluate(() => document.body.click()); await comeBack(); await page.waitForTimeout(400); expect(await sound(), 'on hold here, it stays so').toBe('suspended');
+  await page.keyboard.press(' '); await expect.poll(sound, { message: 'and on again' }).toBe('running');
   await page.keyboard.press('Escape'); await mode('floor'); await page.waitForTimeout(3000);
   await seen('the hall, on your feet again', true);
   await page.keyboard.press('Escape'); await mode('tower'); await page.waitForTimeout(3000);
@@ -404,6 +412,53 @@ test('a table can be tapped: you walk up to it; its people have their names in f
   await press(page, top!.x, top!.y); await step(page, 40);
   expect((await floor(page)).mode, 'sat down').toBe('table');
   expect((await call<{ table: { pos: number[] } }>(page, 'scene')).table.pos[0]).toBeCloseTo(t.x, 1);
+});
+
+test('a finger presses a button by leaving it: though the browser keeps the click to itself (Safari does, when something else comes into view meanwhile), with a thumb on the walking stick, and though the words on it change under the finger; dragged across one, it presses nothing', async ({ page }) => {
+  test.skip(!test.info().project.use.hasTouch, 'fingers');
+  await page.addInitScript(() => {
+    const w = window as unknown as { __clicks: number; __pressed: string[] }; w.__clicks = 0; w.__pressed = [];
+    addEventListener('click', (e) => { const on = (e.target as Element).closest('button, #map'); if (!e.isTrusted) { w.__pressed.push(on?.className ?? '?'); return; } e.stopImmediatePropagation(); if (on) w.__clicks++; }, true);
+  });
+  await enter(page, 'onepassword', '&t=2h');
+  const cdp = await page.context().newCDPSession(page), map = page.locator('#map'), m = (await map.boundingBox())!, at = { x: m.x + m.width / 2, y: m.y + m.height / 2 };
+  const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', ...touchPoints: { x: number; y: number; id: number }[]) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+  const you = async () => (await call<{ x: number; z: number }>(page, 'where'));
+  // the thumb lands on the floor and pushes; the other hand presses the map
+  await touch('touchStart', { x: 90, y: 560, id: 1 }); await touch('touchMove', { x: 90, y: 515, id: 1 }); await step(page, 10);
+  const from = await you();
+  await touch('touchStart', { x: 90, y: 515, id: 1 }, { ...at, id: 2 }); await step(page, 15);
+  const to = await you(); expect(Math.hypot(to.x - from.x, to.z - from.z), 'walking on').toBeGreaterThan(0.3);
+  await touch('touchEnd'); await expect(map, 'and the map is open').toHaveClass(/big/);
+  await page.touchscreen.tap(20, 300); await expect(map, 'pressed outside, it shuts').not.toHaveClass(/big/);
+  await touch('touchStart', { ...at, id: 3 }); await touch('touchMove', { x: at.x - 50, y: at.y, id: 3 }); await touch('touchEnd'); await page.waitForTimeout(300);
+  await expect(map, 'a finger that slid off it').not.toHaveClass(/big/);
+  // (the browser takes a finger that slides for its own, unless there's another)
+  const thumb = { x: 90, y: 560, id: 4 };
+  await touch('touchStart', thumb); await touch('touchStart', thumb, { ...at, id: 5 }); await touch('touchMove', thumb, { x: at.x - 50, y: at.y, id: 5 }); await touch('touchEnd'); await page.waitForTimeout(300);
+  await expect(map, 'nor a second one').not.toHaveClass(/big/);
+  // a sign, whose words are written again when somebody speaks there: pressed once, by the finger that was on it, and never by a later one
+  await named(page); let sign: { x: number; y: number } | undefined;
+  for (let a = 0; a < 6.3 && !sign; a += 0.3) {
+    await page.evaluate((a) => { const t = (window as unknown as { __tohn: T }).__tohn, w = t.where(); t.lookAt(w.x + Math.sin(a), w.z + Math.cos(a)); }, a); await step(page, 4);
+    sign = await page.evaluate(() => [...document.querySelectorAll('.tlabel.on .gist')].map((words) => { const r = words.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2; return { x, y, on: words.contains(document.elementFromPoint(x, y)) }; }).find((s) => s.on));
+  }
+  expect(sign, 'a table\'s sign').toBeDefined();
+  const pressed = () => page.evaluate(() => (window as unknown as { __pressed: string[] }).__pressed.splice(0)); await pressed();
+  await touch('touchStart', { x: sign!.x, y: sign!.y, id: 6 }); await page.evaluate(() => { for (const l of document.querySelectorAll('.tlabel')) l.innerHTML = String(l.innerHTML); }); await touch('touchEnd');
+  expect(await pressed(), 'the sign').toEqual([expect.stringContaining('tlabel')]);
+  await page.evaluate(() => { document.getElementById('labels')!.style.display = 'none'; }); await page.touchscreen.tap(sign!.x, sign!.y); await page.waitForTimeout(300);
+  expect(await pressed(), 'nothing\'s there any more').toEqual([]);
+  const back = (await page.locator('#back').boundingBox())!; await page.touchscreen.tap(back.x + back.width / 2, back.y + back.height / 2);
+  await expect.poll(() => call(page, 'mode'), { message: 'a button, once' }).toBe('tower');
+  expect(await page.evaluate(() => (window as unknown as { __clicks: number }).__clicks), 'and where the browser does send its own click, it isn\'t a second').toBe(0);
+});
+
+test('a finger held down is never taken for one picking out words, but for what\'s there to be read at leisure', async ({ page }) => {
+  await enter(page, 'onepassword', '&narrate&t=1h');
+  // (an iPhone turned the page blue: the map, then all of it. Chromium's emulated finger picks out nothing, so this asks the styles)
+  const picks = await page.evaluate(() => Object.fromEntries(['canvas', '#map', '#floorbar', '#labels .tlabel', '#subs', '#hint', '#sitdown', '#leave', '#code', '#profile'].map((s) => [s, getComputedStyle(document.querySelector(s)!).userSelect])));
+  expect(picks).toEqual({ canvas: 'none', '#map': 'none', '#floorbar': 'none', '#labels .tlabel': 'none', '#subs': 'none', '#hint': 'none', '#sitdown': 'none', '#leave': 'none', '#code': 'text', '#profile': 'text' });
 });
 
 test('while the camera follows the conversation, the first press is yours: a drag has the view at once and comes down to your feet without a jump, a tap is set down where it was, someone tapped is met, and the table being heard can be sat at', async ({ page }) => {

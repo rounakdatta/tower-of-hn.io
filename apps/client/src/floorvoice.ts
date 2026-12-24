@@ -87,7 +87,7 @@ export class FloorVoice {
   start(floor: Floor, c: FloorClock, spots: TableSpot[], from: number) {
     this.open(floor, c, spots, from);
     // (a pause anywhere, at a table or here, suspended the sound: what starts now is heard)
-    if (this.audio.ctx?.state === 'suspended' && !document.hidden) this.audio.ctx.resume().catch(() => {});
+    if (!document.hidden) this.audio.wake();
     this.cursor = this.audio.now() + 0.05;
     this.playing = c.comments.length > 0;
   }

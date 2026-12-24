@@ -130,7 +130,7 @@ export class Director {
     this.stop();
     this.floor = floor; this.spot = spot; this.roomY = roomY;
     // a table starts unpaused: if a pause had suspended the sound (Space, then N), it comes back with it
-    if (this.paused && this.audio.ctx?.state === 'suspended') this.audio.ctx.resume().catch(() => {});
+    if (this.paused) this.audio.wake();
     this.sync.coming = true;            // (the people you sit down with are worth one wait, whatever came of the last)
     this.turnIdx = Math.max(0, Math.min(from, spot.table.turns.length)); this.playing = true; this.paused = false; this.clipsDone = 0; this.waitSince = 0; this.callingSince = 0; this.breaking = [];
     this.perf?.reset();
