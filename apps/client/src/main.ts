@@ -1551,9 +1551,9 @@ let tabbed = false;
 addEventListener('pointerdown', () => { tabbed = false; }, true);
 const spaceTaken = (on: EventTarget | null) => !!(on as HTMLElement | null)?.closest?.(tabbed ? 'button, input, textarea' : 'input, textarea');
 addEventListener('keydown', (e) => {
+  if (reply?.open) { if (e.key === 'Escape') reply.escape(); return; }      // typing a reply never drives the room
   if (e.key === 'Tab') tabbed = true;
   // (an Esc that gave the mouse back is only that: it doesn't also leave the floor)
-  if (reply?.open) { if (e.key === 'Escape') reply.escape(); return; }      // typing a reply never drives the room
   if (e.key === 'Escape' && document.body.classList.contains('card-open')) { ui.profile(null); return; }   // one thing at a time
   if (e.key === 'Escape' && map.opened) { map.open(false); return; }
   if (e.key === 'Escape') { if (walk.locked || performance.now() - walk.unlockedAt < 500) return; if (mode === 'table') stepOut(1); else if (only) hearEveryone(); else if (mode === 'floor') { leanBack = false; stepOut(1); } }

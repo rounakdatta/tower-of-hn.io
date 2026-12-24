@@ -222,7 +222,8 @@ test('the keyboard finds everything on the screen that can be pressed, and nothi
   // (what was only see-through still took the focus, and was read out: five controls nobody sees before the door itself)
   /** each stop of the Tab key, from the top of the page */
   const stops = async () => {
-    await page.waitForTimeout(700);
+    // (what's fading in or out has done so, however slow the machine's pictures come: 700 ms wasn't always enough)
+    await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a instanceof CSSTransition).map((a) => a.finished.catch(() => {}))));
     await page.evaluate(() => { const top = document.createElement('i'); top.tabIndex = -1; document.body.prepend(top); top.focus(); top.remove(); });
     const out: { id: string; name: string; see: number }[] = [];
     for (let k = 0; k < 20; k++) {
@@ -265,7 +266,8 @@ test('the keyboard finds everything on the screen that can be pressed, and nothi
 
 test('the pause button says what it will do, whatever paused the table; and Space presses the button the Tab key is on, never again one that was clicked', async ({ page }) => {
   test.skip(!!test.info().project.use.hasTouch, 'a keyboard');
-  await enter(page, 'onepassword', '&narrate&t=3h');
+  await page.route(/hacker-news\.firebaseio/, (r) => r.fulfill({ json: null }));
+  await enter(page, 'onepassword', ',reply&narrate&t=3h');
   await call(page, 'sit'); await step(page, 90);
   const button = page.locator('#pause'), table = async () => JSON.stringify((await call<{ table: { pos: number[] } }>(page, 'scene')).table.pos);
   const is = async (says: string, what: string) => { await step(page, 2); await expect(button, what).toHaveText(says); expect((await call<{ playing: boolean }>(page, 'floor')).playing, `${what}: talking`).toBe(says === 'Pause'); };
@@ -279,6 +281,13 @@ test('the pause button says what it will do, whatever paused the table; and Spac
   was = await table(); await page.getByRole('button', { name: 'Next table' }).click(); await step(page, 60);
   const here = await table(); expect(here, 'clicked: the next table').not.toBe(was);
   await page.keyboard.press('Space'); await is('Play', 'Space after a click'); expect(await table(), 'and still that table').toBe(here);
+  await page.keyboard.press('Space'); await is('Pause', 'and again');
+  // (what the Tab key did while a reply was being written was the sheet's, though the focus comes back to what was clicked)
+  const sheet = page.locator('#reply');
+  await page.keyboard.press('r'); await expect(sheet).toBeVisible(); await is('Play', 'the table waits for a reply');
+  await page.keyboard.press('Tab'); await page.keyboard.press('Escape'); await expect(sheet).toBeHidden(); await is('Pause', 'and goes on after');
+  await expect(page.getByRole('button', { name: 'Next table' })).toBeFocused();
+  await page.keyboard.press('Space'); await is('Play', 'Space after a reply'); expect(await table(), 'and still that table').toBe(here);
   await page.keyboard.press('Space'); await is('Pause', 'and again');
   // the Tab key reaches it to press it
   await page.keyboard.press('Shift+Tab'); await expect(button).toBeFocused(); await page.keyboard.press('Tab'); await expect(page.getByRole('button', { name: 'Next table' })).toBeFocused();
