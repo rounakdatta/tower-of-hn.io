@@ -84,6 +84,7 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.08;
 document.body.prepend(renderer.domElement);
 try { await renderer.init(); } catch (e) {
+  renderer.domElement.remove();                           // (Chrome paints a picture it refused white: grey words on grey)
   // (just after it's been taken away, a browser may not give one for a while: Chrome, for up to two minutes)
   if (lost.length) { await asked(); startOver(lost.slice(-2)); }
   // neither WebGPU nor WebGL2: say so on the door instead of leaving it waking forever

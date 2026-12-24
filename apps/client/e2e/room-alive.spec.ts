@@ -203,6 +203,31 @@ test('...taken away again, it comes back as light as it gets; and a third time i
   await way.click(); await expect(page.locator('#splash')).toHaveClass(/gone/, { timeout: 60_000 });
 });
 
+test('the graphics process dying for real: the page comes back by itself, and once the browser gives it no picture any more, it asks, in words you can read', async ({ playwright, baseURL }) => {
+  test.skip(!!test.info().project.use.hasTouch, 'once will do');
+  // (a browser of its own: after this it gives nobody a picture for a while)
+  const own = await playwright.chromium.launch(test.info().project.use.launchOptions);
+  try {
+    const page = await (await own.newContext({ baseURL })).newPage(), cdp = await own.newBrowserCDPSession(), { way, says } = await served(page, '');
+    const refused: string[] = []; await page.exposeFunction('__refused', (why: string) => { refused.push(why); });
+    await page.addInitScript(() => { addEventListener('webglcontextcreationerror', (e) => (window as unknown as { __refused(why: string): void }).__refused((e as WebGLContextEvent).statusMessage), true); });
+    await expect(way).toHaveText('Enter the tower', { timeout: 60_000 });
+    const die = () => Promise.all([page.waitForEvent('load'), cdp.send('Browser.crashGpuProcess').catch(() => { /* it's gone before it has answered */ })]);
+    await die(); await expect(way, 'the first time').toHaveText('Come back in', { timeout: 60_000 });
+    await die(); await expect(way).toHaveText('Try again', { timeout: 60_000 }); await expect(says).toHaveText(/waiting a minute/);
+    expect(refused, 'by the browser itself').not.toEqual([]);
+    // the words, and what's behind them, as they are on the screen
+    const png = (await page.screenshot({ clip: (await says.boundingBox())! })).toString('base64');
+    const { back, words } = await page.evaluate(async (png) => {
+      const img = await createImageBitmap(new Blob([Uint8Array.from(atob(png), (c) => c.charCodeAt(0))], { type: 'image/png' })), c = new OffscreenCanvas(img.width, img.height).getContext('2d')!; c.drawImage(img, 0, 0);
+      const d = c.getImageData(0, 0, img.width, img.height).data, lum: number[] = [], lin = (v: number) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4);
+      for (let i = 0; i < d.length; i += 4) lum.push(0.2126 * lin(d[i]) + 0.7152 * lin(d[i + 1]) + 0.0722 * lin(d[i + 2])); lum.sort((a, b) => a - b);
+      return { back: lum[lum.length >> 1], words: lum[Math.floor(lum.length * 0.99)] };
+    }, png);
+    expect((words + 0.05) / (back + 0.05), `contrast: words ${words.toFixed(3)}, behind them ${back.toFixed(3)}`).toBeGreaterThan(4.5);
+  } finally { await own.close(); }
+});
+
 test('there\'s a way in however small the window: half a phone\'s screen, a phone on its side', async ({ page }) => {
   await page.goto(`/?webgl&data=/fx/onepassword/live/&play=${PLAY}`);
   const enter = page.locator('#enter');
