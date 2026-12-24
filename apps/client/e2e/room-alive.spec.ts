@@ -4,7 +4,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { PLAY, step, call, enter, named, floor, drag, look, onMap, until, type W } from './room/drive.ts';
+import { PLAY, step, call, enter, fixed, named, floor, drag, look, onMap, until, type W } from './room/drive.ts';
 
 type T = Record<string, (...a: any[]) => any>;
 interface Other { name: string; far: number; home: number; seated: boolean; company: number }
@@ -1381,26 +1381,35 @@ test('a quote: the name by a face is the name of whoever has that face; on foot 
   expect(quoted.filter((r) => (r.here ? r.name !== r.who || r.also : r.name !== r.by || r.also !== `quoting ${r.who}`)), 'paused').toEqual([]);
 });
 
-test('a link someone brings up floats over their hair, not across their face, however close the lens is; written out in what they say, it stays in its place too', async ({ page }) => {
-  // (everyone starts with one, written out: a word wider than any caption, with nowhere a browser would break it)
+test('a link someone brings up floats over their hair, not across a face, however close the lens is, as they come over to say it and as they get up; written out in what they say, it stays in its place too', async ({ page }) => {
+  // (everyone starts with one, written out: a word wider than any caption, with nowhere a browser would break it; and every
+  // other comment is angry enough to get up for)
   const url = 'https://example.github.io/somewhere/thatgoes/onandonfor/longerthanacaptioniswide.html';
+  let late: Promise<void> | undefined, come = () => {};
   await page.route((u) => /^\/fx\/onepassword\/live\/c\//.test(u.pathname), async (r) => {
     const side = await (await r.fetch()).json();
-    await r.fulfill({ json: { ...side, links: [{ url, domain: 'example.com', text: url }], clips: side.clips.map((c: object, i: number) => (i ? c : { ...c, t: `Look at ${url} for this` })) } });
+    const angry = +/c\/(\d+)\./.exec(r.request().url())![1] % 2 ? {} : { emotion: 'angry', stance: 'disagree', intensity: 0.95 };
+    await late;
+    await r.fulfill({ json: { ...side, ...angry, links: [{ url, domain: 'example.com', text: url }], clips: side.clips.map((c: object, i: number) => (i ? c : { ...c, t: `Look at ${url} for this` })) } });
   });
+  await fixed(page);
   await enter(page, 'onepassword', '&narrate&t=1h');
-  await call(page, 'sit');
+  // (the first words are slow to come: the lens has settled on the table by then, and whoever says them has to walk up to it)
+  late = new Promise((r) => { come = r; });
+  await call(page, 'sit'); await step(page, 60); come();
   const got = await page.evaluate(async () => {
     const t = (window as unknown as { __tohn: T }).__tohn, $ = (id: string) => document.getElementById(id)!, link = $('placard'), bar = $('floorbar'), subs = $('subs');
-    const rows: { near: number; close: boolean; under: boolean }[] = [], over: number[] = []; let hidden = 0, longest = 0;
+    const rows: { near: number; size: number; close: boolean; under: boolean; coming: boolean; up: boolean }[] = [], over: number[] = []; let hidden = 0, longest = 0;
     for (let n = 0; n < 60 * 30; n++) {
       t.frame(1 / 30, false);
-      if (n % 10 === 0) await new Promise((r) => setTimeout(r, 4));
-      const say = t.saying(), h = link.classList.contains('show') && link.style.opacity !== '0' && say && t.heads().find((p: { name: string }) => p.name === say.mouth);
+      if (n % 10 === 0) await (window as unknown as { __here: () => Promise<void> }).__here();
+      // (nobody's mouth moves yet: they're still on their way)
+      const say = t.saying(), who = say && (say.mouth ?? say.by), h = link.classList.contains('show') && link.style.opacity !== '0' && say && t.heads().find((p: { name: string }) => p.name === who);
       const q = h && t.project(h.x, h.y - (t.scene().cam[1] - t.towerDebug().cam[1]) - t.towerDebug().roomY, h.z);
       if (!q) continue;
       const b = link.getBoundingClientRect();
-      rows.push({ near: Math.hypot(Math.max(b.left - q.x, 0, q.x - b.right), Math.max(b.top - q.y, 0, q.y - b.bottom)) / q.r, close: q.r > innerHeight * 0.09, under: b.top < bar.getBoundingClientRect().bottom });
+      rows.push({ near: Math.hypot(Math.max(b.left - q.x, 0, q.x - b.right), Math.max(b.top - q.y, 0, q.y - b.bottom)) / q.r, size: (2 * q.r) / innerHeight, close: q.r > innerHeight * 0.09, under: b.top < bar.getBoundingClientRect().bottom,
+        coming: !say.mouth, up: t.acting().find((a: { name: string }) => a.name === who)?.stand > 0.9 });
       // the words themselves, not only the box they're in
       if (n % 5) continue;
       const words = document.createRange(), box = subs.getBoundingClientRect(); words.selectNodeContents(subs);
@@ -1411,7 +1420,9 @@ test('a link someone brings up floats over their hair, not across their face, ho
     return { rows, over, longest };
   });
   const { rows, over, longest } = got;
-  expect(rows.filter((r) => r.close).length, 'seen close').toBeGreaterThan(60);
+  // (nobody's seen coming in a phone's narrow picture: they're simply there)
+  for (const [what, n] of [['close', 60], ['up', 30], ['coming', test.info().project.use.hasTouch ? -1 : 5]] as const) expect(rows.filter((r) => r[what]).length, `frames of them ${what}`).toBeGreaterThan(n);
+  expect(Math.max(...rows.map((r) => r.size)), 'how much of the picture\'s height their head takes up at most (there\'d be no room for words)').toBeLessThan(0.68);
   expect(rows.filter((r) => r.near < 0.8).length, 'frames of it across a face').toBe(0);
   expect(rows.filter((r) => r.near > 3.5).length, 'or away from whoever brought it up').toBe(0);
   expect(rows.filter((r) => r.under).length, 'or up under the title').toBe(0);

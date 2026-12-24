@@ -518,17 +518,25 @@ export class Director {
   }
 
 
+  /** Where a link is shown, asked as it's drawn: over whoever is saying it, or is still on their way here to say it (it hung
+   *  over the middle of the table, across somebody else's face, for as long as the words lasted); over the table if they
+   *  aren't coming (a full room; talking at another one) */
+  private over(s: Scheduled, spot: TableSpot) {
+    const i = s.who >= 0 ? s.who : this.room?.who(s.turn.by) ?? -1;
+    return s.who >= 0 || (i >= 0 && this.room!.bound(i) === spot) ? this.crowd.headPos(i, this.tmp) : this.tmp.set(spot.pos.x, this.roomY + 1.1, spot.pos.z);
+  }
+
   private onClip(s: Scheduled, now: number) {
     const { name, quoting } = sayer(s.clip, s.turn.by, this.crowd.people[s.who]?.name);
     const look = this.crowd.people[s.who]?.look;
     const to = s.clip.who === s.turn.by && s.turn.replyTo ? this.spot?.table.turns.find((u) => u.id === s.turn.replyTo)?.by : undefined;
-    const turn = s.turn;
+    const turn = s.turn, spot = this.spot!;
     this.ui.subtitle({ name, to, quoting, text: s.clip.t, clip: s.clip, color: look ? `#${look.outfit.clone().lerp(new THREE.Color(1, 1, 1), 0.45).getHexString()}` : '#ff9a3c', emotion: s.side.emotion, stance: s.side.stance, intensity: s.side.intensity,
       you: this.isMe(name), onWho: () => this.onWho(name, turn.by === name ? turn.id : undefined) });
     // a link said where it stood rides on its sentence's clip (shown as written, with the link's text in it); one standing
     // alone has a clip of its own, shown as its URL
     const link = s.side.links.find((l) => l.url === s.clip.t || (!!l.text && s.clip.t.includes(l.text)));
-    this.ui.placard(link ? { url: link.url, domain: link.domain, at: s.who >= 0 ? this.crowd.headPos(s.who) : new THREE.Vector3(this.spot!.pos.x, this.roomY + 1.1, this.spot!.pos.z) } : null);
+    this.ui.placard(link ? { url: link.url, domain: link.domain, at: () => this.over(s, spot) } : null);
     this.ui.code(s.side.code.find((c) => c.startsWith(s.clip.t.slice(0, 40))) ?? null);
     // pick a shot
     const first = s.side.clips[0] === s.clip;
@@ -622,6 +630,9 @@ export class Director {
     look.divideScalar(subjects.length).sub(p).normalize();
     const half = this.rig.halfWidth(fov);                                 // half the horizontal field of view, as the rig will set it
     const h = this.tmp;
+    // too close to the subject: their hands fill the lens, or their face the picture (never more than six tenths of its height:
+    // the words under it went across their mouth)
+    const close = Math.max(0.95, 0.19 / (0.6 * Math.tan((fov * Math.PI) / 360)));
     for (const j of this.nearby) {
       this.crowd.headPos(j, h);
       const per = this.crowd.people[j];
@@ -631,7 +642,7 @@ export class Director {
       if (near.has(j)) {
         if (dh < 0.4 || da < 0.33) return -Infinity;
         const subj = subjects.some((s) => s.i === j);
-        if (dh < 0.95 && subj) return -Infinity;     // too close to the subject: their hands fill the lens
+        if (dh < close && subj) return -Infinity;
         // an over-the-shoulder: the shoulder belongs at the edge of the frame, not across a third of it
         if (!subj && dh < 1.2) {
           const ang = Math.acos(Math.max(-1, Math.min(1, h.clone().sub(p).divideScalar(dh).dot(look)))), rad = Math.asin(Math.min(1, 0.27 / dh));

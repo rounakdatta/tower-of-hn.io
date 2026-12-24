@@ -15,7 +15,8 @@ const $ = (id: string) => document.getElementById(id)!;
 export class UI {
   private camera!: THREE.PerspectiveCamera;
   /** what floats over somebody's head (a link, the dots of a wait): over which (the middle of it), and how big it is (px) */
-  private pinned: { el: HTMLElement; at: THREE.Vector3; w: number; h: number }[] = [];
+  private pinned: { el: HTMLElement; at: () => THREE.Vector3; w: number; h: number }[] = [];
+  private waits = new THREE.Vector3();
   /** and where it is on the screen this frame (and any code that's up), for a caption to keep clear of */
   over: Box[] = [];
   private v = new THREE.Vector3();
@@ -398,14 +399,15 @@ export class UI {
   subs = new Subtitles($('subs'));
   subtitle(s: Caption | null) { this.subs.show(s && { ...s, met: this.met.has(s.name) }); }
 
-  placard(p: { url: string; domain: string; at: THREE.Vector3 } | null) {
+  /** (`at` is asked every frame: whoever brought it up may get up to say it, and it lay across their eyes) */
+  placard(p: { url: string; domain: string; at: () => THREE.Vector3 } | null) {
     this.pinned = this.pinned.filter((x) => x.el.id !== 'placard');
     const el = $('placard');
     if (!p || !/^https?:\/\//i.test(p.url)) { el.classList.remove('show'); return; }   // plain web links only
     el.innerHTML = `<span class="ico">↗</span>${esc(p.domain || 'link')}`;
     (el as HTMLAnchorElement).href = p.url;
     el.classList.add('show');
-    this.pinned.push({ el, at: p.at.clone(), w: el.offsetWidth, h: el.offsetHeight });
+    this.pinned.push({ el, at: p.at, w: el.offsetWidth, h: el.offsetHeight });
   }
 
   code(text: string | null) {
@@ -420,9 +422,10 @@ export class UI {
   waiting(at: THREE.Vector3 | null) {
     const el = $('waiting'), k = this.pinned.findIndex((x) => x.el === el);
     if (!at) { el.classList.remove('show'); if (k >= 0) this.pinned.splice(k, 1); return; }
-    if (k >= 0) { this.pinned[k].at.copy(at); return; }
+    this.waits.copy(at);
+    if (k >= 0) return;
     el.classList.add('show');
-    this.pinned.push({ el, at: at.clone(), w: el.offsetWidth, h: el.offsetHeight });
+    this.pinned.push({ el, at: () => this.waits, w: el.offsetWidth, h: el.offsetHeight });
   }
 
   /** Every frame: what's over a head goes with it, just clear of their hair however close the lens is (so many px above the
@@ -435,8 +438,8 @@ export class UI {
     // (straight to a table, no sign has needed to know where the title bar ends)
     const b = $('floorbar'); this.under ||= Math.max(64, b.offsetTop + b.offsetHeight + 8);
     for (const { el, at, w, h } of this.pinned) {
-      const head = innerHeight * (0.5 - this.v.copy(at).project(this.camera).y * 0.5);
-      this.v.copy(at); this.v.y += 0.28; this.v.project(this.camera);
+      const p = at(), head = innerHeight * (0.5 - this.v.copy(p).project(this.camera).y * 0.5);
+      this.v.copy(p); this.v.y += 0.28; this.v.project(this.camera);
       const hair = innerHeight * (0.5 - this.v.y * 0.5), half = h / 2 + 4, x = innerWidth * (0.5 + this.v.x * 0.5), y = Math.max(this.under + half, hair - half);
       const vis = this.v.z < 1 && Math.abs(this.v.x) < 1.2 && head < innerHeight * 1.1 && y + half < head - (head - hair) * 0.38;
       el.style.opacity = vis ? '' : '0'; el.style.visibility = vis ? '' : 'hidden';   // (a link that can't be seen can't be pressed)
