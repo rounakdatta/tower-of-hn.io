@@ -85,7 +85,10 @@ export class UI {
     clearTimeout(this.toastTimer);
     this.toastTimer = window.setTimeout(gone, act ? 6000 : 3600);
   }
-  flash() { const f = $('fade'); f.classList.remove('go'); void f.offsetWidth; f.classList.add('go'); }
+  /** the screen goes dark, and stays so till it's told the next picture is there (timed to be up again by then, on a slow
+   *  frame it came up on the old one) */
+  dark(on: boolean) { if (on !== this.isDark) $('fade').classList.toggle('dark', (this.isDark = on)); }
+  private isDark = false;
   hint(text: string) { $('hint').textContent = text; this.standing(); }
   /** under the aiming dot (first person at a desk): what a click would do */
   aim(text: string) { const el = $('aim'); if (el.textContent !== text) el.textContent = text; el.classList.toggle('show', !!text); }

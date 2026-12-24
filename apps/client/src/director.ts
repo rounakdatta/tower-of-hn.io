@@ -18,7 +18,7 @@ import { HALL } from './hall.ts';
 
 /** a table's clear lane ends this far from its edge: past it, the audience (hall.ts) */
 const HALL_LANE_EDGE = HALL.FRONT + HALL.LANE - 0.1;
-/** how the camera gets to a shot; and how long after you sit down the screen is at its darkest (index.html, #fade), s */
+/** how the camera gets to a shot; and how long the screen takes to go dark (index.html, #fade), s */
 type How = 'cut' | 'glide' | 'dip';
 const DARK = 0.315;
 
@@ -127,9 +127,9 @@ export class Director {
 
   constructor(private sync: LiveSync, private audio: AudioEngine, private crowd: Crowd, private rig: Rig, private ui: UI) {}
 
-  /** Play a table from turn `from` (where the room had got to while we stood there). */
-  start(floor: Floor, spot: TableSpot, roomY: number, now: number, from = 0) {
-    this.stop();
+  /** Play a table from turn `from` (where the room had got to while we stood there). `easing`: as for stop(). */
+  start(floor: Floor, spot: TableSpot, roomY: number, now: number, from = 0, easing: number[] = []) {
+    this.stop(easing);
     this.floor = floor; this.spot = spot; this.roomY = roomY;
     // a table starts unpaused: if a pause had suspended the sound (Space, then N), it comes back with it
     if (this.paused) this.audio.wake();
@@ -149,6 +149,7 @@ export class Director {
     this.prefetch();
   }
 
+  /** `easing`: people somebody else looks after from here, who aren't to be calm at once */
   stop(easing: number[] = []) {
     for (const s of this.sched) { try { s.src.stop(); } catch { /* already done */ } }
     this.sched = []; this.current = null; this.playing = false;
@@ -789,8 +790,9 @@ export class Director {
   private wide(now: number, how: How = 'cut') {
     if (!this.spot) return;
     const c = this.center();
-    // stand between the table and the middle of the room, looking out: the city glows behind them
-    const inward = new THREE.Vector3(-c.x, 0, -c.z);
+    // stand between the table and the middle of the room, looking out: the city glows behind them. Gliding there, on the
+    // side the camera is already: to the far one it went over the table, through everybody's heads
+    const inward = how === 'glide' ? this.rig.pos.clone().sub(c).setY(0) : new THREE.Vector3(-c.x, 0, -c.z);
     if (inward.lengthSq() < 0.04) inward.set(0, 0, 1);
     inward.normalize();
     const target = c.clone().setY(this.roomY + 0.95);

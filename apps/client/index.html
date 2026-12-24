@@ -277,9 +277,8 @@
   body:not([data-mode="tower"]) #live { display:none }
   @media (min-width: 900px) { #profile { left:auto; right:24px; bottom:24px; width:380px } }
   @media (prefers-reduced-motion: reduce) { #profile .brief.wait { animation:none } }
-  #fade { position:fixed; inset:0; background:#000; opacity:0; pointer-events:none; z-index:5 }
-  #fade.go { animation:fade .9s ease }
-  @keyframes fade { 0% { opacity:0 } 35% { opacity:1 } 100% { opacity:0 } }
+  #fade { position:fixed; inset:0; background:#000; opacity:0; pointer-events:none; z-index:5; transition:opacity .58s ease-out }
+  #fade.dark { opacity:1; transition:opacity .28s ease-in }
   /* the floor's name as you land: gone before the camera has come down to whoever speaks first, and with the hall itself */
   #card { position:fixed; left:50%; top:40%; transform:translate(-50%,-50%); text-align:center; pointer-events:none; opacity:0; z-index:4; width:max-content; max-width:min(900px, 90vw);
           text-shadow:0 2px 20px rgba(0,0,0,.85); text-wrap:balance }

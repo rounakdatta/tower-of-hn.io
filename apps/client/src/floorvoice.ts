@@ -56,6 +56,10 @@ export class FloorVoice {
   private waitFrom = 0;
   /** speakers at a front, and when they last finished (they go home LINGER after) */
   private fronts = new Map<number, number>();
+  /** whoever is being let go, since when: back in the audience once they're at their ease */
+  private leaving = new Map<number, number>();
+  /** (main.ts) the table you're sitting at: who's acting there is the director's */
+  seat: () => TableSpot | null = () => null;
   private tmp = new THREE.Vector3();
   playing = false;
   paused = false;
@@ -71,9 +75,9 @@ export class FloorVoice {
   constructor(private sync: LiveSync, private audio: AudioEngine, private crowd: Crowd, private room: Room, private stageOf: () => Stage) {}
 
   /** The floor to narrate (its clock and its tables), and the comment to start from: its first few comments' words are
-   *  fetched, or asked for, from here on (on the way in: a voice takes longer to make than the flight). */
-  open(floor: Floor, c: FloorClock, spots: TableSpot[], from: number) {
-    this.stop();
+   *  fetched, or asked for, from here on (on the way in: a voice takes longer to make than the flight). `stay`: as for stop(). */
+  open(floor: Floor, c: FloorClock, spots: TableSpot[], from: number, stay: number[] = []) {
+    this.stop(stay);
     this.floor = floor; this.c = c; this.spots = spots;
     // (the spots' tables, not the floor's: they carry every voice that has landed since the building was made)
     this.turnOf.clear();
@@ -84,8 +88,8 @@ export class FloorVoice {
     this.prefetch();
   }
   /** ...and narrate it. */
-  start(floor: Floor, c: FloorClock, spots: TableSpot[], from: number) {
-    this.open(floor, c, spots, from);
+  start(floor: Floor, c: FloorClock, spots: TableSpot[], from: number, stay: number[] = []) {
+    this.open(floor, c, spots, from, stay);
     // (a pause anywhere, at a table or here, suspended the sound: what starts now is heard)
     if (!document.hidden) this.audio.wake();
     this.cursor = this.audio.now() + 0.05;
@@ -97,6 +101,17 @@ export class FloorVoice {
   /** ...and whoever was at the table you've just got up from: at their ease, there a little longer, and then back too. (What
    *  they had still to say there is off: they're free to be called to another) */
   linger(who: number[]) { for (const i of who) { relax(this.crowd.target(i)!); this.room.forget(i); this.fronts.set(i, this.audio.now()); } }
+  /** Everybody acting, but `stay`, is one of the audience again: at their ease first, as it is. (Swapped for their place
+   *  there at once, in the middle of a word, they jumped: a mouth shut, a hand down and a head round in one frame.) */
+  letGo(stay: number[] = []) {
+    const now = this.audio.now();
+    this.fronts.clear();
+    for (const i of this.crowd.shown()) {
+      if (stay.includes(i)) this.leaving.delete(i);
+      else if (this.crowd.isWalking(i)) this.stageOf().sendHome(i, now);
+      else if (!this.leaving.has(i)) { this.room.forget(i); this.leaving.set(i, now); }
+    }
+  }
   /** Voices that landed since (comment id → its voicing): the comments still to come play them. */
   voices(v: Map<number, Turn['v']>) {
     for (const [id, x] of v) {
@@ -107,17 +122,15 @@ export class FloorVoice {
     }
   }
 
-  /** Stop at once: every scheduled word, every performance, every speaker back to their place. */
-  stop() {
+  /** Stop at once: every scheduled word, every performance; and whoever was acting (but `stay`) is let go. */
+  stop(stay: number[] = []) {
     // (a pause of ours suspended the sound: whatever plays next, here or at a table or on the tower, has it back)
     if (this.paused) { this.paused = false; this.audio.ctx?.resume().catch(() => {}); }
     for (const s of this.sched) { try { s.src.stop(); } catch { /* done */ } }
     this.sched = [];
     for (const p of this.perfs.values()) p.reset();
     this.perfs.clear();
-    const now = this.audio.now();
-    for (const i of this.fronts.keys()) this.stageOf().sendHome(i, now);
-    this.fronts.clear();
+    this.letGo(stay);
     this.playing = false;
   }
 
@@ -223,6 +236,14 @@ export class FloorVoice {
       if (now > until + 0.3 && !this.sched.some((s) => s.who === i) && !this.crowd.isWalking(i)) this.heed(i);
       if (now - until < LINGER || this.sched.some((s) => s.who === i)) continue;
       this.fronts.delete(i);
+      this.stageOf().sendHome(i, now);
+    }
+    for (const [i, since] of this.leaving) {
+      // (gone; or wanted after all, here or at the table you've sat down at)
+      if (this.crowd.isHidden(i) || this.fronts.has(i) || (this.seat() && this.room.bound(i) === this.seat())) { this.leaving.delete(i); continue; }
+      this.heed(i);
+      if (!this.crowd.still(i) && now - since < 3) continue;
+      this.leaving.delete(i);
       this.stageOf().sendHome(i, now);
     }
   }

@@ -58,10 +58,10 @@ const AT_SIDES = { lx: -0.215, ly: -0.765, lz: 0.02, lpx: 1, lpy: 0, lpz: 0, rx:
 /** Someone on their way across the room: the points ahead of them, and what to do on arrival. Their numbers that
  *  change every frame live in `n` (a Float64Array: plain object fields holding fractions get re-boxed on every write
  *  in V8, which made garbage each frame): pace (eased: people speed up and slow down), progress toward the
- *  next point (to notice a blocked way), where this frame's step started (NaN: not stepping), and which way round
- *  things they go (1: the other way, after being held up). */
+ *  next point (to notice a blocked way), where this frame's step started (NaN: not stepping), which way round
+ *  things they go (1: the other way, after being held up), and how fast they're turning (rad/s). */
 interface Walk { path: THREE.Vector3[]; speed: number; face: number; onArrive?: () => void; n: Float64Array }
-const W_V = 0, W_BEST = 1, W_STUCK = 2, W_X0 = 3, W_Z0 = 4, W_SIDE = 5;
+const W_V = 0, W_BEST = 1, W_STUCK = 2, W_X0 = 3, W_Z0 = 4, W_SIDE = 5, W_SPIN = 6;
 interface Person {
   name: string; look: Look; pose: Pose; expr: Expr; target: Expr; walk?: Walk;
   /** how fast each number with weight is changing */
@@ -325,6 +325,9 @@ export class Crowd {
     return best;
   }
 
+  /** Has person i done as they were asked, near enough: nothing about them still on its way? */
+  still(i: number) { const { expr: { v: e }, target: { v: t } } = this.people[i]; for (let k = 0; k <= HANDS + 7; k += k < HANDS ? 1 : 7) if (Math.abs(e[k] - t[k]) > 0.06) return false; return true; }
+
   /** stop updating someone every frame (they've eased back to rest) */
   release(i: number) { if (!this.people[i]?.walk) this.active.delete(i); }
   /** Just the height of person i's head (what headPos gives as y), at a sixth of the cost: one cosine. A seated head
@@ -363,6 +366,9 @@ export class Crowd {
   }
 
   target(i: number) { return this.people[i]?.target; }
+
+  /** Which way person i's head is turned (in the world), and how far down. */
+  headWay(i: number) { const { pose, expr: e } = this.people[i]; return { way: pose.facing + e.turn + clampYaw(e.yaw), down: e.nod * NOD + e.lean * 0.1 }; }
 
   /** Person i's row: every bone from where their head is and what their hands and feet are doing, and their face. */
   private place(i: number) {
@@ -412,8 +418,9 @@ export class Crowd {
     const p = this.people[i];
     if (!p || !path.length) return;
     if (p.shove) { p.pose.pos.x += p.shove.x; p.pose.pos.z += p.shove.z; p.shove.x = p.shove.z = 0; }   // set off from where they stand
-    const n = new Float64Array(6);
-    n[W_V] = p.walk ? p.walk.n[W_V] : 0; n[W_BEST] = Infinity; n[W_X0] = n[W_Z0] = NaN;
+    const n = new Float64Array(7);
+    if (p.walk) { n[W_V] = p.walk.n[W_V]; n[W_SPIN] = p.walk.n[W_SPIN]; }
+    n[W_BEST] = Infinity; n[W_X0] = n[W_Z0] = NaN;
     p.walk = { path: path.map((v) => v.clone()), speed, face, onArrive, n };
     this.active.add(i);
   }
@@ -456,9 +463,10 @@ export class Crowd {
       let vx = sv[S_VX], vz = sv[S_VZ];
       const ease = sv[S_EASE], vl = len(vx, vz);
       if (vl > 1e-4) { vx /= vl; vz /= vl; }
-      // their pace: up to speed at about two metres a second squared, slowing in a crowd and for the last metre
-      const last = w.path.length === 1;
-      const want = w.speed * ease * (last ? Math.max(0.3, Math.min(1, d / 0.8)) : 1);
+      // their pace: up to speed at about two metres a second squared, slowing in a crowd and for the last metre, and only
+      // just off the spot till they've turned to the way they're going
+      const last = w.path.length === 1, ahead = Math.max(0, vx * Math.sin(p.pose.facing) + vz * Math.cos(p.pose.facing));
+      const want = w.speed * ease * (last ? Math.max(0.3, Math.min(1, d / 0.8)) : 1) * (0.25 + 0.75 * ahead);
       const wn = w.n;
       wn[W_V] += Math.max(-2.6 * dt, Math.min(2.2 * dt, want - wn[W_V]));
       const step = Math.min(wn[W_V] * dt, d + 0.05);
@@ -481,7 +489,11 @@ export class Crowd {
       const moved = len(pos.x - x0, pos.z - z0);
       if (moved > 1e-4) {                                 // face the way they actually move
         const head = Math.atan2(pos.x - x0, pos.z - z0), da = Math.atan2(Math.sin(head - p.pose.facing), Math.cos(head - p.pose.facing));
-        p.pose.facing += da * Math.min(1, dt * 7);
+        // (a body gathers way as it turns: somebody setting off home was the other way round in three frames)
+        const to = Math.max(-5, Math.min(5, da * 7)), was = wn[W_SPIN];
+        wn[W_SPIN] = to * was < 0 || Math.abs(to) > Math.abs(was) ? was + Math.max(-25 * dt, Math.min(25 * dt, to - was)) : to;
+        const by = wn[W_SPIN] * dt;
+        p.pose.facing += by * da > 0 && Math.abs(by) > Math.abs(da) ? da : by;
       }
       wn[W_X0] = NaN;
       // steps as long as their pace, so a foot on the floor stays where it is

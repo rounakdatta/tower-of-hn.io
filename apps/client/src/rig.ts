@@ -46,6 +46,7 @@ export class Rig {
   drop() { this.route = null; this.dur = 0; this.coming = null; }
   /** a cut to make at `at` (as the screen dips dark): the camera, and its lens, stay as they are till then */
   private coming: { p: THREE.Vector3; t: THREE.Vector3; drift: number; at: number } | null = null;
+  get waiting() { return !!this.coming; }
 
   glide(p: THREE.Vector3, t: THREE.Vector3, dur: number, now: number, drift = 0, arc = 1) {
     this.drop();
