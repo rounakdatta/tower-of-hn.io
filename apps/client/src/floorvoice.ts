@@ -171,8 +171,8 @@ export class FloorVoice {
   current(): (Line & { spot: TableSpot; i: number }) | null {
     return talking(this.sched, this.audio.now());
   }
-  /** Has crowd person i something left to say: a line in hand, or the rest of their comment on its way? */
-  owes(i: number) { return this.sched.some((s) => s.who === i) || (this.playing && this.done > 0 && this.c?.comments[this.k]?.by === this.crowd.people[i]?.name); }
+  /** Is crowd person i here to speak: their words, or the rest of them, still to come, or only just said (LINGER)? */
+  holds(i: number) { return this.fronts.has(i) || this.sched.some((s) => s.who === i) || (this.playing && this.done > 0 && this.c?.comments[this.k]?.by === this.crowd.people[i]?.name); }
   /** the comment index being said (or about to be) */
   get at() { return this.current()?.i ?? (this.announced >= 0 ? this.announced : this.k); }
   /** (tests) comments whose words are in memory, decoded */

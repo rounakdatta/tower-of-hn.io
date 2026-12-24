@@ -591,10 +591,11 @@ function floorVoices(f: Floor) {
   floorVoice.voices(v);
   if (seated) director.voices(v);
 }
-/** Is crowd person i in the middle of a comment? They stay to the end of it, though hours may go by to the next one while
- *  they say it (they used to vanish when their hour was up, their voice still going). */
+/** Is crowd person i in the middle of a comment, or on their feet only just done with it? They stay, though hours may go by
+ *  to the next one meanwhile (they used to vanish when their hour was up, their voice still going; and as you got up from
+ *  hearing them, if the room had moved on to whoever is next). */
 function midComment(i: number) {
-  if (mode !== 'table') return floorVoice.owes(i);
+  if (mode !== 'table') return floorVoice.holds(i);
   const p = director.position();
   return !!p && director.spot?.table.turns[p.k]?.by === crowd.people[i].name;
 }

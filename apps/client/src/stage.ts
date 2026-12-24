@@ -345,8 +345,9 @@ export class Stage {
     // somewhere, never there)
     this.room.forget(i);
     if (this.plan?.people[a]?.own && Math.hypot(at.x - p.pose.pos.x, at.z - p.pose.pos.z) < 0.35) {
-      this.room.leave(i); this.free(i); this.homing.delete(i); this.crowd.hide(i);
+      this.room.leave(i); this.free(i); this.homing.delete(i);
       this.audience.away(a, false, this.clock(), false);
+      this.crowd.hide(i, !this.audience.present(a));     // (their hour may be up: there's nobody to take their place)
       return;
     }
     const pos = p.pose.pos.clone();

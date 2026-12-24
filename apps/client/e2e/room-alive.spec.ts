@@ -250,12 +250,14 @@ test('hearing one person who has a chair at one of the tables they talk at: the 
   await enter(page, 'onepassword', '&narrate&t=1h');
   await call(page, 'profile', 'thom'); await page.getByRole('button', { name: /^Hear all \d+ comments/ }).click();
   const heard = await page.evaluate(async () => {
-    const t = (window as unknown as { __tohn: T }).__tohn, out: { by: string; table: number; said: number; unseen: number }[] = [], y = t.towerDebug().roomY;
+    const t = (window as unknown as { __tohn: T }).__tohn, out: { by: string; table: number; said: number; unseen: number; quiet: number }[] = [], y = t.towerDebug().roomY;
+    let quiet = 0;
     for (let n = 0, id = 0; n < 240 * 30 && (out.at(-1)?.by ?? 'thom') === 'thom' || t.floorSpeaking()?.id === id; n++) {
       t.frame(1 / 30, false); if (n % 10 === 9) await new Promise((r) => setTimeout(r, 4));
       const s = t.floorSpeaking();
-      if (!s) continue;
-      if (s.id !== id) { id = s.id; out.push({ by: s.by, table: s.table, said: 0, unseen: 0 }); }
+      if (!s) { quiet += 1 / 30; continue; }
+      if (s.id !== id) { id = s.id; out.push({ by: s.by, table: s.table, said: 0, unseen: 0, quiet }); }
+      quiet = 0;
       const l = out.at(-1)!, h = t.heads().find((h: { name: string }) => h.name === s.by), at = h && t.project(h.x, h.y - y, h.z);
       l.said += 1 / 30; if (!at || at.x < 0 || at.x > innerWidth || at.y < 0 || at.y > innerHeight) l.unseen += 1 / 30;
     }
@@ -266,6 +268,8 @@ test('hearing one person who has a chair at one of the tables they talk at: the 
   // (after no more than a word or two at the last table, the camera was still on its way to that: they were 1.2 s into this)
   expect(Math.min(...hops.map((h) => h.last.said)), 'seconds they had spoken for, at the least, when the camera set off again').toBeLessThan(3);
   for (const h of hops) expect(h.unseen, `at table ${h.table}: seconds of ${h.said.toFixed(0)} with them out of the picture`).toBeLessThan(0.3);
+  // (and the voice waits no longer than that takes: the hall isn't left quiet for it)
+  for (const h of hops) expect(h.quiet, `at table ${h.table}: seconds nobody spoke before it, after ${h.last.said.toFixed(1)} s of talk`).toBeLessThan(h.last.said > 5 ? 2 : 3.2);
   // (everyone again. They could be seen from here, 28 m off, and half way over the camera was looking at the floor under it)
   expect(next.by).not.toBe('thom'); expect(next.table).not.toBe(heard.at(-1)!.table); expect(next.said).toBeGreaterThan(3);
   expect(next.unseen, `${next.by}, across the hall: seconds of ${next.said.toFixed(0)} out of the picture`).toBeLessThan(0.3);
@@ -831,26 +835,36 @@ test('whoever came over to your table to say something is still there when you g
 });
 
 test('...and so is whoever you were listening to, though it\'s hours to the next word at their table: you\'re still in the hour they stay for', async ({ page }) => {
-  // (the room's clock ran on to that next word as they spoke, and they had gone by the time you got up, in mid-sentence)
+  // (the room's clock ran on to that next word as they spoke, and they had gone by the time you got up, in mid-sentence. In
+  // the last two seconds the room is there already: whoever is next may have to come in first)
   const all = FLOOR.tables.flatMap((x, table) => [...x.turns].sort((a, b) => a.at! - b.at!).map((u, k, said) => ({ id: u.id, by: u.by, at: u.at!, table, secs: (u.v as [string, number] | undefined)?.[1] ?? 0, next: said[k + 1]?.at ?? 0 })));
-  const late = all.filter((c) => c.secs > 12 && c.next > c.at + 3 * 3600 && !all.some((d) => d.by === c.by && d.at > c.at));
-  expect(late.length, 'comments with hours of nothing after them').toBeGreaterThan(3);
+  const late = all.filter((c) => c.secs > 12 && c.secs < 20 && c.next > c.at + 1.4 * 3600 && !all.some((d) => d.by === c.by && d.at > c.at));
   await enter(page, 'onepassword', '&narrate&t=3h');
   const left = await page.evaluate(async (late) => {
-    const t = (window as unknown as { __tohn: T }).__tohn, out: { by: string; into: number; off: number[] }[] = [];
+    const t = (window as unknown as { __tohn: T }).__tohn, out: { by: string; into: number; on: boolean; off: number[]; pop: number; gone: boolean }[] = [], crowd = t.crowd as any;
+    // (one in their own chair, one on their feet, one who has come over to say it)
+    const place = (c: (typeof late)[0]) => { const p = t.floorPlace(c.by); return p.home !== c.table ? 'over' : p.seated ? 'in a chair' : 'standing'; }, some = ['over', 'in a chair', 'standing'].map((w) => late.find((c) => place(c) === w)!);
     const step = async (n: number) => { for (let i = 0; i < n; i++) t.frame(1 / 30, false); await new Promise((r) => setTimeout(r, 6)); };
-    for (const c of late) {
+    for (const c of some) for (const until of [c.secs * 0.75, c.secs - 1.2]) {
       t.floorAt(c.at + 1); t.sit(c.table);
       let into = 0;
-      for (let n = 0; n < 400 && into < c.secs * 0.8; n++) { await step(5); if (t.saying()?.id === c.id) into += 5 / 30; }
-      const them = () => t.heads().find((h: { name: string }) => h.name === c.by), was = them(), off: number[] = [];
+      for (let n = 0; n < 400 && into < until; n++) { await step(5); if (t.saying()?.id === c.id) into += 5 / 30; }
+      const them = () => t.heads().find((h: { name: string }) => h.name === c.by), was = them(), off: number[] = [], on = t.floor().t > c.at + 3600;
       t.standUp();
       for (let n = 0; n < 4; n++) { await step(15); const h = them(); off.push(h && was ? Math.hypot(h.x - was.x, h.z - was.z) : 99); }
-      out.push({ by: c.by, into, off });
+      // (and then they go: not in one frame)
+      const i = crowd.index(c.by); let pop = 0, seen = 1;
+      for (let n = 0; n < 9 * 30; n++) { t.frame(1 / 30, false); if (n % 10 === 9) await new Promise((r) => setTimeout(r, 4)); const v = i < 0 || crowd.people[i].name !== c.by ? 0 : crowd.visible(i); pop = Math.max(pop, seen - v); seen = v; }
+      out.push({ by: c.by, into, on, off, pop, gone: !them() });
     }
     return out;
-  }, late.slice(0, 4));
-  for (const l of left) { expect(l.into, `${l.by}: seconds of them heard`).toBeGreaterThan(9); expect(Math.max(...l.off), `${l.by}: metres from where they were, in the two seconds after you get up`).toBeLessThan(0.6); }
+  }, late);
+  expect(left.filter((l) => l.on).length, 'got up from with the room at the next word already').toBe(3);
+  for (const l of left) {
+    expect(l.into, `${l.by}: seconds of them heard`).toBeGreaterThan(9);
+    expect(Math.max(...l.off), `${l.by}: metres from where they were, in the two seconds after you get up`).toBeLessThan(0.6);
+    if (l.on) { expect(l.gone, `${l.by}, whose hour is up, goes after a while`).toBe(true); expect(l.pop, 'the most of them that went in one frame').toBeLessThan(0.15); }
+  }
 });
 
 test('...and sit down at their own table before they\'ve gone, and they\'re in their chair', async ({ page }) => {
