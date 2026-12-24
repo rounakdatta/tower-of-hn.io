@@ -130,7 +130,7 @@ export class Director {
     this.stop();
     this.floor = floor; this.spot = spot; this.roomY = roomY;
     // a table starts unpaused: if a pause had suspended the sound (Space, then N), it comes back with it
-    if (this.paused && this.audio.ctx?.state === 'suspended') this.audio.ctx.resume().catch(() => {});
+    if (this.paused) this.audio.wake();
     this.sync.coming = true;            // (the people you sit down with are worth one wait, whatever came of the last)
     this.turnIdx = Math.max(0, Math.min(from, spot.table.turns.length)); this.playing = true; this.paused = false; this.clipsDone = 0; this.waitSince = 0; this.callingSince = 0; this.breaking = [];
     this.perf?.reset();
@@ -467,7 +467,25 @@ export class Director {
       this.shotUntil = 0;
       const p = this.plans.get(cur.turn.id);
       this.speakerShot(cur.who, !!p?.gesture && at - p.start < p.gestureLen);
+    } else if (cur && this.clear && this.onCamera === cur.who && now - this.cutAt > 1) {
+      // somebody new took the chair in front of the lens, or got up there: the back of their head was half the picture, and
+      // whoever was speaking behind it. Another angle (once: a shot that was never clear is the best there is), but not two
+      // cuts on top of each other: the next one may be due any moment
+      this.behind = this.covered(cur.who, this.rig.pos) ? this.behind + dt : 0;
+      const due = Math.min(cur.end - at, (this.heroAt || Infinity) - now, (this.reactionAt || Infinity) - now);
+      if (this.behind > 0.3 && due > 1) this.speakerShot(cur.who);
     }
+  }
+  private clear = false;
+  private behind = 0;
+  private face = new THREE.Vector3();
+  /** Is there a head between the lens and person i's face? */
+  private covered(i: number, lens: THREE.Vector3) {
+    const face = this.crowd.headPos(i, this.face), h = this.tmp;
+    const over = () => { const [d, t] = segPoint(lens, face, h); return t > 0 && t < 0.93 && d < 0.17; };
+    for (let j = 0; j < this.crowd.people.length; j++) if (j !== i && !this.crowd.isHidden(j)) { this.crowd.headPos(j, h); if (over()) return true; }
+    if (this.audience) for (const j of this.audience.near(lens.x, lens.z, lens.distanceTo(face), this.audNear)) { this.audience.headAt(j, h); h.y += this.roomY; if (over()) return true; }
+    return false;
   }
 
   /** Someone still on their way when their words were lined up says them from the moment they're here */
@@ -518,17 +536,26 @@ export class Director {
   }
 
 
+  /** Where a link is shown, asked as it's drawn: over whoever is saying it, or is still on their way here to say it (it hung
+   *  over the middle of the table, across somebody else's face, for as long as the words lasted); over the table if they
+   *  aren't coming (a full room; talking at another one), or have gone since and somebody new has their place in the crowd */
+  private over(s: Scheduled, spot: TableSpot) {
+    const i = s.who >= 0 ? s.who : this.room?.who(s.turn.by) ?? -1, name = this.crowd.people[i]?.name;
+    return (s.who >= 0 && (name === s.clip.who || name === s.turn.by)) || (s.who < 0 && i >= 0 && this.room!.bound(i) === spot)
+      ? this.crowd.headPos(i, this.tmp) : this.tmp.set(spot.pos.x, this.roomY + 1.1, spot.pos.z);
+  }
+
   private onClip(s: Scheduled, now: number) {
     const { name, quoting } = sayer(s.clip, s.turn.by, this.crowd.people[s.who]?.name);
     const look = this.crowd.people[s.who]?.look;
     const to = s.clip.who === s.turn.by && s.turn.replyTo ? this.spot?.table.turns.find((u) => u.id === s.turn.replyTo)?.by : undefined;
-    const turn = s.turn;
+    const turn = s.turn, spot = this.spot!;
     this.ui.subtitle({ name, to, quoting, text: s.clip.t, clip: s.clip, color: look ? `#${look.outfit.clone().lerp(new THREE.Color(1, 1, 1), 0.45).getHexString()}` : '#ff9a3c', emotion: s.side.emotion, stance: s.side.stance, intensity: s.side.intensity,
       you: this.isMe(name), onWho: () => this.onWho(name, turn.by === name ? turn.id : undefined) });
     // a link said where it stood rides on its sentence's clip (shown as written, with the link's text in it); one standing
     // alone has a clip of its own, shown as its URL
     const link = s.side.links.find((l) => l.url === s.clip.t || (!!l.text && s.clip.t.includes(l.text)));
-    this.ui.placard(link ? { url: link.url, domain: link.domain, at: s.who >= 0 ? this.crowd.headPos(s.who) : new THREE.Vector3(this.spot!.pos.x, this.roomY + 1.1, this.spot!.pos.z) } : null);
+    this.ui.placard(link ? { url: link.url, domain: link.domain, at: () => this.over(s, spot) } : null);
     this.ui.code(s.side.code.find((c) => c.startsWith(s.clip.t.slice(0, 40))) ?? null);
     // pick a shot
     const first = s.side.clips[0] === s.clip;
@@ -622,6 +649,9 @@ export class Director {
     look.divideScalar(subjects.length).sub(p).normalize();
     const half = this.rig.halfWidth(fov);                                 // half the horizontal field of view, as the rig will set it
     const h = this.tmp;
+    // too close to the subject: their hands fill the lens, or their face the picture (never more than six tenths of its height:
+    // the words under it went across their mouth)
+    const close = Math.max(0.95, 0.19 / (0.6 * Math.tan((fov * Math.PI) / 360)));
     for (const j of this.nearby) {
       this.crowd.headPos(j, h);
       const per = this.crowd.people[j];
@@ -631,7 +661,7 @@ export class Director {
       if (near.has(j)) {
         if (dh < 0.4 || da < 0.33) return -Infinity;
         const subj = subjects.some((s) => s.i === j);
-        if (dh < 0.95 && subj) return -Infinity;     // too close to the subject: their hands fill the lens
+        if (dh < close && subj) return -Infinity;
         // an over-the-shoulder: the shoulder belongs at the edge of the frame, not across a third of it
         if (!subj && dh < 1.2) {
           const ang = Math.acos(Math.max(-1, Math.min(1, h.clone().sub(p).divideScalar(dh).dot(look)))), rad = Math.asin(Math.min(1, 0.27 / dh));
@@ -742,6 +772,7 @@ export class Director {
     if (o.how === 'glide') this.rig.glide(best, target, 2.2, o.now ?? 0, 0.2, 0);
     else this.rig.cut(best, target, 0.12, o.how === 'dip' ? (o.now ?? 0) + DARK : 0);
     this.cutAt = this.clockNow;
+    this.clear = this.onCamera >= 0 && !this.covered(this.onCamera, best); this.behind = 0;
     this.shot = `${o.name ?? 'shot'} ${bestScore.toFixed(1)}`;
     return bestScore;
   }

@@ -77,7 +77,7 @@ export class AudioEngine {
     // iPhones mute web audio with the ringer switch unless the page says it's playback, like a podcast app
     const session = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
     if (session) try { session.type = 'playback'; } catch { /* older Safari */ }
-    if (this.ctx) { if (this.ctx.state === 'suspended') this.ctx.resume(); return; }
+    if (this.ctx) { this.wake(); return; }
     // at the voices' own rate (Kokoro speaks at 24 kHz): decoded clips take half the memory, and the reverb, the
     // spatial panners and the filters do half the work, which a phone's battery notices. (A browser that won't run
     // at 24 kHz gets its default.)
@@ -106,6 +106,9 @@ export class AudioEngine {
     this.loopNoise('pink').connect(bp).connect(mod).connect(this.room).connect(this.reverbSend);
     this.setMode('tower');
   }
+
+  /** The sound again, if it's been put on hold or taken away */
+  wake() { this.ctx?.resume().catch(() => {}); }
 
   /** the room's two ways in, for whoever else makes sound in it: straight to the ear, and into the echo */
   get dry(): AudioNode { return this.master; }

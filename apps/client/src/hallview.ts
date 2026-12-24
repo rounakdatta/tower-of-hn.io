@@ -10,9 +10,9 @@
 // then its walls draw back to where the floor needs them, a warm line running out across the boards ahead of them,
 // and everything beyond appears as the line passes. Everything of the hall is drawn only inside that circle (uClip).
 import * as THREE from 'three/webgpu';
-import { positionWorld, vec3, fract, smoothstep, hash, floor as tfloor, mix, float, uv, sin, uniform, instancedBufferAttribute, length, vec2, abs, min, step, positionLocal, positionGeometry, normalView } from 'three/tsl';
+import { positionWorld, cameraPosition, normalize, vec3, fract, smoothstep, floor as tfloor, mix, float, uv, sin, uniform, instancedBufferAttribute, length, vec2, abs, min, step, positionLocal, positionGeometry, normalView } from 'three/tsl';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { FLOOR_H, uTime, R as TOWER_R } from './world.ts';
+import { FLOOR_H, uTime, R as TOWER_R, rand, randCell, stars } from './world.ts';
 import { uLift } from './interior.ts';
 import { SHADE_Y, uBounce, uFill, bounced } from './figure.ts';
 import { SHADE_ORDER } from './people.ts';
@@ -77,18 +77,18 @@ export class HallView {
     // the floor: the tower's warm planks, laid across the whole hall (world-space: the boards don't stretch as it grows)
     const fmat = new THREE.MeshStandardNodeMaterial({ roughness: 0.55, metalness: 0.0 });
     const plank = fract(positionWorld.x.mul(2.2)), id = tfloor(positionWorld.x.mul(2.2));
-    const tone = hash(id.add(tfloor(positionWorld.z.mul(0.5).add(hash(id).mul(3)))));
+    const tone = randCell(vec3(id, tfloor(positionWorld.z.mul(0.5).add(rand(id).mul(3))), 0));
     // (dimmer toward the glass, and a little moonlight on the boards under the skylight)
     const out = uv().sub(0.5).length().mul(2);
     fmat.colorNode = mix(vec3(0.24, 0.14, 0.08), vec3(0.34, 0.2, 0.11), tone).mul(smoothstep(0.0, 0.04, plank).mul(0.25).add(0.75)).mul(smoothstep(1.02, 0.55, out).mul(0.45).add(0.55));
     fmat.emissiveNode = vec3(0.014, 0.02, 0.038).mul(smoothstep(0.42, 0.12, out)).mul(tone.mul(0.4).add(0.8));
     this.floorMesh = new THREE.Mesh(new THREE.CircleGeometry(1, 160), fmat);
     this.floorMesh.rotation.x = -Math.PI / 2; this.floorMesh.position.y = 0.012;
-    // the ceiling: dark wood, a skylight over the middle of the hall (the night, a few stars), a ring of warm light
+    // the ceiling: dark wood, a skylight over the middle of the hall (the night, with its own stars: painted on the glass they
+    // were as big as a hand, and lay there like litter), a ring of warm light
     const cmat = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide });
     const rr = uv().sub(0.5).length().mul(2);
-    const star = smoothstep(0.996, 0.999, hash(tfloor(uv().mul(420)).dot(vec2(1, 57))));
-    cmat.colorNode = mix(vec3(0.075, 0.09, 0.15), vec3(0.03, 0.035, 0.06), smoothstep(0.05, 0.34, rr)).add(star.mul(0.7).mul(smoothstep(0.36, 0.2, rr)))
+    cmat.colorNode = mix(vec3(0.075, 0.09, 0.15), vec3(0.03, 0.035, 0.06), smoothstep(0.05, 0.34, rr)).add(stars(normalize(positionWorld.sub(cameraPosition))))
       .mul(smoothstep(0.36, 0.34, rr)).add(vec3(0.045, 0.036, 0.03).mul(smoothstep(0.34, 0.36, rr)))
       .add(vec3(1.0, 0.7, 0.42).mul(smoothstep(0.01, 0.0, abs(rr.sub(0.35))).mul(1.4)));
     this.ceil = new THREE.Mesh(new THREE.CircleGeometry(1, 128), cmat);
@@ -240,6 +240,8 @@ export class HallView {
   /** how much of the room's light reaches the scene (0..1): faded in as we fly up to the glass, as the tower's room is */
   presence = 0;
   private warm3 = new Shared(3);
+  /** the table each of the three is over, and how far up it is (tests) */
+  get shining() { return this.warm3.at.map((table, i) => ({ table, up: this.warm3.up[i] })); }
   /** The room's three warm lights, over the tables that need them most (indices, the first the most). `dt` Infinity: at
    *  once (the camera is cutting). */
   light(plan: Plan, want: readonly number[], dt: number) {

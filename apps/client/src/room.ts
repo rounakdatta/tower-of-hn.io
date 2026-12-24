@@ -55,6 +55,9 @@ export class Room {
     return null;
   }
 
+  /** The table person i is at or on their way to, or null. */
+  bound(i: number): TableSpot | null { return this.going.get(i) ?? this.tableOf(i); }
+
   /** person index for a name on this floor (one person per commenter) */
   who(name: string) { return this.crowd.index(name); }
 

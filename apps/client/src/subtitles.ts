@@ -54,14 +54,14 @@ export class Subtitles {
     const word = deliveryWord(s.emotion, s.stance, s.intensity), m = moodOf(s.emotion, s.stance, s.intensity);
     const how = word ? `<span class="how" style="color:${MOOD[m].color};border-color:${MOOD[m].color}55">${esc(word)}</span>` : '';
     el.innerHTML = `<span class="who${s.met ? ' met' : ''}${s.you ? ' you' : ''}" style="color:${s.color}">${esc(s.name)}${s.to && s.to !== s.name ? `<span class="to"> → ${esc(s.to)}</span>` : s.quoting ? `<span class="to"> quoting ${esc(s.quoting)}</span>` : ''}</span>${how}<span class="said">${
-      this.lines.map((l) => `<span class="ln">${words.slice(l.from, l.to).map((w) => `<i>${esc(w)}</i>`).join(' ')}</span>`).join(' ')}</span>`;
+      this.lines.map((l) => `<span class="ln">${words.slice(l.from, l.to).map((w) => `<i${/[-/]/.test(w) && w.length < 22 ? ' class="one"' : ''}>${esc(w)}</i>`).join(' ')}</span>`).join(' ')}</span>`;
     this.rows = [...el.querySelectorAll<HTMLElement>('.ln')]; this.words = [...el.querySelectorAll<HTMLElement>('.ln i')];
     // the name is a way in: their card, ready to answer this very line
     const who = el.querySelector('.who') as HTMLElement | null;
     if (who && s.onWho) { const go = s.onWho; who.onclick = (e) => { e.stopPropagation(); go(); }; }
     el.dataset.tone = s.emotion;
     this.turn(0);
-    if (!this.sp) for (const w of this.words) w.className = 'on';
+    if (!this.sp) for (const w of this.words) w.classList.add('on');
     el.classList.add('show');
   }
 

@@ -249,12 +249,11 @@ test('a hand-made config still cannot break out of its attribute or its line of 
 test('the credit takes the hint\'s baseline, and only the widths where the hint has moved away from it', () => {
   const css = withSupport(INDEX, on).match(/<style>\n#splash[\s\S]*?<\/style>/)![0];
   // at or below this width the page moves the hint to the credit's own left; above it, the hint is centred
-  const [, w] = /@media \(max-width: (\d+)px\) \{ body\[data-mode="table"\] #hint \{ left:24px/.exec(INDEX)!;
+  const [, w, left] = /@media \(max-width: (\d+)px\) \{ body\[data-mode="table"\] #hint \{ left:([^;]+);/.exec(INDEX)!;
   // (`not all and (max-width)`, not `width >`: range syntax is lost on Chrome 94–103, which still runs the tower)
   assert.ok(css.includes(`@media not all and (max-width: ${w}px) { body[data-mode="table"]:not(.reply-open) #credit { visibility:visible`), w);
-  assert.match(css, /#credit\{position:fixed;left:24px;/);
   const [, bottom] = /body\[data-mode="table"\] #hint \{ bottom:([^}]+?) \}/.exec(INDEX)!;
-  assert.ok(css.includes(`#credit{position:fixed;left:24px;bottom:${bottom};`), bottom);
+  assert.ok(css.includes(`#credit{position:fixed;left:${left};bottom:${bottom};`), `${left} ${bottom}`);
   // the door's line clears a phone's home bar
   assert.match(css, /#splash #give\{[^}]*padding:0 24px max\(18px, env\(safe-area-inset-bottom\)\)/);
 });

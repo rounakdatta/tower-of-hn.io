@@ -388,11 +388,11 @@ const fairly = (skin: N) => min(diffuseColor.rgb, skin).mul(clamp(float(0.3).div
 
 /** fading in or out: an ordered dither on the pixel grid (nothing transparent to sort, no flicker frame to frame) */
 const dither = (see: N) => see.greaterThan(hash(screenCoordinate.x.add(screenCoordinate.y.mul(57)).floor()).mul(0.98).add(0.01));
-/** Skin has a shoulder, like film: brightness above a knee rolls off instead of clipping, so a face close under a lamp
- *  stays a face. And a little light comes round the edge of everyone, from the windows behind them. */
-function finish(rim: number, soft: boolean) {
+/** People have a shoulder, like film: brightness above a knee rolls off instead of clipping, so a face close under a lamp stays
+ *  a face, and white hair stays hair (it was one flat white shape, bright enough to glow). And a little light comes round the
+ *  edge of everyone, from the windows behind them. */
+function finish(rim: number) {
   const edge = float(1).sub(clamp(dot(normalView, positionViewDirection), 0, 1)), c0 = output.rgb.add(output.rgb.mul(1.4).add(vec3(0.012, 0.015, 0.024)).mul(edge.mul(edge).mul(edge)).mul(rim));
-  if (!soft) return vec4(c0, output.a);
   const l = dot(c0, vec3(0.2126, 0.7152, 0.0722)).max(1e-4), over = l.sub(0.45).max(0);
   return vec4(c0.mul(over.div(over.mul(3).add(1)).add(min(l, 0.45)).div(l)), output.a);
 }
@@ -476,7 +476,7 @@ export function bodyMaterial(person: () => Person): THREE.MeshStandardNodeMateri
   mat.roughnessNode = select(vPaint.w.greaterThan(1.5).and(vPaint.w.lessThan(2.5)), float(0.55), select(vPaint.w.greaterThan(3.5).and(vPaint.w.lessThan(4.5)), float(0.45), float(0.82)));
   mat.maskNode = dither(vSee);
   mat.emissiveNode = bounced().add(fairly(vSkin.xyz));
-  mat.outputNode = finish(1, false);
+  mat.outputNode = finish(1);
   return mat;
 }
 
@@ -515,7 +515,7 @@ export function headMaterial(person: () => Person, near = true): THREE.MeshStand
   mat.roughnessNode = select(vDir.w.greaterThan(1.5), float(0.35), float(0.58));
   mat.maskNode = dither(vSee);
   mat.emissiveNode = bounced().add(fairly(vSkin.xyz));
-  mat.outputNode = finish(1.1, true);
+  mat.outputNode = finish(1.1);
   return mat;
 }
 /** hair and glasses on a head too far away for their own meshes */
@@ -553,7 +553,7 @@ export function hairMaterial(person: () => Person): THREE.MeshStandardNodeMateri
   mat.roughnessNode = mix(float(0.62), float(0.9), step(11.5, vHair.w));
   mat.maskNode = dither(vSee);
   mat.emissiveNode = bounced();
-  mat.outputNode = finish(1.2, false);
+  mat.outputNode = finish(1.2);
   mat.side = THREE.DoubleSide;
   return mat;
 }

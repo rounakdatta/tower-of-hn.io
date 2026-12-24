@@ -3,7 +3,7 @@
 import * as THREE from 'three/webgpu';
 import {
   uniform, instancedBufferAttribute, hash, step, fract, positionWorld, positionLocal, normalLocal, instanceIndex, mix,
-  smoothstep, vec2, vec3, float, sin, uv, dot, floor as tfloor, abs, texture, max, min, normalize, pow, length, cos, clamp, cameraPosition,
+  smoothstep, vec2, vec3, uvec3, float, sin, uv, dot, floor as tfloor, abs, texture, max, min, normalize, pow, length, cos, clamp, cameraPosition,
   screenCoordinate,
 } from 'three/tsl';
 import { clamp as clampN, easeInOut } from './util.ts';
@@ -21,6 +21,23 @@ export const uTime = uniform(0);
 export const uBeacon = uniform(0);     // 0..1, decays: a comment just landed
 /** the neon sign on the crown: the name, and its orange "of" (which buzzes on its own now and then) */
 export const uNeon = uniform(0), uNeonOf = uniform(0);
+/** where it doesn't snow: this far from the middle (x), under this height (y). The tower; or the hall you're in, all of it */
+export const uDry = uniform(new THREE.Vector2(R, TOWER_TOP));
+
+/** A random number (0..1) for a whole one of either sign. The hash wants its seed unsigned, and a float below zero made
+ *  unsigned is 0 (WebGPU's rule, and what the chips do): half the city hadn't one window lit, and half the sky had no stars. */
+export const rand = (seed: THREE.Node<'float'>) => hash(seed.add(65536));
+/** One (0..1) for each cell of a grid, up to 512 cells either way from the middle, and no two cells the same: with a dot
+ *  product for a seed, cut to a whole number, cells along a line had one between them, and the stars stood in rows. */
+export const randCell = (cell: THREE.Node<'vec3'>) => { const c = uvec3(cell.add(1024)); return hash(c.x.add(c.y.mul(2048)).add(c.z.mul(4194304))); };
+/** The stars in a direction from the eye: round and soft, most of them faint and a few bright, each twinkling in its own time (a
+ *  cell filled to its edges was a speck of two or three odd pixels). The same ones over the tower, through the windows and
+ *  through a skylight. */
+export const stars = (d: THREE.Node<'vec3'>) => {
+  const p = d.mul(340), cell = tfloor(p), r = randCell(cell), own = hash(r.mul(1e6));
+  return step(0.993, r).mul(smoothstep(0.5, 0.1, length(p.sub(cell).sub(0.5)))).mul(mix(0.35, 1.3, own.mul(own)))
+    .mul(sin(uTime.mul(1.3).add(r.mul(3e4))).mul(0.3).add(0.7));
+};
 
 export function buildSky(scene: THREE.Scene) {
   const mat = new THREE.MeshBasicNodeMaterial({ side: THREE.BackSide, depthWrite: false, fog: false });
@@ -32,10 +49,7 @@ export function buildSky(scene: THREE.Scene) {
   const moonDir = normalize(vec3(-0.45, 0.42, -0.78));
   const md = max(float(0), dot(d, moonDir));
   col = col.add(vec3(0.75, 0.8, 0.95).mul(smoothstep(0.9993, 0.9996, md))).add(vec3(0.18, 0.2, 0.3).mul(pow(md, 60)));
-  const cell = tfloor(d.mul(420));
-  const r = hash(dot(cell, vec3(12.9898, 78.233, 45.164)));
-  const twinkle = sin(uTime.mul(1.3).add(r.mul(80))).mul(0.4).add(0.6);
-  col = col.add(vec3(1).mul(step(0.9975, r)).mul(smoothstep(0.05, 0.35, h)).mul(twinkle).mul(0.9));
+  col = col.add(vec3(1).mul(stars(d)).mul(smoothstep(0.05, 0.35, h)));
   mat.colorNode = col;
   const sky = new THREE.Mesh(new THREE.SphereGeometry(900, 32, 16), mat);
   sky.renderOrder = -1;
@@ -50,8 +64,8 @@ export function buildCity(scene: THREE.Scene) {
   const roadX = smoothstep(0.035, 0.0, abs(g.x.sub(0.5)).sub(0.46)), roadZ = smoothstep(0.035, 0.0, abs(g.y.sub(0.5)).sub(0.46));
   const dist = length(p);
   const nearTower = smoothstep(14, 24, dist);
-  const carsX = step(0.975, fract(p.y.div(5).add(uTime.mul(0.9)).add(hash(tfloor(p.x.div(14))).mul(7)))).mul(roadX);
-  const carsZ = step(0.975, fract(p.x.div(5).sub(uTime.mul(0.7)).add(hash(tfloor(p.y.div(14)).add(3)).mul(7)))).mul(roadZ);
+  const carsX = step(0.975, fract(p.y.div(5).add(uTime.mul(0.9)).add(rand(tfloor(p.x.div(14))).mul(7)))).mul(roadX);
+  const carsZ = step(0.975, fract(p.x.div(5).sub(uTime.mul(0.7)).add(rand(tfloor(p.y.div(14)).add(3)).mul(7)))).mul(roadZ);
   gmat.colorNode = mix(vec3(0.03, 0.035, 0.05), vec3(0.055, 0.05, 0.05), max(roadX, roadZ));
   gmat.emissiveNode = vec3(1.0, 0.55, 0.22).mul(max(roadX, roadZ).mul(0.025))
     .add(vec3(1.0, 0.82, 0.55).mul(carsX.add(carsZ)).mul(0.22)).mul(nearTower);
@@ -61,15 +75,14 @@ export function buildCity(scene: THREE.Scene) {
 
   const N = 640;
   const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.75, metalness: 0.25 });
-  const cell = tfloor(positionWorld.mul(vec3(1.9, 1.35, 1.9)));
-  const r = hash(dot(cell, vec3(12.9898, 78.233, 37.719)));
+  const r = randCell(tfloor(positionWorld.mul(vec3(1.9, 1.35, 1.9))));
   const bld = hash(float(instanceIndex).mul(3.7));
   const litFrac = mix(float(0.06), float(0.32), bld);
   const bands = step(0.42, fract(positionWorld.y.mul(1.35))).mul(step(0.38, fract(positionWorld.x.add(positionWorld.z).mul(1.9))));
   const walls = step(abs(normalLocal.y), 0.5);
-  const warm = mix(vec3(1.0, 0.66, 0.36), vec3(1.0, 0.85, 0.62), hash(r.add(1.7)));
+  const warm = mix(vec3(1.0, 0.66, 0.36), vec3(1.0, 0.85, 0.62), hash(r.mul(1e6)));
   const cool = vec3(0.55, 0.7, 1.0);
-  const winCol = mix(warm, cool, step(0.88, hash(r.add(9.1))));
+  const winCol = mix(warm, cool, step(0.88, hash(r.mul(1e6).add(1e6))));
   const roofBlink = step(0.5, normalLocal.y).mul(step(length(positionLocal.xz), 0.06)).mul(step(0.97, bld)).mul(step(0.5, fract(uTime.mul(0.5).add(bld.mul(3)))));
   mat.colorNode = mix(vec3(0.05, 0.055, 0.07), vec3(0.08, 0.075, 0.08), bld);
   mat.emissiveNode = winCol.mul(step(float(1).sub(litFrac), r)).mul(bands).mul(walls).mul(0.95).add(vec3(1, 0.1, 0.05).mul(roofBlink).mul(3));
@@ -103,7 +116,8 @@ export function buildSnow(scene: THREE.Scene, count = 2600) {
   const x = hash(i.add(2)).sub(0.5).mul(90).add(sin(uTime.mul(0.6).add(i)).mul(0.8));
   const z = hash(i.add(4)).sub(0.5).mul(90).add(cos(uTime.mul(0.5).add(i.mul(1.3))).mul(0.8));
   mat.positionNode = vec3(x, y, z);
-  mat.scaleNode = mix(float(0.05), float(0.13), hash(i.add(5)));
+  // (none in the tower, or in the hall you're in: any wider than nine metres had it falling among the tables. Over the roof, yes)
+  mat.scaleNode = mix(float(0.05), float(0.13), hash(i.add(5))).mul(max(step(uDry.x, length(vec2(x, z))), step(uDry.y, y)));
   const c = length(uv().sub(0.5));
   mat.colorNode = vec3(0.92, 0.95, 1.0);
   mat.opacityNode = smoothstep(0.5, 0.15, c).mul(0.75).mul(smoothstep(3, 9, length(vec3(x, y, z).sub(cameraPosition))));

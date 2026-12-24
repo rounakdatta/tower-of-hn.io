@@ -1,7 +1,7 @@
 // Captions, checked as numbers: node --test
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { besideHead, captionLines, lineOfWord, sayer, type Box, type Face } from './caption.ts';
+import { across, besideHead, captionLines, lineOfWord, sayer, type Box, type Face } from './caption.ts';
 
 const split = (t: string, most = 78) => { const w = t.split(/\s+/); return captionLines(w, most).map((l) => w.slice(l.from, l.to).join(' ')); };
 
@@ -93,4 +93,14 @@ test("a caption gives the name of whoever's mouth is moving; words they read out
   // nobody there to say it (gone home): still ben's comment, and ann's words
   assert.deepEqual(sayer({ who: 'ann' }, 'ben'), { name: 'ben', quoting: 'ann' });
   assert.deepEqual(sayer({ who: 'ben' }, 'ben'), { name: 'ben' });
+});
+
+test('how much of a face a sign is written across: the most covered one, of those nearer than its table', () => {
+  const sign: Box = { x: 100, y: 100, w: 200, h: 40 };
+  assert.equal(across(sign, [{ x: 200, y: 120, r: 40 }], 20), 0.5, 'a strip across the middle of it, half as tall as it is');
+  assert.equal(across(sign, [{ x: 100, y: 120, r: 40 }], 20), 0.25, 'the end of the sign, half way over');
+  assert.equal(across(sign, [{ x: 200, y: 120, r: 40 }], 40), 0, 'no nearer than the table is: they stand behind the sign');
+  assert.equal(across(sign, [{ x: 200, y: 185, r: 40 }, { x: 50, y: 120, r: 40 }], 20), 0, 'below it, and beside it');
+  assert.equal(across(sign, [{ x: 100, y: 120, r: 40 }, { x: 200, y: 120, r: 40 }, { x: 250, y: 60, r: 45 }], 20), 0.5);
+  assert.equal(across(sign, [], 0), 0);
 });

@@ -4,7 +4,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { PLAY, step, call, enter, named, floor, drag, look, onMap, until, type W } from './room/drive.ts';
+import { PLAY, step, call, enter, fixed, named, floor, drag, look, onMap, until, type W } from './room/drive.ts';
 
 type T = Record<string, (...a: any[]) => any>;
 interface Other { name: string; far: number; home: number; seated: boolean; company: number }
@@ -14,14 +14,16 @@ const saidBy = (who: string) => FLOOR.tables.flatMap((t) => t.turns).filter((u) 
 /** a real click, or a real tap on a phone */
 const press = (page: Page, x: number, y: number) => (test.info().project.use.hasTouch ? page.touchscreen.tap(x, y) : page.mouse.click(x, y));
 
-test('in the page\'s own time: the tower, the hall and a table are there on the screen, and nothing is built once the door is open', async ({ page }) => {
+test('in the page\'s own time: the tower, the hall and a table are there on the screen, nothing is built once the door is open, and if a call takes the sound, coming back or the next touch fetches it', async ({ page }) => {
   await page.setViewportSize({ width: 480, height: 270 });  // (a renderer with no GPU, in real time)
   await page.addInitScript(() => {
-    const w = window as unknown as Window & { __built: number[]; __late: number; __engines: number; AudioContext: typeof AudioContext }, P = WebGL2RenderingContext.prototype, link = P.linkProgram, raf = w.requestAnimationFrame.bind(window), Engine = w.AudioContext;
+    const w = window as unknown as Window & { __built: number[]; __late: number; __engines: number; __engine: AudioContext; AudioContext: typeof AudioContext }, P = WebGL2RenderingContext.prototype, link = P.linkProgram, raf = w.requestAnimationFrame.bind(window), Engine = w.AudioContext;
     w.__built = []; w.__late = 0; w.__engines = 0;
-    w.AudioContext = class extends Engine { constructor(...a: ConstructorParameters<typeof AudioContext>) { super(...a); w.__engines++; } };
+    w.AudioContext = class extends Engine { constructor(...a: ConstructorParameters<typeof AudioContext>) { super(...a); w.__engines++; w.__engine = this; } };
     P.linkProgram = function (p) { w.__built.push(performance.now()); return link.call(this, p); };
     w.requestAnimationFrame = (f) => raf((t) => { if (w.__late) setTimeout(() => raf(f), w.__late); else f(t); });
+    // (and a phone's browser that has no click for a quick tap at the door: Safari hasn't always, while the phone is busy)
+    if (matchMedia('(hover: none)').matches) addEventListener('click', (e) => { if (e.isTrusted && (e.target as Element).id === 'enter') e.stopImmediatePropagation(); }, true);
   });
   let bare = false; page.on('console', (m) => { if (/^render: lite/.test(m.text())) bare = true; });
   const wrong: string[] = []; page.on('pageerror', (e) => wrong.push(e.message));
@@ -43,15 +45,23 @@ test('in the page\'s own time: the tower, the hall and a table are there on the 
   await seen('the tower, behind the door');
   // (the first sound engine takes a browser up to 600 ms, and the knock waited for it: it's had one by now. Not on a phone)
   expect(await page.evaluate(() => [(window as unknown as { __engines: number }).__engines, matchMedia('(hover: none)').matches]), 'sound engines before the knock').toEqual([test.info().project.use.hasTouch ? 0 : 1, !!test.info().project.use.hasTouch]);
-  await page.click('#enter'); await page.waitForTimeout(3000);
-  expect((await dbg('mix') as { ctx: string }).ctx, 'and the one it plays on').toBe('running');
+  const door = (await page.locator('#enter').boundingBox())!; await press(page, door.x + door.width / 2, door.y + door.height / 2); await page.waitForTimeout(3000);
+  const sound = async () => (await dbg('mix') as { ctx: string }).ctx;
+  expect(await sound(), 'and the one it plays on, started by the finger that opened the door').toBe('running');
   await seen('the tower');
+  // (what a phone does for a call: the sound's gone, and nobody here asked for that)
+  const taken = async () => { await page.evaluate(() => (window as unknown as { __engine: AudioContext }).__engine.suspend()); expect(await sound(), 'taken away').toBe('suspended'); }, comeBack = () => page.evaluate(() => { document.dispatchEvent(new Event('visibilitychange', { bubbles: true })); });
+  await taken(); await press(page, 240, 60); await expect.poll(sound, { message: 'back with the next touch' }).toBe('running');
+  await taken(); await comeBack(); await expect.poll(sound, { message: 'or as you come back from it' }).toBe('running');
   await dbg('enter', 0);
-  await mode('floor'); await expect(page.locator('body')).toHaveClass(/floorline/, { timeout: 60_000 });
+  await mode('floor'); await expect(page.locator('body')).toHaveClass(/floorline/, { timeout: 120_000 });   // (a flight of a few seconds, at a frame a second)
   await page.waitForTimeout(4000);
   await seen('the hall', true);
   await dbg('sit'); await mode('table'); await page.waitForTimeout(4000);
   await seen('a table', true);
+  await page.keyboard.press(' '); await expect.poll(sound, { message: 'on hold' }).toBe('suspended');
+  await page.evaluate(() => document.body.click()); await comeBack(); await page.waitForTimeout(400); expect(await sound(), 'on hold here, it stays so').toBe('suspended');
+  await page.keyboard.press(' '); await expect.poll(sound, { message: 'and on again' }).toBe('running');
   await page.keyboard.press('Escape'); await mode('floor'); await page.waitForTimeout(3000);
   await seen('the hall, on your feet again', true);
   await page.keyboard.press('Escape'); await mode('tower'); await page.waitForTimeout(3000);
@@ -141,6 +151,81 @@ test('a tab opened behind another hasn\'t been waiting: come to it later, and th
   await expect(splash, 'nothing to see yet').toHaveClass(/show/);
   await page.evaluate(() => { for (const f of (window as unknown as Tab).__patience.values()) f(); });
   await expect(splash, 'and not for ever').toHaveClass(/gone/);
+});
+
+/** the site as it's served: its data at its own address, and how the room plays in the data (what the page itself writes in the
+ *  address bar names neither), in a browser with WebGL alone */
+async function served(page: Page, query: string) {
+  await page.setViewportSize({ width: 480, height: 270 });
+  await page.addInitScript(() => { Object.defineProperty(navigator, 'gpu', { value: undefined }); });
+  await page.route((u) => u.pathname.startsWith('/live/'), async (route) => {
+    const url = route.request().url().replace('/live/', '/fx/n50/live/');
+    if (!/head\.json/.test(url)) return route.continue({ url });
+    const response = await route.fetch({ url }); await route.fulfill({ response, json: { ...(await response.json()), play: PLAY.split(',') } });
+  });
+  await page.goto(`/${query}`);
+  return { way: page.locator('#enter'), says: page.locator('#splash p') };
+}
+const takeAway = (page: Page) => page.evaluate(() => { document.querySelector('canvas')!.getContext('webgl2')!.getExtension('WEBGL_lose_context')!.loseContext(); });
+test('the device takes the picture away on your way to a table somebody sent you to: once you\'re looking, the page starts over, says why at the door, and leads you there', async ({ page }) => {
+  const link = '?story=50700050&table=50700095&t=27m35s', { way, says } = await served(page, link), search = () => new URL(page.url()).search;
+  await expect(way).toHaveText('Enter the tower', { timeout: 60_000 }); await way.click();
+  await page.waitForFunction(() => document.body.dataset.mode === 'floor', undefined, { timeout: 60_000 });
+  type Tab = { __hidden: boolean };
+  await page.evaluate(() => { const w = window as unknown as Tab; w.__hidden = true; Object.defineProperty(document, 'hidden', { get: () => w.__hidden }); });
+  await takeAway(page); await page.waitForTimeout(1000);
+  expect(await page.evaluate(() => (window as unknown as Tab).__hidden), 'nobody\'s looking: the voices would go on').toBe(true);
+  await Promise.all([page.waitForEvent('load'), page.evaluate(() => { (window as unknown as Tab).__hidden = false; document.dispatchEvent(new Event('visibilitychange')); })]);
+  await expect(way).toHaveText('Come back in', { timeout: 60_000 }); await expect(says).toHaveText(/took the picture away/);
+  expect(search(), 'where they were going').toBe(link);
+  await way.click();
+  // (27m35s is pg's, and at no other table does pg say anything)
+  await page.waitForFunction(() => document.body.dataset.mode === 'table' && document.querySelector('#subs .who')?.textContent?.startsWith('pg'), undefined, { timeout: 150_000, polling: 100 });
+  await page.waitForTimeout(3000);
+  const l = await look(page);
+  expect(l.colours, 'a picture').toBeGreaterThan(120); expect(l.most, 'not one flat colour').toBeLessThan(0.6); expect(l.warm, 'the room, in lamplight').toBeGreaterThan(0.1);
+  await expect.poll(search, { message: 'the address goes on naming where you are' }).toMatch(/^\?story=50700050&table=50700095&t=\w+$/);
+  await page.reload();
+  await expect(says, 'started over by hand, it\'s a visit like any other').toHaveText(/^The Hacker News front page/); await expect(way).toHaveText('Enter the tower', { timeout: 60_000 });
+});
+
+test('...taken away again, it comes back as light as it gets; and a third time it waits to be asked: it never goes round and round by itself', async ({ page }) => {
+  const { way, says } = await served(page, '?debug'), light = () => page.evaluate(() => (window as unknown as { __dbg: { pacer: { lite: boolean } } }).__dbg.pacer.lite);
+  const again = async (words: string) => { await Promise.all([page.waitForEvent('load'), takeAway(page)]); await expect(way).toHaveText(words, { timeout: 60_000 }); };
+  await expect(way).toHaveText('Enter the tower', { timeout: 60_000 });
+  await again('Come back in'); expect(await light(), 'the first time, all of it').toBe(false);
+  await again('Come back in'); expect(await light(), 'the second').toBe(true);
+  await again('Try again'); await expect(says).toHaveText(/keeps taking the picture away/);
+  await page.waitForTimeout(3000);
+  expect(await page.locator('canvas').count(), 'nothing is asked of the device meanwhile').toBe(0);
+  await way.click();
+  await expect(way).toHaveText('Come back in', { timeout: 60_000 }); await expect(says).toHaveText(/took the picture away/);
+  await way.click(); await expect(page.locator('#splash')).toHaveClass(/gone/, { timeout: 60_000 });
+});
+
+test('the graphics process dying for real: the page comes back by itself, and once the browser gives it no picture any more, it asks, in words you can read', async ({ playwright, baseURL }) => {
+  test.skip(!!test.info().project.use.hasTouch, 'once will do');
+  // (a browser of its own: after this it gives nobody a picture for a while)
+  const own = await playwright.chromium.launch(test.info().project.use.launchOptions);
+  try {
+    const page = await (await own.newContext({ baseURL })).newPage(), cdp = await own.newBrowserCDPSession(), { way, says } = await served(page, '');
+    const refused: string[] = []; await page.exposeFunction('__refused', (why: string) => { refused.push(why); });
+    await page.addInitScript(() => { addEventListener('webglcontextcreationerror', (e) => (window as unknown as { __refused(why: string): void }).__refused((e as WebGLContextEvent).statusMessage), true); });
+    await expect(way).toHaveText('Enter the tower', { timeout: 60_000 });
+    const die = () => Promise.all([page.waitForEvent('load'), cdp.send('Browser.crashGpuProcess').catch(() => { /* it's gone before it has answered */ })]);
+    await die(); await expect(way, 'the first time').toHaveText('Come back in', { timeout: 60_000 });
+    await die(); await expect(way).toHaveText('Try again', { timeout: 60_000 }); await expect(says).toHaveText(/waiting a minute/);
+    expect(refused, 'by the browser itself').not.toEqual([]);
+    // the words, and what's behind them, as they are on the screen
+    const png = (await page.screenshot({ clip: (await says.boundingBox())! })).toString('base64');
+    const { back, words } = await page.evaluate(async (png) => {
+      const img = await createImageBitmap(new Blob([Uint8Array.from(atob(png), (c) => c.charCodeAt(0))], { type: 'image/png' })), c = new OffscreenCanvas(img.width, img.height).getContext('2d')!; c.drawImage(img, 0, 0);
+      const d = c.getImageData(0, 0, img.width, img.height).data, lum: number[] = [], lin = (v: number) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4);
+      for (let i = 0; i < d.length; i += 4) lum.push(0.2126 * lin(d[i]) + 0.7152 * lin(d[i + 1]) + 0.0722 * lin(d[i + 2])); lum.sort((a, b) => a - b);
+      return { back: lum[lum.length >> 1], words: lum[Math.floor(lum.length * 0.99)] };
+    }, png);
+    expect((words + 0.05) / (back + 0.05), `contrast: words ${words.toFixed(3)}, behind them ${back.toFixed(3)}`).toBeGreaterThan(4.5);
+  } finally { await own.close(); }
 });
 
 test('there\'s a way in however small the window: half a phone\'s screen, a phone on its side', async ({ page }) => {
@@ -356,6 +441,53 @@ test('a table can be tapped: you walk up to it; its people have their names in f
   expect((await call<{ table: { pos: number[] } }>(page, 'scene')).table.pos[0]).toBeCloseTo(t.x, 1);
 });
 
+test('a finger presses a button by leaving it: though the browser keeps the click to itself (Safari does, when something else comes into view meanwhile), with a thumb on the walking stick, and though the words on it change under the finger; dragged across one, it presses nothing', async ({ page }) => {
+  test.skip(!test.info().project.use.hasTouch, 'fingers');
+  await page.addInitScript(() => {
+    const w = window as unknown as { __clicks: number; __pressed: string[] }; w.__clicks = 0; w.__pressed = [];
+    addEventListener('click', (e) => { const on = (e.target as Element).closest('button, #map'); if (!e.isTrusted) { w.__pressed.push(on?.className ?? '?'); return; } e.stopImmediatePropagation(); if (on) w.__clicks++; }, true);
+  });
+  await enter(page, 'onepassword', '&t=2h');
+  const cdp = await page.context().newCDPSession(page), map = page.locator('#map'), m = (await map.boundingBox())!, at = { x: m.x + m.width / 2, y: m.y + m.height / 2 };
+  const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', ...touchPoints: { x: number; y: number; id: number }[]) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+  const you = async () => (await call<{ x: number; z: number }>(page, 'where'));
+  // the thumb lands on the floor and pushes; the other hand presses the map
+  await touch('touchStart', { x: 90, y: 560, id: 1 }); await touch('touchMove', { x: 90, y: 515, id: 1 }); await step(page, 10);
+  const from = await you();
+  await touch('touchStart', { x: 90, y: 515, id: 1 }, { ...at, id: 2 }); await step(page, 15);
+  const to = await you(); expect(Math.hypot(to.x - from.x, to.z - from.z), 'walking on').toBeGreaterThan(0.3);
+  await touch('touchEnd'); await expect(map, 'and the map is open').toHaveClass(/big/);
+  await page.touchscreen.tap(20, 300); await expect(map, 'pressed outside, it shuts').not.toHaveClass(/big/);
+  await touch('touchStart', { ...at, id: 3 }); await touch('touchMove', { x: at.x - 50, y: at.y, id: 3 }); await touch('touchEnd'); await page.waitForTimeout(300);
+  await expect(map, 'a finger that slid off it').not.toHaveClass(/big/);
+  // (the browser takes a finger that slides for its own, unless there's another)
+  const thumb = { x: 90, y: 560, id: 4 };
+  await touch('touchStart', thumb); await touch('touchStart', thumb, { ...at, id: 5 }); await touch('touchMove', thumb, { x: at.x - 50, y: at.y, id: 5 }); await touch('touchEnd'); await page.waitForTimeout(300);
+  await expect(map, 'nor a second one').not.toHaveClass(/big/);
+  // a sign, whose words are written again when somebody speaks there: pressed once, by the finger that was on it, and never by a later one
+  await named(page); let sign: { x: number; y: number } | undefined;
+  for (let a = 0; a < 6.3 && !sign; a += 0.3) {
+    await page.evaluate((a) => { const t = (window as unknown as { __tohn: T }).__tohn, w = t.where(); t.lookAt(w.x + Math.sin(a), w.z + Math.cos(a)); }, a); await step(page, 4);
+    sign = await page.evaluate(() => [...document.querySelectorAll('.tlabel.on .gist')].map((words) => { const r = words.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2; return { x, y, on: words.contains(document.elementFromPoint(x, y)) }; }).find((s) => s.on));
+  }
+  expect(sign, 'a table\'s sign').toBeDefined();
+  const pressed = () => page.evaluate(() => (window as unknown as { __pressed: string[] }).__pressed.splice(0)); await pressed();
+  await touch('touchStart', { x: sign!.x, y: sign!.y, id: 6 }); await page.evaluate(() => { for (const l of document.querySelectorAll('.tlabel')) l.innerHTML = String(l.innerHTML); }); await touch('touchEnd');
+  expect(await pressed(), 'the sign').toEqual([expect.stringContaining('tlabel')]);
+  await page.evaluate(() => { document.getElementById('labels')!.style.display = 'none'; }); await touch('touchStart', { x: sign!.x, y: sign!.y, id: 6 }); await touch('touchEnd'); await page.waitForTimeout(300);
+  expect(await pressed(), 'nothing\'s there any more').toEqual([]);
+  const back = (await page.locator('#back').boundingBox())!; await page.touchscreen.tap(back.x + back.width / 2, back.y + back.height / 2);
+  await expect.poll(() => call(page, 'mode'), { message: 'a button, once' }).toBe('tower');
+  expect(await page.evaluate(() => (window as unknown as { __clicks: number }).__clicks), 'and where the browser does send its own click, it isn\'t a second').toBe(0);
+});
+
+test('a finger held down is never taken for one picking out words, but for what\'s there to be read at leisure', async ({ page }) => {
+  await enter(page, 'onepassword', '&narrate&t=1h');
+  // (an iPhone turned the page blue: the map, then all of it. Chromium's emulated finger picks out nothing, so this asks the styles)
+  const picks = await page.evaluate(() => Object.fromEntries(['canvas', '#map', '#floorbar', '#labels .tlabel', '#subs', '#hint', '#sitdown', '#leave', '#code', '#profile'].map((s) => [s, getComputedStyle(document.querySelector(s)!).userSelect])));
+  expect(picks).toEqual({ canvas: 'none', '#map': 'none', '#floorbar': 'none', '#labels .tlabel': 'none', '#subs': 'none', '#hint': 'none', '#sitdown': 'none', '#leave': 'none', '#code': 'text', '#profile': 'text' });
+});
+
 test('while the camera follows the conversation, the first press is yours: a drag has the view at once and comes down to your feet without a jump, a tap is set down where it was, someone tapped is met, and the table being heard can be sat at', async ({ page }) => {
   const touch = !!test.info().project.use.hasTouch;
   const over = async () => { await enter(page, 'onepassword', '&t=2h'); expect(await call(page, 'floorView')).toMatchObject({ following: true, busy: false }); };
@@ -544,16 +676,21 @@ test('the screen turned and turned back while you sit: when you stand up, no tab
   for (const size of [{ width: height, height: width }, { width, height }]) { await page.setViewportSize(size); await page.waitForTimeout(200); await step(page, 10); }
   await call(page, 'standUp'); await step(page, 120);
   // (looking down at the tables all round, their signs are as high on the screen as they're let, whatever its lens takes in)
-  const got = await page.evaluate(() => {
-    const t = (window as unknown as { __tohn: T }).__tohn, w = t.where(), bar = document.getElementById('floorbar')!.getBoundingClientRect(), gaps: number[] = [];
+  // (from beside a few of them: a sign that would lie across somebody's face isn't put up)
+  const got = await page.evaluate(async () => {
+    const t = (window as unknown as { __tohn: T }).__tohn, bar = document.getElementById('floorbar')!.getBoundingClientRect(), gaps: number[] = [];
     const down = Math.atan(0.9 * Math.tan((t.fov() * Math.PI) / 360)) - Math.atan(0.48 / 4);
-    for (let a = 0; a < 24; a++) {
-      t.lookAt(w.x + Math.sin((a * Math.PI) / 12), w.z + Math.cos((a * Math.PI) / 12), -down); for (let n = 0; n < 4; n++) t.frame(1 / 30, false);
-      for (const e of document.querySelectorAll('.tlabel.on')) gaps.push(e.getBoundingClientRect().top - bar.bottom);
+    for (const k of [-1, 1, 3, 5, 8, 12]) {
+      if (k >= 0) { t.goTo(k); for (let n = 0; n < 240 && (n < 5 || t.where().walking); n++) { t.frame(1 / 30, false); if (n % 10 === 9) await new Promise((r) => setTimeout(r, 4)); } }
+      const w = t.where();
+      for (let a = 0; a < 24; a++) {
+        t.lookAt(w.x + Math.sin((a * Math.PI) / 12), w.z + Math.cos((a * Math.PI) / 12), -down); for (let n = 0; n < 4; n++) t.frame(1 / 30, false);
+        for (const e of document.querySelectorAll('.tlabel.on')) gaps.push(e.getBoundingClientRect().top - bar.bottom);
+      }
     }
     return gaps;
   });
-  expect(got.length, 'signs there were (on a phone the map has most of that strip)').toBeGreaterThan(test.info().project.use.hasTouch ? 1 : 3);
+  expect(got.length, 'signs there were (on a phone the map has most of that strip)').toBeGreaterThan(test.info().project.use.hasTouch ? 20 : 50);
   expect(got.filter((d) => d < 40).length, 'some of them right under the title').toBeGreaterThan(0);
   expect(Math.min(...got), 'px between the title and the nearest').toBeGreaterThan(0);
 });
@@ -787,12 +924,12 @@ test('up from a table, you see the face of whoever you were listening to', async
       const h = t.heads().find((h: { name: string }) => h.name === who), c = t.scene().cam;
       if (i < 0 || !h) continue;
       const d = crowd.people[i].pose.facing - Math.atan2(c[0] - h.x, c[2] - h.z), at = t.project(h.x, h.y - y, h.z);
-      out.push({ who, lamp, off: Math.abs(Math.atan2(Math.sin(d), Math.cos(d))) * 180 / Math.PI, inside: !!at && at.x > 0 && at.x < innerWidth && at.y > 0 && at.y < innerHeight });
+      out.push({ who, lamp, off: Math.abs(Math.atan2(Math.sin(d), Math.cos(d))) * 180 / Math.PI, inside: !!at && at.x > innerWidth * 0.15 && at.x < innerWidth * 0.85 && at.y > 0 && at.y < innerHeight });
     }
     return out;
   });
   expect(seen.length, 'people listened to').toBe(6);
-  for (const s of seen) { expect(s.off, `${s.who}: how far from facing you (degrees)`).toBeLessThan(90); expect(s.inside, `${s.who}: in the picture`).toBe(true); expect(s.lamp, 'metres from the middle of the lamp over the table, on the way (its shade is 0.24)').toBeGreaterThan(0.35); }
+  for (const s of seen) { expect(s.off, `${s.who}: how far from facing you (degrees)`).toBeLessThan(90); expect(s.inside, `${s.who}: well in the picture, not half off the side of a phone`).toBe(true); expect(s.lamp, 'metres from the middle of the lamp over the table, on the way (its shade is 0.24)').toBeGreaterThan(0.35); }
 });
 
 test('whoever came over to your table to say something is still there when you get up from it, and goes back when they\'ve stood a while', async ({ page }) => {
@@ -1041,7 +1178,7 @@ test('...and half way there\'s half of them to see', async ({ page }) => {
   const seen = await page.evaluate(async () => {
     const t = (window as unknown as { __tohn: T }).__tohn, c = t.crowd as any, canvas = document.querySelector('canvas')!, W = 480, H = Math.round((W * canvas.height) / canvas.width);
     const small = new OffscreenCanvas(W, H).getContext('2d', { willReadFrequently: true })!, step = async (n: number) => { for (let i = 0; i < n; i++) { t.frame(1 / 30, false); if (i % 10 === 9) await new Promise((r) => setTimeout(r, 4)); } };
-    const shot = () => new Promise<Uint8ClampedArray>((r) => requestAnimationFrame(() => { t.frame(1 / 30, true); small.drawImage(canvas, 0, 0, W, H); r(small.getImageData(0, 0, W, H).data); }));
+    const shot = (dt = 1 / 30) => new Promise<Uint8ClampedArray>((r) => requestAnimationFrame(() => { t.frame(dt, true); small.drawImage(canvas, 0, 0, W, H); r(small.getImageData(0, 0, W, H).data); }));
     // (up from a table where somebody who came over has the word, on their feet: you face them, and see them go back)
     let i = -1;
     for (let k = 0; k < t.tables().length && i < 0; k++) {
@@ -1053,17 +1190,22 @@ test('...and half way there\'s half of them to see', async ({ page }) => {
     for (let n = 0; n < 40 * 30 && !c.people[i].hidden; n++) await step(1);
     const at = c.people[i].pose.pos, head = t.project(at.x, 1.75, at.z), feet = t.project(at.x, 0.4, at.z), k = W / innerWidth, r = (feet.y - head.y) * 0.22;
     const x0 = Math.max(0, Math.round((head.x - r) * k)), x1 = Math.min(W, Math.round((head.x + r) * k)), y0 = Math.max(0, Math.round((head.y - r) * k)), y1 = Math.min(H, Math.round(feet.y * k));
-    const shots: { see: number; d: Uint8ClampedArray }[] = [];
-    while (c.visible(i) && shots.length < 20) { const d = await shot(); shots.push({ see: c.visible(i), d }); }
-    await step(6); const gone = await shot();
-    // how unlike the empty floor it is, where they stood
-    return shots.map(({ see, d }) => { let sum = 0; for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) for (let n = 0; n < 3; n++) sum += Math.abs(d[(y * W + x) * 4 + n] - gone[(y * W + x) * 4 + n]); return { see, of: sum / ((x1 - x0) * (y1 - y0) * 3) }; });
+    // how unlike that same moment without them each picture is, where they stand (the rest of the room is in both, and doesn't count)
+    const seen: { see: number; of: number }[] = [], visible = c.visible;
+    while (c.visible(i) && seen.length < 20) {
+      const d = await shot(), see = c.visible(i);
+      c.visible = (k: number) => (k === i ? 0 : visible.call(c, k)); const bare = await shot(0); c.visible = visible;
+      let sum = 0;
+      for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) for (let n = 0; n < 3; n++) sum += Math.abs(d[(y * W + x) * 4 + n] - bare[(y * W + x) * 4 + n]);
+      seen.push({ see, of: sum / ((x1 - x0) * (y1 - y0) * 3) });
+    }
+    return seen;
   });
   expect(seen, 'somebody who came over').not.toBeNull();
   const [first] = seen!, half = seen!.filter((s) => s.see > 0.3 && s.see < 0.7);
   expect(first.of, 'they were there').toBeGreaterThan(6);
   expect(half.length, 'pictures of them half gone').toBeGreaterThan(2);
-  for (const s of seen!) expect(Math.abs(s.of / first.of - s.see / first.see), `${s.see.toFixed(2)} of them: ${(s.of / first.of).toFixed(2)} of the picture`).toBeLessThan(0.2);
+  for (const s of seen!) expect(Math.abs(s.of / first.of - s.see / first.see), `${s.see.toFixed(2)} of them: ${(s.of / first.of).toFixed(2)} of the picture`).toBeLessThan(0.06);
 });
 
 test('a table pressed on the map is where you go, though you\'re still getting up from another, or on your way over to one', async ({ page }) => {
@@ -1239,26 +1381,35 @@ test('a quote: the name by a face is the name of whoever has that face; on foot 
   expect(quoted.filter((r) => (r.here ? r.name !== r.who || r.also : r.name !== r.by || r.also !== `quoting ${r.who}`)), 'paused').toEqual([]);
 });
 
-test('a link someone brings up floats over their hair, not across their face, however close the lens is; written out in what they say, it stays in its place too', async ({ page }) => {
-  // (everyone starts with one, written out: a word wider than any caption, with nowhere a browser would break it)
+test('a link someone brings up floats over their hair, not across a face, however close the lens is, as they come over to say it and as they get up; written out in what they say, it stays in its place too', async ({ page }) => {
+  // (everyone starts with one, written out: a word wider than any caption, with nowhere a browser would break it; and every
+  // other comment is angry enough to get up for)
   const url = 'https://example.github.io/somewhere/thatgoes/onandonfor/longerthanacaptioniswide.html';
+  let late: Promise<void> | undefined, come = () => {};
   await page.route((u) => /^\/fx\/onepassword\/live\/c\//.test(u.pathname), async (r) => {
     const side = await (await r.fetch()).json();
-    await r.fulfill({ json: { ...side, links: [{ url, domain: 'example.com', text: url }], clips: side.clips.map((c: object, i: number) => (i ? c : { ...c, t: `Look at ${url} for this` })) } });
+    const angry = +/c\/(\d+)\./.exec(r.request().url())![1] % 2 ? {} : { emotion: 'angry', stance: 'disagree', intensity: 0.95 };
+    await late;
+    await r.fulfill({ json: { ...side, ...angry, links: [{ url, domain: 'example.com', text: url }], clips: side.clips.map((c: object, i: number) => (i ? c : { ...c, t: `Look at ${url} for this` })) } });
   });
+  await fixed(page);
   await enter(page, 'onepassword', '&narrate&t=1h');
-  await call(page, 'sit');
+  // (the first words are slow to come: the lens has settled on the table by then, and whoever says them has to walk up to it)
+  late = new Promise((r) => { come = r; });
+  await call(page, 'sit'); await step(page, 60); come();
   const got = await page.evaluate(async () => {
     const t = (window as unknown as { __tohn: T }).__tohn, $ = (id: string) => document.getElementById(id)!, link = $('placard'), bar = $('floorbar'), subs = $('subs');
-    const rows: { near: number; close: boolean; under: boolean }[] = [], over: number[] = []; let hidden = 0, longest = 0;
+    const rows: { near: number; size: number; close: boolean; under: boolean; coming: boolean; up: boolean }[] = [], over: number[] = []; let hidden = 0, longest = 0;
     for (let n = 0; n < 60 * 30; n++) {
       t.frame(1 / 30, false);
-      if (n % 10 === 0) await new Promise((r) => setTimeout(r, 4));
-      const say = t.saying(), h = link.classList.contains('show') && link.style.opacity !== '0' && say && t.heads().find((p: { name: string }) => p.name === say.mouth);
+      if (n % 10 === 0) await (window as unknown as { __here: () => Promise<void> }).__here();
+      // (nobody's mouth moves yet: they're still on their way)
+      const say = t.saying(), who = say && (say.mouth ?? say.by), h = link.classList.contains('show') && link.style.opacity !== '0' && say && t.heads().find((p: { name: string }) => p.name === who);
       const q = h && t.project(h.x, h.y - (t.scene().cam[1] - t.towerDebug().cam[1]) - t.towerDebug().roomY, h.z);
       if (!q) continue;
       const b = link.getBoundingClientRect();
-      rows.push({ near: Math.hypot(Math.max(b.left - q.x, 0, q.x - b.right), Math.max(b.top - q.y, 0, q.y - b.bottom)) / q.r, close: q.r > innerHeight * 0.09, under: b.top < bar.getBoundingClientRect().bottom });
+      rows.push({ near: Math.hypot(Math.max(b.left - q.x, 0, q.x - b.right), Math.max(b.top - q.y, 0, q.y - b.bottom)) / q.r, size: (2 * q.r) / innerHeight, close: q.r > innerHeight * 0.09, under: b.top < bar.getBoundingClientRect().bottom,
+        coming: !say.mouth, up: t.acting().find((a: { name: string }) => a.name === who)?.stand > 0.9 });
       // the words themselves, not only the box they're in
       if (n % 5) continue;
       const words = document.createRange(), box = subs.getBoundingClientRect(); words.selectNodeContents(subs);
@@ -1269,7 +1420,9 @@ test('a link someone brings up floats over their hair, not across their face, ho
     return { rows, over, longest };
   });
   const { rows, over, longest } = got;
-  expect(rows.filter((r) => r.close).length, 'seen close').toBeGreaterThan(60);
+  // (nobody's seen coming in a phone's narrow picture: they're simply there)
+  for (const [what, n] of [['close', 60], ['up', 30], ['coming', test.info().project.use.hasTouch ? -1 : 5]] as const) expect(rows.filter((r) => r[what]).length, `frames of them ${what}`).toBeGreaterThan(n);
+  expect(Math.max(...rows.map((r) => r.size)), 'how much of the picture\'s height their head takes up at most (there\'d be no room for words)').toBeLessThan(0.68);
   expect(rows.filter((r) => r.near < 0.8).length, 'frames of it across a face').toBe(0);
   expect(rows.filter((r) => r.near > 3.5).length, 'or away from whoever brought it up').toBe(0);
   expect(rows.filter((r) => r.under).length, 'or up under the title').toBe(0);
@@ -1291,8 +1444,83 @@ test('a link someone brings up floats over their hair, not across their face, ho
   }, top);
   await head(1); expect(await pressed(), 'no room for it').toEqual({ on: true, seen: false, there: true, hit: false });
   await head(0); expect(await pressed(), 'there to be pressed').toEqual({ on: true, seen: true, there: true, hit: true });
+  // (back in the audience since, and somebody new in their place: it isn't the newcomer's)
+  const moved = await page.evaluate(() => {
+    const t = (window as unknown as { __tohn: T }).__tohn, people = (t.crowd as any).people, i = t.speaking().i, them = people[i];
+    const at = () => { t.frame(0.0001, false); const b = document.getElementById('placard')!.getBoundingClientRect(); return [b.left, b.top]; }, far = (a: number[], b: number[]) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+    const was = at(); people[i] = { ...them, name: 'somebody new' }; const then = at(); people[i] = them; return { new: far(then, was), back: far(at(), was) };
+  });
+  expect(moved.new, 'px from the newcomer').toBeGreaterThan(40); expect(moved.back).toBeLessThan(4);
   await call(page, 'standUp');
   expect(await pressed(), 'nobody showing it').toMatchObject({ on: false, seen: false, hit: false });
+});
+
+test('somebody who takes the place in front of the lens doesn\'t hide whoever is speaking: the camera finds another angle, once', async ({ page }) => {
+  await fixed(page);
+  await enter(page, 'onepassword', '&narrate&t=1h');
+  await call(page, 'sit');
+  const got = await page.evaluate(async () => {
+    const t = (window as unknown as { __tohn: T }).__tohn, crowd = t.crowd as any;
+    const step = async (n: number) => { for (let i = 0; i < n; i++) { if (i % 10 === 0) await (window as unknown as { __here: () => Promise<void> }).__here(); t.frame(1 / 30, false); } };
+    const speaker = () => crowd.index(t.saying()?.mouth ?? ''), head = (i: number) => { const h = crowd.headPos(i); return [h.x, h.y, h.z]; };
+    /** how far the nearest other head is from the line between the lens and their face */
+    const clear = () => {
+      const a = t.scene().cam as number[], b = head(speaker()), ab = b.map((v, k) => v - a[k]), len = ab.reduce((s, v) => s + v * v, 0);
+      return Math.min(...t.heads().filter((h: { name: string }) => h.name !== t.saying().mouth).map((h: { x: number; y: number; z: number }) => { const c = [h.x, h.y, h.z], k = ab.reduce((s, v, i) => s + v * (c[i] - a[i]), 0) / len; return k > 0 && k < 0.93 ? Math.hypot(...a.map((v, i) => v + ab[i] * k - c[i])) : 9; }));
+    };
+    /** is the picture whoever is speaking, up close? */
+    const theirs = () => { const s = t.shot(), by = t.saying()?.mouth; return !!by && s.includes(by) && /^(single|medium)/.test(s); };
+    /** on to such a shot that has stayed for a second and a half, with this much of their line left (s) */
+    const close = async (from = 0, to = Infinity) => {
+      let was = '', held = 0;
+      for (let n = 0; n < 2400; n++) {
+        await step(1); held = theirs() && t.shot() === was ? held + 1 : 0; was = t.shot();
+        if (held >= 45 && t.saying().left > from && t.saying().left <= to) return true;
+      }
+      return false;
+    };
+    /** a while of the same comment: how often one shot of them gives way to another (a look at a listener, and back, isn't that) */
+    const cutsIn = async (frames: number) => {
+      const id = t.saying().id; let cuts = 0;
+      for (let n = 0; n < frames && t.saying()?.id === id; n++) {
+        const [x, y, z] = t.scene().cam as number[], was = theirs(); await step(1); const c = t.scene().cam as number[];
+        if (was && theirs() && t.saying().id === id && Math.hypot(c[0] - x, c[1] - y, c[2] - z) > 0.3) cuts++;
+      }
+      return cuts;
+    };
+    /** somebody's head, half a metre from the lens, right in the way (as from a chair beside it), until they're put back */
+    const inTheWay = () => {
+      const cam = t.scene().cam as number[], me = speaker(), them = head(me), other = crowd.people.findIndex((p: { hidden: boolean }, i: number) => !p.hidden && i !== me), p = crowd.people[other], h = head(other), far = 0.55 / Math.hypot(...them.map((v, i) => v - cam[i]));
+      const at = cam.map((v, i) => v + (them[i] - v) * far), pos = p.pose.pos.clone();
+      p.pose.pos.set(pos.x + at[0] - h[0], pos.y + at[1] - h[1], pos.z + at[2] - h[2]);
+      return () => p.pose.pos.copy(pos);
+    };
+    const out: { alone: number; put: number; after: number; cuts: number }[] = [], round: number[] = [], soon: { put: number; cuts: number }[] = [];
+    for (let k = 0; k < 6 && out.length < 3 && await close(2.5); k++) {
+      const alone = clear(), me = speaker(), back = inTheWay(), put = clear(), cuts = await cutsIn(30);
+      if (t.saying()?.mouth && speaker() === me) out.push({ alone, put, after: clear(), cuts });
+      back(); await step(90);
+    }
+    // the same with the end of the line in sight: the next cut is that other angle
+    for (let k = 0; k < 3 && await close(0.6, 0.9); k++) { const left = t.saying().left, back = inTheWay(); soon.push({ put: clear(), cuts: await cutsIn(Math.floor(left * 30) - 1) }); back(); await step(30); }
+    // everybody else close round them: no angle is clear
+    for (let k = 0; k < 4 && await close(); k++) {
+      const me = speaker(), them = head(me), others = crowd.people.filter((p: { hidden: boolean }, i: number) => !p.hidden && i !== me), was = others.map((p: any) => p.pose.pos.clone());
+      others.forEach((p: any, k: number) => { const a = (k / others.length) * Math.PI * 2, h = head(crowd.people.indexOf(p)), q = p.pose.pos; q.set(q.x + them[0] + Math.sin(a) * 0.55 - h[0], q.y + them[1] - h[1], q.z + them[2] + Math.cos(a) * 0.55 - h[2]); });
+      round.push(await cutsIn(150));
+      others.forEach((p: any, k: number) => p.pose.pos.copy(was[k])); await step(60);
+    }
+    return { out, round, soon };
+  });
+  expect(got.out.length, 'times it was tried').toBeGreaterThan(1);
+  expect(got.soon.length, 'times the line was nearly over').toBeGreaterThan(1);
+  for (const g of got.soon) { expect(g.put, 'somebody in the way').toBeLessThan(0.05); expect(g.cuts, 'cuts just before the next one').toBe(0); }
+  expect(got.round.length, 'times there was no clear angle').toBeGreaterThan(2); expect(Math.max(...got.round), 'cuts in five seconds of it: the camera doesn\'t go on looking').toBeLessThan(3);
+  for (const g of got.out) {
+    // (metres between the line from the lens to their face and the nearest other head)
+    expect(g.alone, 'a clear view to begin with').toBeGreaterThan(0.17); expect(g.put, 'and then not').toBeLessThan(0.05);
+    expect(g.cuts, 'cuts in the second after').toBe(1); expect(g.after, 'a clear view again').toBeGreaterThan(0.25);
+  }
 });
 
 test('code somebody shows is there to read as they talk, without the step in it was written with, and what they say goes round it', async ({ page }) => {

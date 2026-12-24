@@ -1,9 +1,9 @@
 // A floor's interior: a warm room in the tower, tables for conversations,
 // a bar for one-off remarks, and the people placed at them.
 import * as THREE from 'three/webgpu';
-import { positionWorld, vec3, fract, smoothstep, abs, hash, floor as tfloor, mix, float, uv, sin, uniform, instancedBufferAttribute, step } from 'three/tsl';
+import { positionWorld, cameraPosition, normalize, vec3, fract, smoothstep, abs, floor as tfloor, mix, float, uv, sin, uniform, instancedBufferAttribute, step } from 'three/tsl';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { R, FLOOR_H, uTime } from './world.ts';
+import { R, FLOOR_H, uTime, rand, randCell, stars } from './world.ts';
 import type { Floor, Table } from './sync.ts';
 import type { Pose } from './people.ts';
 import { HALL, tierFloor } from './hall.ts';
@@ -41,7 +41,7 @@ export class Interior {
     const fmat = new THREE.MeshStandardNodeMaterial({ roughness: 0.55, metalness: 0.0 });
     const plank = fract(positionWorld.x.mul(2.2));
     const id = tfloor(positionWorld.x.mul(2.2));
-    const tone = hash(id.add(tfloor(positionWorld.z.mul(0.5).add(hash(id).mul(3)))));
+    const tone = randCell(vec3(id, tfloor(positionWorld.z.mul(0.5).add(rand(id).mul(3))), 0));
     fmat.colorNode = mix(vec3(0.24, 0.14, 0.08), vec3(0.34, 0.2, 0.11), tone).mul(smoothstep(0.0, 0.04, plank).mul(0.25).add(0.75));
     const floor = new THREE.Mesh(new THREE.CircleGeometry(R - 0.04, 96), fmat);
     floor.rotation.x = -Math.PI / 2;
@@ -211,8 +211,7 @@ export class Interior {
     // ceiling over the galleries, and a ring of warm lights where they meet
     const skyMat = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide });
     const rr = uv().sub(0.5).length().mul(2);
-    const star = step(0.9965, hash(tfloor(uv().mul(260)).dot(vec3(1, 57, 0).xy)));
-    skyMat.colorNode = mix(vec3(0.085, 0.1, 0.17), vec3(0.03, 0.035, 0.06), smoothstep(0.1, 0.62, rr)).add(star.mul(0.75).mul(smoothstep(0.6, 0.3, rr)))
+    skyMat.colorNode = mix(vec3(0.085, 0.1, 0.17), vec3(0.03, 0.035, 0.06), smoothstep(0.1, 0.62, rr)).add(stars(normalize(positionWorld.sub(cameraPosition))))
       .mul(smoothstep(0.62, 0.6, rr)).add(vec3(0.05, 0.04, 0.035).mul(smoothstep(0.6, 0.62, rr)))
       .add(vec3(1.0, 0.7, 0.42).mul(smoothstep(0.012, 0.0, abs(rr.sub(0.6))).mul(1.6)));
     return (this.mats = { wood, glowMat, skyMat });

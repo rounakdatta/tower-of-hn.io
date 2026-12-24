@@ -1,0 +1,219 @@
+// What it looks like, measured on the picture itself: the city lit all the way round, a night sky over the hall that is the
+// night's, no snow indoors, white hair that's still hair under its lamp, and words you can read whatever is behind them.
+import { test, expect, type Page } from '@playwright/test';
+import { PLAY, step, call, enter, named, type W } from './room/drive.ts';
+
+type T = Record<string, (...a: any[]) => any>;
+/** the pictures are counted on a desktop's screen; a phone draws the same scene */
+const deskOnly = () => test.skip(!!test.info().project.use.hasTouch, 'the same picture on a phone');
+/** in the page: `__shot(dt)` is the scene as drawn now, `dt` seconds on, as pixels */
+const camera = (page: Page) => page.evaluate(() => {
+  const w = window as unknown as { __tohn: T; __shot: (dt?: number) => Promise<ImageData> }, canvas = document.querySelector('canvas')!, c = new OffscreenCanvas(canvas.width, canvas.height).getContext('2d', { willReadFrequently: true })!;
+  w.__shot = (dt = 0) => new Promise((r) => requestAnimationFrame(() => { w.__tohn.frame(dt, true); c.drawImage(canvas, 0, 0); r(c.getImageData(0, 0, canvas.width, canvas.height)); }));
+});
+
+test('whichever way you look, the city has lights in its windows, and the sky has stars', async ({ page }) => {
+  deskOnly();
+  // (a graphics chip takes a random number's seed for 0 if it's below zero: half the city was dark, and half the sky bare)
+  await page.goto(`/?record&manual&webgl&data=/fx/onepassword/live/&play=${PLAY}`);
+  await page.waitForFunction(() => (window as unknown as W).__ready === true);
+  await camera(page);
+  const round = await page.evaluate(async () => {
+    const w = window as unknown as { __tohn: T; __shot: (dt?: number) => Promise<ImageData> }, out: { way: string; lit: number; stars: number }[] = [];
+    w.__tohn.snow(false);
+    for (let k = 0; k < 8; k++) {
+      w.__tohn.orbit((k * Math.PI) / 4); w.__tohn.frame(1 / 30, false);
+      const { data: d, width: W, height: H } = await w.__shot(1 / 30), lum = (x: number, y: number) => { const i = (y * W + x) * 4; return 0.3 * d[i] + 0.59 * d[i + 1] + 0.11 * d[i + 2]; };
+      // either side of the tower: how much of the city below has a lit window in it (in squares, an 18th of the picture high), …
+      const lit = (x0: number, x1: number) => {
+        const s = Math.round(H / 18); let n = 0, on = 0;
+        for (let y = Math.round(0.6 * H); y + s <= H; y += s) for (let x = Math.round(x0 * W); x + s <= x1 * W; x += s) { let px = 0; for (let v = y; v < y + s; v++) for (let u = x; u < x + s; u++) if (lum(u, v) > 110) px++; n++; if (px > 2) on++; }
+        return on / n;
+      };
+      // … and how many points of light there are in the sky above
+      const stars = (x0: number, x1: number) => { let n = 0; for (let y = 2; y < 0.22 * H; y++) for (let x = Math.round(x0 * W) + 2; x < x1 * W - 2; x++) if (lum(x, y) > lum(x - 2, y) + 40 && lum(x, y) > lum(x + 2, y) + 40) n++; return n; };
+      for (const [side, a, b] of [['left', 0, 0.3], ['right', 0.7, 1]] as const) out.push({ way: `${k * 45}°, ${side}`, lit: lit(a, b), stars: stars(a, b) });
+    }
+    return out;
+  });
+  for (const r of round) { expect(r.lit, `how much of the city is lit, ${r.way}`).toBeGreaterThan(0.6); expect(r.stars, `stars, ${r.way}`).toBeGreaterThan(20); }
+});
+
+test('in the hall: it snows outside and not in, the skylight shows the night\'s own stars, white hair is hair, and your lamp stays on when you get up', async ({ page }) => {
+  deskOnly();
+  await enter(page, 'onepassword', '&narrate&t=3h');
+  await camera(page);
+  const { R, height } = await call<{ R: number; height: number }>(page, 'floor');
+  expect(R, 'a hall wider than the nine metres round you that snow keeps clear of').toBeGreaterThan(12);
+  const snow = await page.evaluate(async ([R, height]) => {
+    const w = window as unknown as { __tohn: T; __shot: (dt?: number) => Promise<ImageData> }, t = w.__tohn;
+    /** how many pixels are different when the snow is taken away, from here */
+    const flakes = async (x: number, y: number, z: number, tx: number, ty: number, tz: number, fov: number) => {
+      t.lens(x, y, z, tx, ty, tz, fov); t.frame(1 / 30, false);
+      t.snow(true); const a = (await w.__shot()).data; t.snow(false); const b = (await w.__shot()).data; t.snow(true);
+      let n = 0; for (let i = 0; i < a.length; i += 4) if (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) > 12) n++;
+      return n;
+    };
+    // (from up by the ceiling, down along the floor to the far side: nothing in it but the room)
+    const inside: number[] = []; let outside = 0;
+    for (let k = 0; k < 8; k++) { const a = k * 0.8, c = Math.cos(a), s = Math.sin(a), y = height - 0.5, far = y / Math.tan(0.35); inside.push(await flakes(c * (R - 1.5), y, s * (R - 1.5), c * (R - 1.5 - far), 0, s * (R - 1.5 - far), 16)); }
+    for (let k = 0; k < 4; k++) { const a = k * 1.6; outside += await flakes(0, 1.6, 0, Math.cos(a) * R, 2.2, Math.sin(a) * R, 40); }
+    return { inside, outside };
+  }, [R, height] as const);
+  expect(snow.outside, 'snow through the windows').toBeGreaterThan(100);
+  expect(snow.inside, 'snow in the room').toEqual(snow.inside.map(() => 0));
+
+  // the skylight, from above the lamps: points of light strewn about, as in the night over the tower, each brightest in its middle
+  // (they were painted on the glass as big as a hand; and in the sky itself they stood in rows, specks of two or three odd pixels)
+  const sky = await page.evaluate(async (height) => {
+    const w = window as unknown as { __tohn: T; __shot: (dt?: number) => Promise<ImageData> }; w.__tohn.snow(false); w.__tohn.lens(0, height - 1.5, 0, 0.02, height, 0, 50); w.__tohn.frame(1 / 30, false);
+    const { data: d, width: W, height: H } = await w.__shot(), on = new Uint8Array(W * H), stars: { x: number; y: number; size: number; soft: boolean }[] = []; w.__tohn.snow(true);
+    const bright = (i: number) => d[i * 4] + d[i * 4 + 1] + d[i * 4 + 2];
+    for (let i = 0; i < on.length; i++) on[i] = bright(i) > 330 ? 1 : 0;
+    for (let i = 0; i < on.length; i++) if (on[i]) { let x0 = W, x1 = 0, y0 = H, y1 = 0, lo = 765, hi = 0; const q = [i]; on[i] = 0; while (q.length) { const p = q.pop()!, x = p % W, y = (p / W) | 0; lo = Math.min(lo, bright(p)); hi = Math.max(hi, bright(p)); x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); for (const o of [p - 1, p + 1, p - W, p + W]) if (on[o]) { on[o] = 0; q.push(o); } } stars.push({ x: (x0 + x1) / 2, y: (y0 + y1) / 2, size: Math.max(x1 - x0, y1 - y0) + 1, soft: hi - lo > 60 }); }
+    // (in rows: the same step from one star to another, over and over, in the grid the sky is made in: 340 to a radian)
+    const f = H / 2 / Math.tan((25 * Math.PI) / 180), at = stars.map((s) => { const x = s.x - W / 2, z = s.y - H / 2, k = 340 / Math.hypot(x, z, f); return [x * k, z * k]; }), steps = new Map<string, number>();
+    for (const [i, a] of at.entries()) for (const [j, b] of at.entries()) if (i !== j && b[0] >= a[0] && Math.hypot(b[0] - a[0], b[1] - a[1]) < 40) { const k = `${Math.round(b[0] - a[0])},${Math.round(b[1] - a[1])}`; steps.set(k, (steps.get(k) ?? 0) + 1); }
+    const wide = stars.filter((s) => s.size > 1);
+    const counts = [...steps.values()], usual = counts.reduce((a, b) => a + b, 0) / counts.length;
+    return { n: stars.length, biggest: Math.max(...stars.map((s) => s.size)), inStep: Math.max(...counts) / usual, wide: wide.length, soft: wide.filter((s) => s.soft).length };
+  }, height);
+  expect(sky.n, 'stars in the skylight').toBeGreaterThan(60);
+  expect(sky.biggest, 'the biggest of them, px across').toBeLessThan(12);
+  expect(sky.wide, 'stars wider than a pixel').toBeGreaterThan(50); expect(sky.soft / sky.wide, 'of those, how many are brightest in the middle').toBeGreaterThan(0.8);
+  expect(sky.inStep, 'how often the commonest step from one to another comes, against the usual one (3 times, strewn at random; 9, in rows)').toBeLessThan(5.5);
+
+  // everyone here with white hair, at their own table, under its lamp: it's still hair (it was one flat white shape, with a glow)
+  const white = await page.evaluate(async () => {
+    const w = window as unknown as { __tohn: T; __shot: (dt?: number) => Promise<ImageData> }, t = w.__tohn, out: { by: string; px: number; bright: number; burnt: number }[] = [], asked = new Set<string>();
+    for (const { by, table } of t.floorComments() as { by: string; table: number }[]) {
+      if (asked.has(by) || !/^#d9d6d0$/i.test(t.hairOf(by)) || !t.floorPlace(by).here) continue;
+      asked.add(by); t.sit(table); for (let n = 0; n < 75; n++) { t.frame(1 / 30, false); if (n % 4 === 0) await new Promise((r) => setTimeout(r, 5)); }
+      t.look(by, 0, 1.2); t.frame(1 / 30, false);
+      const { data: d, width: W } = await w.__shot(), h = t.heads().find((h: { name: string }) => h.name === by), at = h && t.project(h.x, h.y - t.towerDebug().roomY, h.z); if (!at) continue;
+      // (the top of their head: how bright it is, and how much of it is as good as white)
+      let px = 0, burnt = 0, sum = 0;
+      for (let y = Math.round(at.y - at.r * 0.95); y < at.y - at.r * 0.62; y++) for (let x = Math.round(at.x - at.r * 0.35); x < at.x + at.r * 0.35; x++) { const i = (y * W + x) * 4; if (d[i + 3] === undefined) continue; px++; sum += (d[i] + d[i + 1] + d[i + 2]) / 3; if (Math.min(d[i], d[i + 1], d[i + 2]) > 215) burnt++; }
+      if (px > 400) out.push({ by, px, bright: Math.round(sum / px), burnt: burnt / px });
+    }
+    return out;
+  });
+  expect(Math.max(0, ...white.map((p) => p.bright)), 'white hair, in the light').toBeGreaterThan(150);
+  for (const p of white) expect(p.burnt, `how much of ${p.by}'s hair is burnt out`).toBeLessThan(0.02);
+
+  // up from a table that isn't among the liveliest: the lamp over it stays on, all the way
+  const lamp = await page.evaluate(async () => {
+    const t = (window as unknown as { __tohn: T }).__tohn, wait = () => new Promise((r) => setTimeout(r, 5)), on = (k: number) => Math.max(0, ...t.lamps().filter((l: { table: number }) => l.table === k).map((l: { up: number }) => l.up));
+    const quiet = (t.floorComments() as { by: string; table: number }[]).find((c) => t.floorPlace(c.by).here && !on(c.table))!.table;
+    t.sit(quiet); for (let n = 0; n < 60; n++) { t.frame(1 / 30, false); if (n % 4 === 0) await wait(); }
+    const before = on(quiet); let least = 1;
+    t.standUp(); for (let n = 0; n < 120; n++) { t.frame(1 / 30, false); if (n % 10 === 9) await wait(); least = Math.min(least, on(quiet)); }
+    return { before, least };
+  });
+  expect(lamp.before).toBe(1); expect(lamp.least, 'the lamp over them, from the moment you get up').toBeGreaterThan(0.99);
+  // and out: it snows right up to the tower again
+  const tower = [7, 76.2]; expect(await call<number[]>(page, 'dry')).not.toEqual(tower);
+  await call(page, 'leave'); await step(page, 200); expect(await call<string>(page, 'mode')).toBe('tower'); expect(await call<number[]>(page, 'dry')).toEqual(tower);
+});
+
+/** every bit of text in what matches, against the brightest thing there can be behind it: pure white. The worst contrast
+ *  (4.5 is what small text needs), and whose it is */
+const worst = (page: Page, sel: string) => page.evaluate((sel) => {
+  type C = [number, number, number, number];
+  const rgba = (s: string): C => { const m = s.match(/[\d.]+/g)?.map(Number) ?? [0, 0, 0, 0]; return [m[0], m[1], m[2], m[3] ?? 1]; };
+  const on = (a: C, b: C): C => [0, 1, 2].map((k) => a[k] * a[3] + b[k] * (1 - a[3])).concat(1) as C;
+  const lum = (c: C) => { const [r, g, b] = c.map((v) => { const x = v / 255; return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+  let least = { ratio: Infinity, text: '' }, n = 0;
+  for (const panel of document.querySelectorAll<HTMLElement>(sel)) {
+    const it = document.createTreeWalker(panel, NodeFilter.SHOW_TEXT);
+    for (let t = it.nextNode(); t; t = it.nextNode()) {
+      const text = t.textContent!.trim(), el = t.parentElement!; if (!text || !el.getClientRects().length) continue;
+      const over: C[] = []; for (let e: HTMLElement | null = el; e; e = e === panel ? null : e.parentElement) over.push(rgba(getComputedStyle(e).backgroundColor));
+      const back = over.reverse().reduce((under, c) => on(c, under), [255, 255, 255, 1] as C), a = lum(on(rgba(getComputedStyle(el).color), back)), b = lum(back), ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+      n++; if (ratio < least.ratio) least = { ratio, text: `${el.tagName.toLowerCase()}.${el.className} "${text.slice(0, 30)}"` };
+    }
+  }
+  return { ...least, n };
+}, sel);
+
+test('words on a card can be read whatever is behind it, a lit sign or a lamp; and a word with a hyphen in it is one word', async ({ page }) => {
+  await page.goto(`/?record&manual&webgl&data=/fx/onepassword/live/&play=${PLAY}&narrate&t=3h`);
+  await page.waitForFunction(() => (window as unknown as W).__ready === true);
+  const read = async (what: string, sel: string) => { const w = await worst(page, sel); expect(w.n, `${what}: words on it`).toBeGreaterThan(0); expect(w.ratio, `${what}: ${w.text}`).toBeGreaterThan(4.5); };
+  await call(page, 'focus', 0); await step(page, 60); await page.waitForTimeout(300);
+  await read('the floor\'s card', '#focus'); await read('the button', '#lean');
+  await call(page, 'enter', 0); await page.waitForFunction(() => (window as unknown as W).__tohn.mode() === 'floor');
+  await step(page, 180); await named(page); await step(page, 10);
+  await read('the title', '#floorbar'); await read('the tables\' signs', '#labels .tlabel.on');
+  // (the light round a sign's dot was cut off square, by the box that cuts long words short)
+  const dots = await page.evaluate(() => [...document.querySelectorAll('.tlabel.on .dot')].map((d) => { for (let e = d.parentElement!; !e.matches('.tlabel'); e = e.parentElement!) if (getComputedStyle(e).overflow !== 'visible') return 'cut'; return 'whole'; }));
+  expect([...new Set(dots)], 'the light round their dots').toEqual(['whole']);
+  const who = (await call<{ name: string }[]>(page, 'heads'))[0].name;
+  await call(page, 'profile', who); await page.waitForTimeout(500); await read('somebody\'s card', '#profile');
+  await page.locator('#profile .x').click();
+  // (in the caption, wherever the line happens to end)
+  const split = await page.evaluate(() => {
+    const t = (window as unknown as { __tohn: T }).__tohn, out = { lines: 0, split: [] as string[] };
+    for (let n = 1; n < 30; n++) {
+      t.subtitle(`${'so '.repeat(n)}an open-weight, state-of-the-art thing and/or a well-known one`);
+      const words = [...document.querySelectorAll<HTMLElement>('#subs .ln.on i')]; out.lines = Math.max(out.lines, new Set(words.map((w) => w.offsetTop)).size);
+      for (const w of words) if (/[-/]/.test(w.textContent!) && w.getClientRects().length > 1) out.split.push(`${n}: ${w.textContent}`);
+    }
+    return out;
+  });
+  if (test.info().project.use.hasTouch) expect(split.lines, 'lines in a caption, on a phone').toBeGreaterThan(1);
+  expect(split.split).toEqual([]);
+});
+
+test('no table\'s sign is written across the face of somebody standing in front of it', async ({ page }) => {
+  await enter(page, 'onepassword', '&narrate&t=3h'); await named(page);
+  // (up from a table, among the people standing round it, and a look all the way round)
+  const seen = await page.evaluate(async () => {
+    const t = (window as unknown as { __tohn: T }).__tohn, wait = () => new Promise((r) => setTimeout(r, 4)), out = { signs: 0, looks: 0, faces: 0, across: [] as string[] }, tables = t.tables() as { x: number; z: number }[], y0 = t.towerDebug().roomY;
+    const go = async (n: number) => { for (let i = 0; i < n; i++) { t.frame(1 / 30, false); if (i % 6 === 5) await wait(); } };
+    for (const k of [0, 2, 4, 9, 14]) {
+      t.sit(k); await go(45); t.standUp(); await go(75);
+      for (let a = 0; a < 16; a++) {
+        const at = t.where(); t.lookAt(at.x + Math.sin(a * Math.PI / 8), at.z + Math.cos(a * Math.PI / 8)); await go(18);
+        const cam = t.scene().cam as number[], shown = t.signs() as { table: number; x: number; y: number; w: number; h: number }[]; out.looks++; out.signs += shown.length;
+        for (const h of t.heads() as { name: string; x: number; y: number; z: number }[]) {
+          const q = t.project(h.x, h.y - y0, h.z); if (!q || q.r < innerHeight * 0.04 || q.x < 0 || q.x > innerWidth) continue;
+          out.faces++;
+          for (const s of shown) {
+            if (Math.hypot(h.x - cam[0], h.z - cam[2]) > Math.hypot(tables[s.table].x - cam[0], tables[s.table].z - cam[2]) - 1) continue;
+            const w = Math.min(s.x + s.w, q.x + q.r) - Math.max(s.x, q.x - q.r), v = Math.min(s.y + s.h, q.y + q.r) - Math.max(s.y, q.y - q.r);
+            if (w > 0 && v > 0 && (w * v) / (4 * q.r * q.r) > 0.25) out.across.push(`${h.name}, table ${s.table}'s, from beside table ${k}`);
+          }
+        }
+      }
+    }
+    return out;
+  });
+  const phone = !!test.info().project.use.hasTouch;     // (a narrow picture has fewer of both in it)
+  expect(seen.faces, 'faces, in all those pictures').toBeGreaterThan(phone ? 10 : 80); expect(seen.signs / seen.looks, 'signs up at a time').toBeGreaterThan(phone ? 0.3 : 1);
+  expect(seen.across).toEqual([]);
+});
+
+test('a phone\'s map opens big: its names clear of each other and of the key, all on it; a way out that isn\'t out of the hall; and the title bar clear of a notch', async ({ page }) => {
+  test.skip(!test.info().project.use.hasTouch, 'a phone\'s');
+  // (an app on the home screen: the page runs up under the clock, and down under the bar you swipe)
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setSafeAreaInsetsOverride' as never, { insets: { top: 47, bottom: 34 } } as never);
+  await enter(page, 'onepassword', '&narrate&t=3h'); await named(page); await step(page, 5);
+  await page.touchscreen.tap(...(await page.locator('#map').boundingBox().then((b) => [b!.x + b!.width / 2, b!.y + b!.height / 2] as const)));
+  await step(page, 5);
+  const map = await call<{ open: boolean; names: { text: string; box: { x: number; y: number; w: number; h: number } }[]; key: { x: number; y: number; w: number; h: number }; size: number }>(page, 'mapNames');
+  expect(map.open).toBe(true); expect(map.names.length, 'names on it').toBeGreaterThan(4);
+  const apart = (a: typeof map.key, b: typeof map.key) => a.x >= b.x + b.w || b.x >= a.x + a.w || a.y >= b.y + b.h || b.y >= a.y + a.h, s = map.size / 2;
+  map.names.forEach((n, i) => {
+    expect(apart(n.box, map.key), `"${n.text}" and the key`).toBe(true);
+    for (const o of map.names.slice(i + 1)) expect(apart(n.box, o.box), `"${n.text}" and "${o.text}"`).toBe(true);
+    for (const x of [n.box.x, n.box.x + n.box.w]) for (const y of [n.box.y, n.box.y + n.box.h]) expect(Math.hypot(x - s, y - s), `"${n.text}" is on the map`).toBeLessThanOrEqual(s);
+  });
+  await page.keyboard.press('Escape'); await step(page, 5);
+  expect([(await call<{ open: boolean }>(page, 'mapNames')).open, await call<string>(page, 'mode')], 'the map is shut, and you\'re still here').toEqual([false, 'floor']);
+  // seated: the title bar is below the clock and on the black, none of it over the picture
+  await call(page, 'sit', 0); await step(page, 60); await page.waitForTimeout(1200);
+  const bar = (await page.locator('#floorbar').boundingBox())!, lid = (await page.locator('#lbt').boundingBox())!;
+  expect(bar.y, 'below the clock').toBeGreaterThanOrEqual(47); expect(bar.y + bar.height, 'on the black').toBeLessThanOrEqual(lid.height);
+});

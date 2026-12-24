@@ -22,6 +22,15 @@ export async function until<A, R>(page: Page, what: string, is: (t: Record<strin
   if (!said) throw new Error(`${secs} s, and never: ${what}`);
   return said as NonNullable<R>;
 }
+/** The same every time, on any machine: what the page leaves to chance (which shot, who glances up) falls one way, `seed`'s, and
+ *  a loop that steps the scene in the page waits for what's on its way from the server (`await __here()`): given a few
+ *  milliseconds every so many frames instead, a fast machine had stepped further before the next comment came. */
+export const fixed = (page: Page, seed = +(process.env.SEED ?? 1)) => page.addInitScript((seed) => {
+  let coming = 0, a = seed; const ask = window.fetch;
+  Math.random = () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  window.fetch = async (...what) => { coming++; try { const r = await ask(...what); await r.clone().arrayBuffer(); return r; } finally { coming--; } };
+  (window as unknown as { __here: () => Promise<void> }).__here = async () => { for (let quiet = 0; quiet < 2; quiet = coming ? 0 : quiet + 1) await new Promise((r) => setTimeout(r)); };
+}, seed);
 export interface Floor { on: boolean; R: number; height: number; clip: number; revealed: boolean; t: number; end: number; u: number; tables: number; people: number; here: number; said: number; by: string | null; playing: boolean; mode: string; line: boolean; band: [number, number] | null; valuetext: string }
 
 export async function enter(page: Page, fx: string, extra = '') {
