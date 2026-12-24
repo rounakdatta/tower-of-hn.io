@@ -22,6 +22,8 @@ test('in the page\'s own time: the tower, the hall and a table are there on the 
     w.AudioContext = class extends Engine { constructor(...a: ConstructorParameters<typeof AudioContext>) { super(...a); w.__engines++; w.__engine = this; } };
     P.linkProgram = function (p) { w.__built.push(performance.now()); return link.call(this, p); };
     w.requestAnimationFrame = (f) => raf((t) => { if (w.__late) setTimeout(() => raf(f), w.__late); else f(t); });
+    // (and a phone's browser that has no click for a quick tap at the door: Safari hasn't always, while the phone is busy)
+    if (matchMedia('(hover: none)').matches) addEventListener('click', (e) => { if (e.isTrusted && (e.target as Element).id === 'enter') e.stopImmediatePropagation(); }, true);
   });
   let bare = false; page.on('console', (m) => { if (/^render: lite/.test(m.text())) bare = true; });
   const wrong: string[] = []; page.on('pageerror', (e) => wrong.push(e.message));
@@ -43,9 +45,9 @@ test('in the page\'s own time: the tower, the hall and a table are there on the 
   await seen('the tower, behind the door');
   // (the first sound engine takes a browser up to 600 ms, and the knock waited for it: it's had one by now. Not on a phone)
   expect(await page.evaluate(() => [(window as unknown as { __engines: number }).__engines, matchMedia('(hover: none)').matches]), 'sound engines before the knock').toEqual([test.info().project.use.hasTouch ? 0 : 1, !!test.info().project.use.hasTouch]);
-  await page.click('#enter'); await page.waitForTimeout(3000);
+  const door = (await page.locator('#enter').boundingBox())!; await press(page, door.x + door.width / 2, door.y + door.height / 2); await page.waitForTimeout(3000);
   const sound = async () => (await dbg('mix') as { ctx: string }).ctx;
-  expect(await sound(), 'and the one it plays on').toBe('running');
+  expect(await sound(), 'and the one it plays on, started by the finger that opened the door').toBe('running');
   await seen('the tower');
   // (what a phone does for a call: the sound's gone, and nobody here asked for that)
   const taken = async () => { await page.evaluate(() => (window as unknown as { __engine: AudioContext }).__engine.suspend()); expect(await sound(), 'taken away').toBe('suspended'); }, comeBack = () => page.evaluate(() => { document.dispatchEvent(new Event('visibilitychange', { bubbles: true })); });
@@ -447,7 +449,7 @@ test('a finger presses a button by leaving it: though the browser keeps the clic
   const pressed = () => page.evaluate(() => (window as unknown as { __pressed: string[] }).__pressed.splice(0)); await pressed();
   await touch('touchStart', { x: sign!.x, y: sign!.y, id: 6 }); await page.evaluate(() => { for (const l of document.querySelectorAll('.tlabel')) l.innerHTML = String(l.innerHTML); }); await touch('touchEnd');
   expect(await pressed(), 'the sign').toEqual([expect.stringContaining('tlabel')]);
-  await page.evaluate(() => { document.getElementById('labels')!.style.display = 'none'; }); await page.touchscreen.tap(sign!.x, sign!.y); await page.waitForTimeout(300);
+  await page.evaluate(() => { document.getElementById('labels')!.style.display = 'none'; }); await touch('touchStart', { x: sign!.x, y: sign!.y, id: 6 }); await touch('touchEnd'); await page.waitForTimeout(300);
   expect(await pressed(), 'nothing\'s there any more').toEqual([]);
   const back = (await page.locator('#back').boundingBox())!; await page.touchscreen.tap(back.x + back.width / 2, back.y + back.height / 2);
   await expect.poll(() => call(page, 'mode'), { message: 'a button, once' }).toBe('tower');

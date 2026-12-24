@@ -1,9 +1,9 @@
 // A finger presses a button by leaving it. Safari on a phone looks, after a tap, whether anything else that can be pressed has come
 // into view meanwhile; if so it takes the finger for a mouse passing over, and no click comes: here signs and names come and
-// go all the time. And no browser has a click for a second finger: with a thumb on the walking stick, nothing could be pressed.
-// (What a browser may want a click of its own for is left to it: the door, which starts the sound; the sheet you answer in and
-// the notes, which open Hacker News; links; the boxes to write in)
-const PRESSED = 'button:not(#enter, #reply *), #map, #focus, #subs .who';
+// go all the time. Nor does one for a quick tap while the phone is busy, as it is when the door opens. And no browser has a click
+// for a second finger: with a thumb on the walking stick, nothing could be pressed.
+// (Links, the boxes to write in, and what opens Hacker News, the sheet you answer in and the notes, keep the browser's own click)
+const PRESSED = 'button:not(#reply *), #map, #focus, #subs .who';
 export function fingersPress(page: Document = document) {
   page.addEventListener('touchstart', (e) => {
     for (const { identifier, clientX, clientY, target } of e.changedTouches) {
@@ -21,4 +21,6 @@ export function fingersPress(page: Document = document) {
       for (const k of ['touchend', 'touchcancel'] as const) (target as HTMLElement).addEventListener(k, up, { passive: false, signal: lifted.signal });
     }
   }, { capture: true, passive: true });
+  // (an iPhone settles as a finger comes down whether its click can be held back when it goes: only if somebody is listening by then)
+  page.addEventListener('touchend', () => {}, { passive: false });
 }
