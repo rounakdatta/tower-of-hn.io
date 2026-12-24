@@ -467,12 +467,13 @@ export class Audience {
     const r = this.u.react.value, far = Math.hypot(this.data[d] - r.x, this.data[d + 2] - r.y), t = now - r.z - far / 4 - phase * 0.3;
     return r.w === REACT.gasp ? Math.min(1, smooth01(t / 0.25) * (1 - smooth01(t - 1.1)) * this.u.reactAmp.value * (1 - smooth01((far - 8) / 8))) : 0;
   }
-  /** everyone here on the ground within r of (x, z): their indices (for the director: who could block a shot) */
-  near(x: number, z: number, r: number, out: number[]) {
+  /** everyone here on the ground within r of (x, z), and those not here yet who are `due`: their indices (for the
+   *  director: who could block a shot) */
+  near(x: number, z: number, r: number, out: number[], due?: (i: number) => boolean) {
     out.length = 0;
     const k0 = Math.floor(x - r), k1 = Math.floor(x + r), j0 = Math.floor(z - r), j1 = Math.floor(z + r);
     for (let a = k0; a <= k1; a++) for (let b = j0; b <= j1; b++) for (const i of this.grid.get(cellKey(a + 0.5, b + 0.5)) ?? []) {
-      if (!this.present(i)) continue;
+      if (!this.present(i) && !due?.(i)) continue;
       const p = this.places[i];
       if (Math.hypot(p.x - x, p.z - z) <= r) out.push(i);
     }

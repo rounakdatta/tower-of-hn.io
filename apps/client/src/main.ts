@@ -223,6 +223,10 @@ director.onTurnAhead = (u) => {
   const c = floorMode.clock, i = building ? c?.byId.get(u.id) : undefined;
   if (c && i !== undefined && c.comments[i].at > seatLead && !scrubber.scrubbing && !scrubber.holding) { seatLead = c.comments[i].at; floorShow(seatLead, true); }
 };
+director.due = (turns) => {
+  const c = building ? floorMode.clock : null, by = Math.max(...turns.map((u) => c?.comments[c.byId.get(u.id) ?? -1]?.at ?? 0));
+  return c ? (i) => c.people[i].enter > floorMode.t && c.people[i].enter <= by : undefined;
+};
 /** the floor's line, as the scrubber has it (null: not in a building) */
 let floorLine: FloorModel | null = null;
 /** the floor the building was built from: its table order is the building's (the live floor's may move on) */

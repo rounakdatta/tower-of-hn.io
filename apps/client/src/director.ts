@@ -122,6 +122,8 @@ export class Director {
   live: ((spot: TableSpot, turn: Turn) => [number, number]) | null = null;
   /** a turn is about to be said here (its words are ready): FLOOR_TIMELINE moves the room to its moment */
   onTurnAhead: (turn: Turn) => void = () => {};
+  /** (FLOOR_TIMELINE) who isn't in the room yet and will be when these are said (by their place in the audience) */
+  due: (turns: Turn[]) => ((i: number) => boolean) | undefined = () => undefined;
 
   constructor(private sync: LiveSync, private audio: AudioEngine, private crowd: Crowd, private rig: Rig, private ui: UI) {}
 
@@ -739,7 +741,10 @@ export class Director {
       this.crowd.headPos(j, hp);
       if (Math.hypot(hp.x - target.x, hp.z - target.z) < reach || subjects.some((s) => s.i === j)) this.nearby.push(j);
     }
-    if (this.audience) this.audience.near(target.x, target.z, reach, this.audNear); else this.audNear.length = 0;
+    // (and whoever comes in with the next two comments: a lens behind an empty chair had the back of a head all over the
+    // picture as soon as the chair was taken, and whoever was speaking behind it)
+    if (this.audience) this.audience.near(target.x, target.z, reach, this.audNear, this.spot ? this.due(this.spot.table.turns.slice(this.turnIdx, this.turnIdx + 2)) : undefined);
+    else this.audNear.length = 0;
     for (const a of [0, 0.3, -0.3, 0.6, -0.6, 0.95, -0.95, 1.3, -1.3]) {
       for (const m of [1, 0.85, 1.2, 0.7, 1.45]) {
         for (const h of [lift, lift + 0.22, lift - 0.12]) {

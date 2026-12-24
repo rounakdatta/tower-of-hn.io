@@ -1523,6 +1523,40 @@ test('somebody who takes the place in front of the lens doesn\'t hide whoever is
   }
 });
 
+test('the camera is never put behind a chair somebody is about to take: nobody comes in with the back of their head all over the picture', async ({ page }) => {
+  await fixed(page);
+  await enter(page, 'n200', '&narrate');
+  const came = await page.evaluate(async () => {
+    const t = (window as unknown as { __tohn: T }).__tohn, here = (window as unknown as { __here: () => Promise<void> }).__here, tables = new Map<number, number[]>(), came: { who: string; shot: string; size: number }[] = [];
+    for (const c of t.floorComments()) tables.set(c.table, [...(tables.get(c.table) ?? []), c.at]);
+    // every table of a few people from its first comment on: they come in one by one, and most have a chair there
+    for (const [k, at] of tables) {
+      if (at.length < 4) continue;
+      if (t.mode() === 'table') { t.standUp(); for (let n = 0; n < 40; n++) t.frame(1 / 30, false); }
+      t.floorAt(at[0]); t.sit(k);
+      let was: number[] | null = null, there = new Set<string>(), news = new Map<string, { who: string; shot: string; size: number }>();
+      for (let n = 0; n < 750; n++) {
+        t.frame(1 / 30, false); if (n % 10 === 0) await here();
+        const { cam, target, fov } = t.scene() as { cam: number[]; target: number[]; fov: number }, heads = t.heads() as { name: string; x: number; y: number; z: number }[], shot = t.shot() as string;
+        if (!was || Math.hypot(...cam.map((v, i) => v - was![i])) > 0.3) { there = new Set(heads.map((h) => h.name)); news = new Map(); }
+        was = cam;
+        const to = target.map((v, i) => v - cam[i]), up = Math.tan((fov * Math.PI) / 360), half = Math.atan(up * innerWidth / innerHeight);
+        for (const h of heads) {
+          if (there.has(h.name) || shot.includes(h.name)) continue;
+          if (!news.has(h.name)) { news.set(h.name, { who: h.name, shot, size: 0 }); came.push(news.get(h.name)!); }
+          // how much of the picture's height their head is, if any of it is in there
+          const v = [h.x - cam[0], h.y - cam[1], h.z - cam[2]], d = Math.hypot(...v), off = Math.acos(Math.max(-1, Math.min(1, v.reduce((s, x, i) => s + x * to[i], 0) / d / Math.hypot(...to)))), one = news.get(h.name)!;
+          if (off < half + Math.asin(Math.min(1, 0.19 / d)) * 0.3) one.size = Math.max(one.size, 0.19 / d / up);
+        }
+      }
+    }
+    return came;
+  });
+  expect(came.length, 'people who came in while the camera was on somebody else').toBeGreaterThan(20);
+  expect(came.filter((c) => c.size > 0).length, 'into the picture').toBeGreaterThan(2);
+  expect(came.filter((c) => c.size > 0.44), 'and all over it').toEqual([]);
+});
+
 test('code somebody shows is there to read as they talk, without the step in it was written with, and what they say goes round it', async ({ page }) => {
   // (every comment shows some, stepped in as Hacker News asks for it, and enough of it to be in the way)
   const more = Array.from({ length: 8 }, (_, i) => `      python${i + 2}.7: this one is deprecated now - you want to try python${i + 3}`).join('\n');
