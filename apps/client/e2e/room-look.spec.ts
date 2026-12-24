@@ -1,7 +1,7 @@
 // What it looks like, measured on the picture itself: the city lit all the way round, a night sky over the hall that is the
 // night's, no snow indoors, white hair that's still hair under its lamp, and words you can read whatever is behind them.
 import { test, expect, type Page } from '@playwright/test';
-import { PLAY, step, call, enter, named, until, type W } from './room/drive.ts';
+import { PLAY, step, call, enter, fixed, named, until, type W } from './room/drive.ts';
 
 type T = Record<string, (...a: any[]) => any>;
 /** the pictures are counted on a desktop's screen; a phone draws the same scene */
@@ -218,6 +218,43 @@ test('a phone\'s map opens big: its names clear of each other and of the key, al
   expect(bar.y, 'below the clock').toBeGreaterThanOrEqual(47); expect(bar.y + bar.height, 'on the black').toBeLessThanOrEqual(lid.height);
 });
 
+test('every picture is whole, at a cut, as you look round, and as somebody goes: whoever is in it is drawn, and what\'s lit is what\'s sharp, and what it\'s of', async ({ page }) => {
+  await fixed(page);
+  const seen = { cuts: 0, turned: 0, missing: [] as string[], off: [] as string[] };
+  /** so many frames, each looked at as it's drawn: on your way to a table or looking round from where you are, and at a table */
+  const watch = async (what: 'over to' | 'round' | 'at', table: number, frames: number) => {
+    const got = await page.evaluate(async ([what, table, frames]) => {
+      const t = (window as unknown as { __tohn: T }).__tohn, here = (window as unknown as { __here: () => Promise<void> }).__here, got = { cuts: 0, turned: 0, missing: [] as string[], off: [] as string[] };
+      if (what === 'over to') t.goTo(table); else if (what === 'at') t.sit(table);
+      const { x, z } = t.where();
+      let was = t.floorView();
+      for (let n = 0; n < frames; n++) {
+        if (what === 'round') t.lookAt(x + Math.sin(n / 14), z + Math.cos(n / 14));
+        t.frame(1 / 60, false); if (n % 10 === 0) await here();
+        const is = t.floorView(), p = t.picture() as { missing: string[]; off: number }, cut = is.cuts > was.cuts, at = `${what} table ${table}, frame ${n}${cut ? ', a cut' : ''}`;
+        if (cut) got.cuts++; else got.turned = Math.max(got.turned, Math.acos(Math.min(1, was.dir.reduce((s: number, v: number, i: number) => s + v * is.dir[i], 0))) * 60 * 180 / Math.PI);
+        if (p.missing.length) got.missing.push(`${at}: ${p.missing.join(', ')}`);
+        if (what === 'at' && n > 60 && p.off > 0.05) got.off.push(`${at}: ${p.off.toFixed(2)} m apart`);
+        was = is;
+      }
+      return got;
+    }, [what, table, frames] as const);
+    seen.cuts += got.cuts; seen.turned = Math.max(seen.turned, got.turned); seen.missing.push(...got.missing); seen.off.push(...got.off);
+  };
+  await enter(page, 'onepassword', '&narrate&t=3h');
+  for (const k of [9, 14, 27, 2]) await watch('over to', k, 180);
+  await until(page, 'there', (t) => !t.where().walking);
+  await watch('round', 2, 100);
+  for (const k of [4, 2, 9]) await watch('at', k, 1500);
+  expect(seen.cuts, 'cuts looked at').toBeGreaterThan(12);
+  expect(seen.turned, 'degrees a second, looking round').toBeGreaterThan(200);
+  // (five people over a day: their hour is up by the next word, and they're gone from their chairs)
+  await enter(page, 'n5', '&narrate');
+  await watch('at', 0, 7000);
+  expect(seen.missing, 'people in the picture who weren\'t drawn').toEqual([]);
+  expect(seen.off, 'pictures lit for another').toEqual([]);
+});
+
 test('a floor nobody has commented on yet says so, and has a way on: the next floor with people on it, or whoever has just been the first', async ({ page }) => {
   // (it said new comments walk in by the lift, and nobody ever did)
   const BASE = '/fx/onepassword/live/', EMPTY = 4242, get = async (p: string) => (await page.request.get(BASE + p)).json();
@@ -273,7 +310,7 @@ test('the keyboard finds everything on the screen that can be pressed, and nothi
     return out.map((o) => o.id).filter((id) => !id.startsWith('tlabel'));   // (which tables' signs are up changes as they talk)
   };
   const map = page.getByRole('img', { name: /^Map of this floor/ }), card = page.getByRole('dialog', { name: 'Commenter' });
-  const meet = async () => { await page.evaluate(() => { const t = (window as unknown as W & { __tohn: T }).__tohn; t.profile(t.people()[0].name); }); await expect(card).toBeVisible(); };
+  const meet = async () => { await page.evaluate(() => { const t = (window as unknown as { __tohn: T }).__tohn; t.profile(t.people()[0].name); }); await expect(card).toBeVisible(); };
   await page.goto(`/?webgl&data=/fx/onepassword/live/&play=${PLAY}`);
   await expect(page.getByRole('button', { name: 'Enter the tower' })).toBeEnabled({ timeout: 60_000 });
   expect(await stops(), 'at the door').toEqual(['enter']); await expect(map, 'no floor, no map').toHaveCount(0);

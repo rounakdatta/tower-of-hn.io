@@ -24,6 +24,9 @@ export class Rig {
   /** (every frame, once whoever has the camera has moved it) A cut asked for is in the picture by now: counted as it was
    *  asked for, a frame earlier, the caption found its new place in the old picture. */
   tally() { if (this.uncounted) { this.uncounted = false; this.cuts++; } }
+  /** A cut asked for since the camera was moved is made now, in the picture it's asked for in: made in the next one, the old
+   *  shot's last picture was already lit, focused and captioned for the new shot, a flicker at every cut. */
+  settle(now: number) { if (this.uncounted) { this.update(now, 0); this.tally(); } }
   constructor(public camera: THREE.PerspectiveCamera) {}
 
   // (a cut or a glide takes the camera from whatever flight it was on. It used not to: sit down while the camera was still

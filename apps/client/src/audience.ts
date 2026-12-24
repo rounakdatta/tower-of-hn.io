@@ -26,6 +26,8 @@ const NEAR = [4.5, 13, 30];
 const BUDGET = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches ? 130_000 : 260_000;
 /** how often the lists are rebuilt (seconds), unless the camera jumps */
 const SORT_EVERY = 0.2;
+/** (cos) as far as the camera turns, 3 degrees, before they're sorted again: the picture's edges are sorted a little wider than that */
+const TURNED = 0.9986;
 
 export const REACT = { none: 0, nod: 1, laugh: 2, gasp: 3, lean: 4 } as const;
 /** which ripple wins when two meet (by REACT index): a gasp over a laugh over leaning in over nods */
@@ -77,7 +79,8 @@ export class Audience {
   private lastSort = -1;
   /** 1, or less when the room is so full that everyone has to be drawn a little more simply (BUDGET) */
   private ease = 1;
-  private camAt = new THREE.Vector3(1e9, 0, 0);
+  /** the view they were last sorted for: from where, which way, how wide */
+  private view = { at: new THREE.Vector3(1e9, 0, 0), dir: new THREE.Vector3(), fov: 0 };
   private camDir = new THREE.Vector3();
   private frustum = new THREE.Frustum();
   private m = new THREE.Matrix4();
@@ -331,12 +334,14 @@ export class Audience {
   /** someone came in: sort again soon (not every frame of a drag: their fade takes longer than the wait) */
   private soon = false;
   /** (the building) Person i, an actor until now (away at a table), isn't in the room at the floor's moment: their
-   *  instance takes over where the actor stood and fades out from there (no pop). */
+   *  instance takes over where the actor stood and fades out from there (no pop: sorted at once, or their chair was empty
+   *  for a moment, and then there they were again, fading). */
   vanish(i: number, now: number, fade = true) {
     if (i < 0 || i >= this.n) return;
     const o = i * 4;
     this.live[o] = 0; this.live[o + 1] = 0; this.live[o + 2] = -100; this.live[o + 3] = fade ? now : now - 10;
     this.liveTex.needsUpdate = true;
+    this.lastSort = -1;
   }
 
 
@@ -364,17 +369,18 @@ export class Audience {
     r.set(x, z, now, k); this.u.reactAmp.value = amp;
   }
 
-  /** Once a frame: ease the playhead; every SORT_EVERY seconds (or when the camera jumps) sort who is drawn how. Nobody
-   *  nearer the camera than `clear` is drawn. */
+  /** Once a frame: ease the playhead; every SORT_EVERY seconds sort who is drawn how, and at once when the camera has moved,
+   *  turned or widened past what they were sorted for (a cut to a lens close by, turned another way, left out whoever was
+   *  behind the new face, and then there they all were). Nobody nearer the camera than `clear` is drawn. */
   update(camera: THREE.PerspectiveCamera, now: number, dt: number, clear = 0) {
     if (!this.n) return;
     const at = this.u.at.value, to = this.atTarget;
     if (at !== to) this.u.at.value = Math.abs(to - at) < 0.02 ? to : at + (to - at) * Math.min(1, dt * 6);
     camera.getWorldDirection(this.camDir);
-    const jumped = camera.position.distanceToSquared(this.camAt) > 0.36;
+    const v = this.view, jumped = camera.position.distanceToSquared(v.at) > 0.36 || this.camDir.dot(v.dir) < TURNED || camera.fov > v.fov * 1.1;
     if (!jumped && now - this.lastSort < (this.soon ? 0.05 : SORT_EVERY) && this.lastSort >= 0) return;
     this.soon = false;
-    this.lastSort = now; this.camAt.copy(camera.position);
+    this.lastSort = now; v.at.copy(camera.position); v.dir.copy(this.camDir); v.fov = camera.fov;
     this.sort(camera, now, clear);
   }
 
@@ -416,6 +422,16 @@ export class Audience {
   visible(i: number, now: number) {
     const o = i * 4, since = (t: number, d: number) => Math.min(1, Math.max(0, (now - t) / d)), flip = since(this.live[o + 3], FADE), away = since(this.live[o + 2], 0.35);
     return (this.live[o] > 0.5 ? flip : 1 - flip) * (this.isAway(i) ? 1 - away : away);
+  }
+  /** who's in the picture and isn't drawn: here, or enough of them to see (for checks) */
+  missing(camera: THREE.PerspectiveCamera, now: number) {
+    const drawn = new Set(this.lods.flatMap((d, l) => [...(d.pid.array as Float32Array).subarray(0, this.drawn()[l])])), out: number[] = [];
+    this.frustum.setFromProjectionMatrix(this.m.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    for (let i = 0; i < this.n; i++) {
+      this.headAt(i, this.pc).y += this.group.position.y;
+      if (!drawn.has(i) && this.visible(i, now) > 0.15 && this.frustum.containsPoint(this.pc)) out.push(i);
+    }
+    return out;
   }
   /** how many are drawn at each level of detail (for checks) */
   drawn() { return this.lods.map((d) => (d.meshes[0].geometry as THREE.InstancedBufferGeometry).instanceCount); }

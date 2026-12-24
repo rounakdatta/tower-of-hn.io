@@ -1984,7 +1984,7 @@ function frame(dt: number, draw = true) {
   }
   neonTick(clock);
   if ((mode === 'floor' || mode === 'table') && !building && ++lampTick % 4 === 0) lampMoods(dt * 4);
-  director.update(clock, dt); pauseSays();
+  director.update(clock, dt); rig.settle(clock); pauseSays();
   if (line) lineFrame(dt);
   if (building) {
     costed('actors', floorActors);
@@ -2236,6 +2236,8 @@ if (recording) {
       table: director.spot ? { pos: director.spot.pos.toArray(), r: director.spot.radius } : null,
       people: crowd.people.map((p, i) => ({ name: p.name, head: crowd.headPos(i).toArray(), seated: p.pose.seated, stand: p.expr.stand, facing: p.pose.facing, turn: p.expr.turn, yaw: p.expr.yaw, at: director.spot?.seats.some((s) => s.name === p.name) })),
     }),
+    /** the picture: who's in it and isn't drawn, and how far what's lit is from the middle of what's sharp (m) */
+    picture: () => ({ missing: audience.missing(camera, clock).map((i) => audience.names[i]), off: camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(uFocus.value).add(camera.position).distanceTo(rim.target.position) }),
     swap: () => { const h = sync.head!; const t = h.tower.slice(); [t[2], t[7]] = [t[7], t[2]]; tower.setOrder(t, h.stories, h.act, clock, camDir2(), h.people, h.heat); },
     /** (FLOOR_TIMELINE) the building: is this room one, how big, the moment shown, and what's in it then */
     floor: () => {
