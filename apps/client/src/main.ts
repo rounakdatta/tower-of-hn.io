@@ -393,8 +393,8 @@ function stopFollow() {
 function followFrame() {
   if (!follow || mode !== 'floor' || !building || scrubber.scrubbing || floorBefore) return;
   // the comment being said; once it's nearly said, the next one: the camera sets off so it's there as that one starts
-  // (the narration leaves it the time to cross the hall: floorVoice.travel)
-  const l = floorVoice.current(), nx = floorVoice.ahead(0.6);
+  // (the narration leaves it the time to cross the hall: floorVoice.sight)
+  const l = floorVoice.current(), nx = floorVoice.ahead(AWAY);
   const sp = nx?.spot ?? l?.spot ?? null, who = nx ? nx.who : l ? l.who : -1;
   if (!sp || rig.busy(clock) || (sp === followSpot && (who === followWho || who < 0))) return;
   const head = followHead, cam = followAim(sp, who, (nx ?? l)!.turn, head), rr = sp.radius + 1.55;
@@ -449,11 +449,20 @@ function headsRound(sp: TableSpot, who: number) {
   for (const i of audience.near(sp.pos.x, sp.pos.z, reach, near)) { const h = new THREE.Vector3(); audience.headAt(i, h); h.y += roomY; out.push(h); }
   return out;
 }
-/** how long the camera takes to cross the hall to a table d metres off */
+/** how long before somebody's last word (s) the camera sets off for whoever is next */
+const AWAY = 0.6;
+/** how long it takes to cross the hall to a table d metres off */
 const followTime = (d: number) => Math.max(1.1, Math.min(3.2, 1.0 + d / 12));
-/** ...and how long the hop it's on takes (0: it's there) */
+/** ...and how long the hop to the table it's at took, or takes (0: it has only turned there since) */
 let followHop = 0;
-floorVoice.travel = (sp) => (!follow || mode !== 'floor' ? 0 : sp !== followSpot ? followTime(Math.hypot(camera.position.x - sp.pos.x, camera.position.z - sp.pos.z)) : rig.busy(clock) ? followHop : 0);
+// (they're in the picture a little before a hop is over, a long one sooner. And one hop has to end before the next begins:
+// after a word or two at one table, the camera only just coming to it, the next voice was over a second in with nobody to see)
+floorVoice.sight = (sp, left) => {
+  const here = sp === followSpot, free = rig.left(clock);
+  if (!follow || mode !== 'floor' || (here && !followHop)) return 0;
+  const hop = here ? followHop : followTime(Math.hypot(rig.goal.x - sp.pos.x, rig.goal.z - sp.pos.z));
+  return (here ? free : Math.max(0, left - AWAY, free) + hop) - Math.max(0.3, hop - 2.4);
+};
 /** (seated) comment k on the floor is which of this table's turns (the director plays them in the order written) */
 function seatIndex(k: number) {
   const id = floorMode.clock?.comments[k]?.id;
@@ -683,7 +692,9 @@ function seatedFrame() {
   const turns = sp.table.turns, u = turns[p.k], i = u ? c.byId.get(u.id) : undefined;
   if (i === undefined) return;
   const at = c.comments[i].at, nu = turns[p.k + 1], ni = nu ? c.byId.get(nu.id) : undefined;
-  const next = ni !== undefined ? c.comments[ni].at : Math.min(c.end, at + 900);
+  // (and not past the hour whoever is saying this one stays for: it can be hours to the next, and you got up from hearing
+  // them to find them gone)
+  const next = Math.min(ni !== undefined ? c.comments[ni].at : at + 900, c.end, c.people[c.comments[i].person].leave);
   const f = Math.min(1, p.into / Math.max(1, u.v?.[1] ?? 16));
   floorShow(Math.max(seatLead, Math.min(next - 0.001, at + f * (next - at))));
   // (someone in a chair whose hour is up: they're the audience again for the moment it takes to fade them out)

@@ -263,8 +263,9 @@ test('hearing one person who has a chair at one of the tables they talk at: the 
   });
   const next = heard.pop()!, hops = heard.map((h, i) => ({ ...h, last: heard[i - 1] })).filter((h) => h.last && h.table !== h.last.table);
   expect(hops.length, 'times they were next heard at another table').toBeGreaterThan(1);
-  // (after no more than a word or two at the last table, the camera's still on its way to that when they start: it catches up)
-  for (const h of hops) expect(h.unseen, `at table ${h.table}: seconds of ${h.said.toFixed(0)} with them out of the picture`).toBeLessThan(h.last.said > 5 ? 0.3 : 0.85);
+  // (after no more than a word or two at the last table, the camera was still on its way to that: they were 1.2 s into this)
+  expect(Math.min(...hops.map((h) => h.last.said)), 'seconds they had spoken for, at the least, when the camera set off again').toBeLessThan(3);
+  for (const h of hops) expect(h.unseen, `at table ${h.table}: seconds of ${h.said.toFixed(0)} with them out of the picture`).toBeLessThan(0.3);
   // (everyone again. They could be seen from here, 28 m off, and half way over the camera was looking at the floor under it)
   expect(next.by).not.toBe('thom'); expect(next.table).not.toBe(heard.at(-1)!.table); expect(next.said).toBeGreaterThan(3);
   expect(next.unseen, `${next.by}, across the hall: seconds of ${next.said.toFixed(0)} out of the picture`).toBeLessThan(0.3);
@@ -443,8 +444,10 @@ test('someone\'s card has a photo of them, taken where they are, and taking it c
   await expect(page.locator('#profile .ava canvas')).toHaveCount(0);
 });
 
-/** How much of the photo on the card that's open is the whites of somebody's eyes (pixels). There are none on the side of a
- *  head, or on the back of the one in between. */
+/** How much of the photo on the card that's open is the whites of somebody's eyes (pixels). There are few or none on the
+ *  side of a head, or on the back of the one in between; behind glasses, looking aside, in the darkest corner of the hall,
+ *  33 were the fewest in a thousand good photos. */
+const EYES = 28;
 const whites = (page: Page) => page.locator('#profile .ava canvas').evaluate((c: HTMLCanvasElement) => {
   const d = c.getContext('2d')!.getImageData(c.width * 0.24, c.height * 0.34, c.width * 0.56, c.height * 0.18).data;
   let n = 0;
@@ -465,7 +468,7 @@ test('a photo is of someone\'s own face, eyes open: while a gasp turns every hea
   const take = async (name: string, when: string) => {
     await call(page, 'profile', name);
     await expect(page.locator('#profile .ava canvas')).toBeVisible();
-    if (await whites(page) < 40) unseen.push(`${name}, ${when}`);
+    if (await whites(page) < EYES) unseen.push(`${name}, ${when}`);
     await page.locator('#profile .x').click();
   };
   // their heads leave their own talk for the floor's speaker as it reaches them
@@ -484,7 +487,7 @@ test('whoever leans right back from the lens is still in their own photo', async
   for (const lean of [0, -1]) {
     await page.evaluate(([who, lean]) => { const t = (window as unknown as { __tohn: T }).__tohn; t.look(who).expr.lean = lean; t.frame(1 / 60, false); t.profile(who); }, [who, lean] as const);
     await expect(page.locator('#profile .ava canvas')).toBeVisible();
-    expect(await whites(page), `${who}, leaning ${lean ? 'back' : 'neither way'}: their eyes`).toBeGreaterThan(40);
+    expect(await whites(page), `${who}, leaning ${lean ? 'back' : 'neither way'}: their eyes`).toBeGreaterThan(EYES);
     await page.locator('#profile .x').click();
   }
 });
@@ -825,6 +828,29 @@ test('whoever came over to your table to say something is still there when you g
     expect(g.stayed, 'seconds they stood there').toBeGreaterThan(5);
     expect(g.left, 'and then back').toBe(true);
   }
+});
+
+test('...and so is whoever you were listening to, though it\'s hours to the next word at their table: you\'re still in the hour they stay for', async ({ page }) => {
+  // (the room's clock ran on to that next word as they spoke, and they had gone by the time you got up, in mid-sentence)
+  const all = FLOOR.tables.flatMap((x, table) => [...x.turns].sort((a, b) => a.at! - b.at!).map((u, k, said) => ({ id: u.id, by: u.by, at: u.at!, table, secs: (u.v as [string, number] | undefined)?.[1] ?? 0, next: said[k + 1]?.at ?? 0 })));
+  const late = all.filter((c) => c.secs > 12 && c.next > c.at + 3 * 3600 && !all.some((d) => d.by === c.by && d.at > c.at));
+  expect(late.length, 'comments with hours of nothing after them').toBeGreaterThan(3);
+  await enter(page, 'onepassword', '&narrate&t=3h');
+  const left = await page.evaluate(async (late) => {
+    const t = (window as unknown as { __tohn: T }).__tohn, out: { by: string; into: number; off: number[] }[] = [];
+    const step = async (n: number) => { for (let i = 0; i < n; i++) t.frame(1 / 30, false); await new Promise((r) => setTimeout(r, 6)); };
+    for (const c of late) {
+      t.floorAt(c.at + 1); t.sit(c.table);
+      let into = 0;
+      for (let n = 0; n < 400 && into < c.secs * 0.8; n++) { await step(5); if (t.saying()?.id === c.id) into += 5 / 30; }
+      const them = () => t.heads().find((h: { name: string }) => h.name === c.by), was = them(), off: number[] = [];
+      t.standUp();
+      for (let n = 0; n < 4; n++) { await step(15); const h = them(); off.push(h && was ? Math.hypot(h.x - was.x, h.z - was.z) : 99); }
+      out.push({ by: c.by, into, off });
+    }
+    return out;
+  }, late.slice(0, 4));
+  for (const l of left) { expect(l.into, `${l.by}: seconds of them heard`).toBeGreaterThan(9); expect(Math.max(...l.off), `${l.by}: metres from where they were, in the two seconds after you get up`).toBeLessThan(0.6); }
 });
 
 test('...and sit down at their own table before they\'ve gone, and they\'re in their chair', async ({ page }) => {

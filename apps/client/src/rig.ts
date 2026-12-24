@@ -57,7 +57,10 @@ export class Rig {
 
   private drifted() { return Math.max(0, Math.min(1, this.driftT / 8)); }
 
-  busy(now: number) { return (this.dur > 0 && now - this.t0 < this.dur) || !!this.route || !!this.coming; }
+  busy(now: number) { return this.left(now) > 0 || !!this.route || !!this.coming; }
+  /** how long the move it's on still has to go (s; 0: it's on none), and where that leaves the camera */
+  left(now: number) { const r = this.route; return Math.max(0, r ? r.t0 + r.dur - now : this.dur && this.t0 + this.dur - now); }
+  get goal() { return this.route?.pos.points.at(-1) ?? (this.dur ? this.to.p : this.pos); }
 
   /**
    * One continuous flight through several points (a centripetal Catmull-Rom spline: no stop and no kink at any

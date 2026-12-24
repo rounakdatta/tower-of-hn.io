@@ -147,8 +147,9 @@ export class FloorVoice {
   /** each comment said lately: when its words start and end (audio time) */
   private spans: { i: number; s0: number; s1: number; partial: boolean }[] = [];
 
-  /** (main.ts, the camera following) how long the camera needs to get to a table, s (0: it isn't following) */
-  travel: (spot: TableSpot) => number = () => 0;
+  /** (main.ts, the camera following) how soon it can have whoever speaks next, at a table, in the picture (s from now), the
+   *  words before theirs being over in `left` s. 0: it isn't following, or it's there already */
+  sight: (spot: TableSpot, left: number) => number = () => 0;
   /** The comment that's next (its table, and its writer as an actor, -1 if not one yet), once what's being said now has
    *  less than `lead` s to go: the camera sets off for it, so it's there as it starts. Null: nothing's next yet. */
   ahead(lead: number): { spot: TableSpot; who: number; turn: Turn } | null {
@@ -284,11 +285,11 @@ export class FloorVoice {
     const perf = this.perfs.get(spot) ?? this.perfs.set(spot, new Performer(this.crowd, spot, (n) => (spot.seats.some((st) => st.name === n) ? this.crowd.index(n) : -1), () => {}, (n, v) => this.stageOf().headOf(n, v))).get(spot)!;
     const gain = emoGain(r.side.emotion, r.side.intensity);
     // (an answer at the same table comes as answers do: pace.ts. Anywhere else, a breath; longer if the camera is crossing
-    // the hall to this one: it gets there as it starts)
-    const before = this.sched[this.sched.length - 1];
+    // the hall to this one: it has them in the picture as they start. The hall isn't quiet for more than three seconds)
+    const before = this.sched[this.sched.length - 1], left = this.cursor - now;
     const gap = this.done || !before ? 0 : before.spot === spot && turn.replyTo === before.turn.id
       ? pause(tone(r.side), tone(before.side), { base: turn.gapMs / 1000, answers: true, same: turn.by === before.turn.by, last: before.clip, mine: r.side.clips[0].d, id: turn.id })
-      : Math.max(0.45, Math.min(1.8, this.travel(spot) - 0.9));
+      : Math.max(0.45, Math.min(3, this.sight(spot, left) - left));
     let t = startAt(this.cursor, gap, now);
     r.side.clips.forEach((clip, k) => {
       if (k < this.done) return;
