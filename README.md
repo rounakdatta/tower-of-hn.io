@@ -12,7 +12,7 @@ Hacker News as a living tower. Every floor is a front-page story, every table is
 | **Drag the floor's line: the whole room at that moment** | **A table speaking, the camera following** |
 | ![drag](docs/img/floor-drag.jpg) | ![table](docs/img/table-live.jpg) |
 
-These were rendered headlessly on a software GPU, so they look softer than on a real one.
+Taken from the live site on a Mac, on the evening of 24 December 2026.
 [`docs/img/first-cut.mp4`](docs/img/first-cut.mp4) is the first cut (51 s with sound): that night's front page, a ride
 up to floor #1, and a table talking in its own voices.
 
