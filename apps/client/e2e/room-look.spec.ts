@@ -273,7 +273,7 @@ test('a floor nobody has commented on yet says so, and has a way on: the next fl
   await expect(page.locator('#fmeta')).toHaveText('No comments yet · 1 point · example.com');
   await expect(page.getByRole('button', { name: 'Look in on floor 1: Only just gone up' })).toBeVisible();
   const arrive = async () => {
-    await call(page, 'enter', 0); await mode('floor'); await step(page, 30); await expect(on, 'on the way in there\'s nothing to press yet').toBeHidden();
+    await call(page, 'enter', 0); await mode('floor'); await step(page, 30); await page.waitForTimeout(500); await expect(on, 'on the way in there\'s nothing to press yet').toBeHidden();
     await step(page, 150); await expect(page.locator('#hint')).toHaveText('Nobody has commented here yet'); await expect(on).toHaveText('On to floor 2 · 356 people');
   };
   await arrive();
