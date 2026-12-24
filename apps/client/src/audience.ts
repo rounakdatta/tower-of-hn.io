@@ -328,8 +328,6 @@ export class Audience {
     if (on) this.soon = true;
     return true;
   }
-  /** (the building) is person i still on their way in: their presence begun, its fade not finished? */
-  arriving(i: number, now: number) { const o = i * 4; return this.live[o] > 0.5 && now - this.live[o + 3] < FADE; }
   /** someone came in: sort again soon (not every frame of a drag: their fade takes longer than the wait) */
   private soon = false;
   /** (the building) Person i, an actor until now (away at a table), isn't in the room at the floor's moment: their
@@ -414,6 +412,11 @@ export class Audience {
   /** sort again at the next update (what's drawn just changed: the galleries came into view) */
   resort() { this.lastSort = -1; }
 
+  /** how much of person i is drawn (0..1), as the shader has it: person() (for checks) */
+  visible(i: number, now: number) {
+    const o = i * 4, since = (t: number, d: number) => Math.min(1, Math.max(0, (now - t) / d)), flip = since(this.live[o + 3], FADE), away = since(this.live[o + 2], 0.35);
+    return (this.live[o] > 0.5 ? flip : 1 - flip) * (this.isAway(i) ? 1 - away : away);
+  }
   /** how many are drawn at each level of detail (for checks) */
   drawn() { return this.lods.map((d) => (d.meshes[0].geometry as THREE.InstancedBufferGeometry).instanceCount); }
   /** triangles the audience sends the GPU this frame (the budget is in triangles, not people) */

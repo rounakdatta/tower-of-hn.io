@@ -179,31 +179,37 @@ export class Stage {
 
   /**
    * Bring someone from the audience into the room's crowd, standing where they'll walk from (door()), or, when neither
-   * their place nor that door is in view, already at the front place they'll be given. Null: not in the hall.
+   * their place nor that door is in view (or they come from across the hall: `far`), already at the front place they'll
+   * be given. Null: not in the hall.
    */
-  bring(name: string, spot: TableSpot, now: number): { i: number; from: THREE.Vector3; quiet: boolean } | null {
+  bring(name: string, spot: TableSpot, now: number, far = false): { i: number; from: THREE.Vector3; quiet: boolean } | null {
     const a = this.ix.get(name);
     if (a === undefined || (!this.hall && !this.plan)) return null;
     const home = this.audience.places[a], t = spot.pos, y = this.crowd.group.position.y;
     const from = this.door(a, spot);
-    const quiet = this.clock() < this.instantUntil
+    const quiet = far || this.clock() < this.instantUntil
       || (!this.seen(new THREE.Vector3(home.x, y + home.y + 1.5, home.z)) && !this.seen(new THREE.Vector3(from.x, y + 1.4, from.z)));
-    const had = this.crowd.hasSlot(name);
     const facing = Math.atan2(t.x - from.x, t.z - from.z), turn = this.audience.placed(a) ? this.audience.headTurn(a, this.clock()) : { yaw: 0, down: 0 }, d = home.facing - facing;
     const i = this.crowd.show(name, { pos: from, facing, seated: false }, { yaw: Math.atan2(Math.sin(turn.yaw + d), Math.cos(turn.yaw + d)), down: turn.down });
     if (i < 0) return null;
     if (!quiet) this.crowd.fadeIn(i);
-    if (!had) this.room.forget(i);                            // (a slot someone else had: nothing of theirs carries over)
-    this.audience.away(a, true, this.clock(), !quiet);
+    this.room.forget(i);                                      // (a slot someone else had: nothing of theirs carries over)
+    this.audience.away(a, true, this.clock(), this.clock() >= this.cutUntil);   // (in the crowd they fade, however far off: only a cut doesn't)
     this.homing.delete(i);
     void now;
     return { i, from, quiet };
   }
 
-  /** Person i, who came with no walk, is standing here now: if you can see that, however far off, they fade in (but not
-   *  into the first picture after a cut: they're in it) */
-  appear(i: number, at: THREE.Vector3) {
-    if (this.clock() >= this.cutUntil && this.seen(new THREE.Vector3(at.x, this.crowd.group.position.y + 1.4, at.z), Infinity)) this.crowd.fadeIn(i);
+  /** (a building) Crowd person i is needed at this table, and won't be there in time on foot (or a seek cuts to them) */
+  tooFar(i: number, spot: TableSpot) {
+    const p = this.crowd.people[i].pose.pos;
+    return !!this.plan && (this.clock() < this.instantUntil || Math.hypot(p.x - spot.pos.x, p.z - spot.pos.z) > 4.5);
+  }
+
+  /** Person i, who came with no walk, is here now: if you can see that, however far off, they fade in (from as much of
+   *  them as was there), but not into the first picture after a cut: they're in it */
+  appear(i: number, at: { x: number; z: number }, from = 0) {
+    if (this.clock() >= this.cutUntil && this.seen(new THREE.Vector3(at.x, this.crowd.group.position.y + 1.4, at.z), Infinity)) this.crowd.fadeIn(i, from);
   }
 
   /** A place at the front of `spot` for crowd person i, nearest `from`: a free one, or one made free (whoever there has
@@ -309,19 +315,18 @@ export class Stage {
 
   /**
    * (FLOOR_TIMELINE) Someone whose place is at this table (a chair, or the one who stands at a high table) says their piece
-   * from it: an actor takes over where the audience had them (no walk to the front, no empty chair). The swap waits out
-   * their fade in when it would be seen. Their crowd index; -1: a moment (they're still coming in); null: not theirs.
+   * from it: an actor takes over where the audience had them, as much of them as had come in by then (no walk to the
+   * front, no empty chair). Their crowd index; null: not theirs. `far`: they were somewhere else till now.
    */
-  seat(name: string, spot: TableSpot): number | null {
+  seat(name: string, spot: TableSpot, far = false): number | null {
     const a = this.ix.get(name), p = a === undefined ? undefined : this.plan?.people[a];
-    if (a === undefined || !p?.own || p.home !== spot.index || this.audience.isAway(a)) return null;
-    const now = this.clock(), y = this.crowd.group.position.y;
-    if (this.audience.arriving(a, now) && now >= this.instantUntil && this.seen(new THREE.Vector3(p.x, y + 1.1, p.z))) return -1;
-    const had = this.crowd.hasSlot(name);
+    if (a === undefined || !p?.own || p.home !== spot.index || (this.audience.isAway(a) && !far)) return null;
+    const now = this.clock(), here = far ? 0 : this.audience.visible(a, now);
     const i = this.crowd.show(name, { pos: new THREE.Vector3(p.x, 0, p.z), facing: p.facing, seated: p.seated }, this.audience.headTurn(a, now));
     if (i < 0) return null;
-    if (!had) this.room.forget(i);
+    this.room.forget(i);
     this.homing.delete(i);
+    if (here < 1) this.appear(i, p, here);
     this.audience.away(a, true, now, false);
     spot.seats.push({ name, pos: this.crowd.people[i].pose.pos, facing: p.facing, seated: p.seated });
     return i;
@@ -330,7 +335,7 @@ export class Stage {
   /** Crowd person i walks back toward their place in the audience, and takes it again (they fade back in there). */
   sendHome(i: number, now: number) {
     const p = this.crowd.people[i];
-    if (!p) return;
+    if (!p || p.hidden) return;                          // (gone already, or somewhere else since)
     const a = this.ix.get(p.name) ?? this.join(p.name, p.pose.pos);
     if (a === undefined) return;
     if (!this.ensurePlace(a)) return;                    // (past MAX_TIERS: they stay where they are)

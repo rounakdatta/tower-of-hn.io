@@ -94,8 +94,9 @@ export class FloorVoice {
 
   /** the people at fronts the narration brought (crowd indices) */
   speakers() { return this.fronts.keys(); }
-  /** ...and whoever was at the table you've just got up from: at their ease, there a little longer, and then back too */
-  linger(who: number[]) { for (const i of who) { relax(this.crowd.target(i)!); this.fronts.set(i, this.audio.now()); } }
+  /** ...and whoever was at the table you've just got up from: at their ease, there a little longer, and then back too. (What
+   *  they had still to say there is off: they're free to be called to another) */
+  linger(who: number[]) { for (const i of who) { relax(this.crowd.target(i)!); this.room.forget(i); this.fronts.set(i, this.audio.now()); } }
   /** Voices that landed since (comment id → its voicing): the comments still to come play them. */
   voices(v: Map<number, Turn['v']>) {
     for (const [id, x] of v) {
@@ -215,6 +216,7 @@ export class FloorVoice {
     }
     // speakers who have had their say go back to their places (not while they're due again)
     for (const [i, until] of this.fronts) {
+      if (this.crowd.isHidden(i)) { this.fronts.delete(i); continue; }   // (gone from there: the slot may be somebody else's next)
       // (until then they're one of the audience again: they listen as it does, so nothing jumps when they are)
       if (now > until + 0.3 && !this.sched.some((s) => s.who === i) && !this.crowd.isWalking(i)) this.heed(i);
       if (now - until < LINGER || this.sched.some((s) => s.who === i)) continue;

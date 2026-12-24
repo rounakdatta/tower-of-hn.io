@@ -1339,7 +1339,8 @@ function sit(s: TableSpot | undefined, push = false) {
   if (building) floorJumpAt = clock;                    // (the room may jump to your table's moment: nobody took the lift)
   if (building && !s.bar && floorMode.clock) {
     const c = floorMode.clock, tb = c.tables[s.index], byId = new Map(s.table.turns.map((u) => [u.id, u]));
-    if (mode === 'table' && director.spot && director.spot !== s) unseatActors(director.spot);
+    // (the same table again, too: whoever had come over to it stood on there, no longer one of its people, and mute)
+    if (mode === 'table' && director.spot) unseatActors(director.spot);
     s.table = { ...s.table, turns: Array.from(tb.said, (i) => byId.get(c.comments[i].id)!).filter(Boolean) };
     let i = seatFrom(tb, floorMode.t);
     floorVoice.stop(); hearEveryone(); floorBefore = null; follow = false; overhead = false;
@@ -2089,6 +2090,8 @@ if (recording) {
       return out;
     },
     /** whose voice is heard now, in which comment, and whose mouth is saying it (nobody's, if they aren't there) */
+    /** everybody there is to see, and how much of them (0..1): the crowd's people, and the audience's copies of them */
+    shown: () => [...crowd.people.map((p, i) => ({ name: p.name, x: p.pose.pos.x, z: p.pose.pos.z, see: crowd.visible(i) })), ...audience.places.map((p, i) => ({ name: audience.names[i], x: p.x, z: p.z, see: audience.visible(i, clock) }))].filter((p) => p.see > 0),
     saying: () => { const l = mode === 'table' ? director.line : building ? floorVoice.current() : null; return l ? { who: l.clip.who, by: l.turn.by, id: l.turn.id, mouth: l.who < 0 ? null : crowd.people[l.who]?.name ?? null } : null; },
     speaking: () => { const l = director.line; return l && l.who >= 0 ? { name: crowd.people[l.who]?.name ?? '', i: l.who } : null; },
     /** (TIMELINE) where the table has got to, its turns, and the comment at t seconds into the conversation */
@@ -2197,7 +2200,7 @@ if (recording) {
     /** the lift's chimes so far (someone walked in as the floor played) */
     floorChimes: () => chimes,
     /** where each person's place is in the building (a chair, or a place in a ring) */
-    floorPlace: (name: string) => { const a = hallStage.ix.get(name), p = a === undefined ? null : floorMode.plan?.people[a]; return p ? { x: p.x, z: p.z, seated: p.seated, home: p.home } : null; },
+    floorPlace: (name: string) => { const a = hallStage.ix.get(name), p = a === undefined ? null : floorMode.plan?.people[a]; return p ? { x: p.x, z: p.z, seated: p.seated, home: p.home, here: floorMode.here(a!) } : null; },
   };
   document.getElementById('splash')!.classList.remove('show');   // recordings start inside
   document.body.classList.remove('door');

@@ -74,12 +74,15 @@ export class Room {
     if (i >= 0 && this.going.has(i)) return 'busy';         // on their way to another table: never yanked back and forth
     if (i >= 0 && this.tableOf(i) === spot) return 'here';
     if (i >= 0 && (this.busyUntil.get(i) ?? 0) > now) return 'busy';
+    // (FLOOR_TIMELINE) across the hall, their words would be over before they were there: they step back into the crowd where
+    // they are, and out of it at this table
+    const far = i >= 0 && !!this.stage?.tooFar(i, spot);
+    if (far) { this.leave(i); this.crowd.hide(i, true); i = -1; }
     let from: THREE.Vector3;
-    // (FLOOR_TIMELINE) one of this table's chairs: they say it from their seat (a moment, if they're just coming in)
-    const sat = i < 0 ? this.stage?.seat(name, spot) : null;
-    if (sat === -1) return 'coming';
+    // (FLOOR_TIMELINE) one of this table's chairs: they say it from their seat
+    const sat = i < 0 ? this.stage?.seat(name, spot, far) : null;
     if (sat != null) { this.onArrive(sat, spot); return 'here'; }
-    const stepping = i < 0 ? this.stage?.bring(name, spot, now) : null;
+    const stepping = i < 0 ? this.stage?.bring(name, spot, now, far) : null;
     if (stepping) {                                      // out of the audience, at the edge of this table's lane
       i = stepping.i; from = stepping.from.clone();
     } else if (i < 0) {                                  // not in the room yet: out of the lift

@@ -248,12 +248,13 @@ export class Crowd {
   show(name: string, pose: Pose, turned?: { yaw: number; down: number }): number {
     let i = this.byName.get(name) ?? -1;
     if (i >= 0 && !this.people[i].hidden) return i;
+    if (this.fading.has(i)) i = -1;                       // (still fading where they were: this is them somewhere else)
     if (i < 0) {
       // a slot someone left (back in the audience) is reused before the crowd grows: the crowd stays the size of who is
       // here, not of everyone who has ever spoken (an hour at a big table had grown it to 135 slots for 55 people)
       if (this.people.length >= SLOTS_SOFT || this.people.length >= MAX_PEOPLE) i = this.people.findIndex((p, k) => p.hidden && !this.fading.has(k));
       if (i < 0 && this.people.length >= MAX_PEOPLE) return -1;
-      if (i < 0) { i = this.people.length; this.grow(i + 1); this.active.add(i); } else this.byName.delete(this.people[i].name);
+      if (i < 0) { i = this.people.length; this.grow(i + 1); this.active.add(i); } else if (this.byName.get(this.people[i].name) === i) this.byName.delete(this.people[i].name);
       this.people[i] = this.newcomer(name, pose);
       this.byName.set(name, i);
       this.dress(i);
@@ -267,7 +268,7 @@ export class Crowd {
     return i;
   }
   /** ...where they'd be seen to appear: not all at once */
-  fadeIn(i: number) { this.people[i].see = 0; this.fading.add(i); }
+  fadeIn(i: number, from = 0) { this.people[i].see = from; this.fading.add(i); }
   /** Person i leaves the room for their place in the audience (not drawn, or with `fade`, not for long; their slot is
    *  kept). */
   hide(i: number, fade = false) {
@@ -282,8 +283,6 @@ export class Crowd {
   isHidden(i: number) { return !!this.people[i]?.hidden; }
   /** everyone who isn't back in the audience (their indices) */
   shown() { return this.people.flatMap((p, i) => (p.hidden ? [] : [i])); }
-  /** does `name` have a slot (here, or hidden: back in the audience)? */
-  hasSlot(name: string) { return this.byName.has(name); }
 
   /** Someone new takes person i's place (a newcomer to a long conversation), half-standing: they sit down into it (the
    *  chair tucks in with them). Everyone else keeps their pose and expression. */
