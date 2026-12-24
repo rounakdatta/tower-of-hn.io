@@ -145,6 +145,9 @@ test('words on a card can be read whatever is behind it, a lit sign or a lamp; a
   await call(page, 'enter', 0); await page.waitForFunction(() => (window as unknown as W).__tohn.mode() === 'floor');
   await step(page, 180); await named(page); await step(page, 10);
   await read('the title', '#floorbar'); await read('the tables\' signs', '#labels .tlabel.on');
+  // (the light round a sign's dot was cut off square, by the box that cuts long words short)
+  const dots = await page.evaluate(() => [...document.querySelectorAll('.tlabel.on .dot')].map((d) => { for (let e = d.parentElement!; !e.matches('.tlabel'); e = e.parentElement!) if (getComputedStyle(e).overflow !== 'visible') return 'cut'; return 'whole'; }));
+  expect([...new Set(dots)], 'the light round their dots').toEqual(['whole']);
   const who = (await call<{ name: string }[]>(page, 'heads'))[0].name;
   await call(page, 'profile', who); await page.waitForTimeout(500); await read('somebody\'s card', '#profile');
   await page.locator('#profile .x').click();
