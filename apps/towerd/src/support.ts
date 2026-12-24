@@ -92,7 +92,7 @@ const CSS = `<style>
 #give a,#credit a{color:var(--ink);text-decoration:underline;text-decoration-color:#efe9e059;text-underline-offset:3px}
 #give a:hover,#credit a:hover{text-decoration-color:currentColor}
 #give a:focus-visible,#credit a:focus-visible,.gifts .gift:focus-visible{outline:2px solid #fff;outline-offset:3px;border-radius:3px}
-#credit{position:fixed;left:24px;bottom:calc(8.5vh / 2 - 9px);z-index:3;margin:0;color:var(--mute);font-size:12.5px;white-space:nowrap;visibility:hidden;opacity:0;transition:opacity .3s, visibility 0s .3s}
+#credit{position:fixed;left:max(24px, env(safe-area-inset-left));bottom:calc(8.5vh / 2 - 9px);z-index:3;margin:0;color:var(--mute);font-size:12.5px;white-space:nowrap;visibility:hidden;opacity:0;transition:opacity .3s, visibility 0s .3s}
 .gift svg{width:13px;height:13px;flex:none;transition:color .2s}
 #give .gift{display:inline-flex;align-items:center;gap:5px}
 #give .gift svg{color:var(--mute)}
