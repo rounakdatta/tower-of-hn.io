@@ -16,6 +16,7 @@ export interface Obstacle { x: number; z: number; r: number }
 
 const WALK = 1.45, HURRY = 2.6;                          // metres a second
 const ACCEL = 6.5;                                       // m/s², both ways: a step starts and stops, never a jolt
+const TURN = 3, TURN_UP = 12;                            // how fast the view turns by itself (rad/s), and how soon it's up to that (rad/s²)
 const LOOK = 0.0023;                                     // radians per mouse pixel, captured
 const STICK = 52;                                        // px: how far the thumb stick reaches
 const TAP_MS = 450, TAP_PX = 9;
@@ -68,6 +69,8 @@ export class WalkCam {
   readonly marker: THREE.Mesh;
   private markerMat: THREE.MeshBasicMaterial;
   private turnTo: number | null = null;
+  /** how fast it's turning by itself now (rad/s) */
+  private spin = 0;
   private stall = { t: 0, left: Infinity };
   private obs: Obstacle[] = [];
   /** coming down to your feet from wherever the camera was: what's left of the way (m, and the look's pitch) */
@@ -122,12 +125,12 @@ export class WalkCam {
       this.land = { t: 0, T: 0.45 + 0.1 * Math.abs(up) + 0.2 * Math.hypot(c.x - at.x, c.z - at.z), x: c.x - at.x, y: up, z: c.z - at.z, pitch: Math.asin(Math.max(-1, Math.min(1, this.camera.getWorldDirection(this.f).y))) - pitch };
     }
     this.pos.copy(at); this.yaw = yaw; this.pitch = pitch;
-    this.stop(); this.vel.set(0, 0); this.turnTo = null; this.unmark(); this.enabled = true;
+    this.stop(); this.vel.set(0, 0); this.held(); this.unmark(); this.enabled = true;
   }
   /** Off the floor (sitting down, leaving): the mouse is given back, the stick put away. */
   disable() {
     this.enabled = false; this.keys.clear(); this.drags.clear(); this.endStick(); this.vel.set(0, 0);
-    this.stop(); this.turnTo = null; this.unmark();
+    this.stop(); this.held(); this.unmark();
     if (this.locked) document.exitPointerLock();
   }
   /** A faint stick where the left thumb goes, until the first walk with it (phones: how to move, shown not told); held
@@ -151,7 +154,7 @@ export class WalkCam {
   /** Walk to p (inside the room, never into a table or a person), round whatever is in between, then face `face`. */
   goTo(p: THREE.Vector3, face?: number, mark = true) {
     const q = this.near(p);
-    this.dest = { path: this.route(this.pos, q), face };
+    this.dest = { path: this.route(this.pos, q), face }; this.turnTo = null;
     this.stall = { t: 0, left: Infinity };
     if (mark) { this.marker.position.set(q.x, this.roomY + 0.025, q.z); this.marker.visible = true; this.markerMat.opacity = 0.9; }
   }
@@ -177,11 +180,12 @@ export class WalkCam {
       this.stickEl.style.transform = `translate(${e.clientX}px, ${e.clientY}px)`;
       this.knobEl.style.transform = 'translate(-50%, -50%)';
       this.stickEl.classList.add('show');
-    }
+    } else this.held();
   }
   private move(e: PointerEvent) {
     if (!this.enabled && !this.led()) return;
     if (this.locked && e.pointerType === 'mouse') {
+      this.held();
       this.yaw -= e.movementX * LOOK;
       this.pitch = Math.max(-0.75, Math.min(0.5, this.pitch - e.movementY * LOOK));
       return;
@@ -202,6 +206,7 @@ export class WalkCam {
       return;
     }
     // drag the world: the view follows the finger (a screen's width is a half turn)
+    this.held();
     this.yaw = g.yaw0 + (dx / innerWidth) * Math.PI;
     this.pitch = Math.max(-0.75, Math.min(0.5, g.pitch0 + (dy / innerHeight) * 1.1));
   }
@@ -246,6 +251,7 @@ export class WalkCam {
     if (n > 1) { fwd /= n; right /= n; }
     const f = this.f.set(Math.sin(this.yaw), 0, Math.cos(this.yaw));
     const want = this.want.set(0, 0);
+    let spin = 0;                                          // how fast the view should be turning by itself
     if (n > 0.01) {
       this.dest = null; this.turnTo = null;
       // Shift hurries; the stick pushed right to its edge strides out a little (crossing the room on a phone)
@@ -265,14 +271,14 @@ export class WalkCam {
       if (this.dest && path.length === 1 && d < 0.05) {
         const face = this.dest.face;
         this.stop();
-        if (face !== undefined) this.turnTo = face;
+        if (face !== undefined && !this.drags.size) this.turnTo = face;   // (not under a finger that's holding the view)
       } else if (this.dest) {
         // ease out over what's left of the whole way
         const speed = Math.min(WALK, Math.max(0.3, left * 1.7));
         want.set(to.x / (d || 1), to.z / (d || 1)).multiplyScalar(speed);
-        // turn toward where we're going when it's off to the side
-        const aim = Math.atan2(to.x, to.z), da = Math.atan2(Math.sin(aim - this.yaw), Math.cos(aim - this.yaw));
-        if (Math.abs(da) > 0.35 && left > 0.6 && this.drags.size === 0 && !this.locked) this.yaw += da * Math.min(1, dt * 2.2);
+        // turn toward where we're going when it's off to the side, and over the last steps to what we're going for
+        const face = left < 1.2 ? this.dest.face : undefined, aim = face ?? Math.atan2(to.x, to.z), da = Math.atan2(Math.sin(aim - this.yaw), Math.cos(aim - this.yaw));
+        if ((face !== undefined || (Math.abs(da) > 0.35 && left > 0.6)) && this.drags.size === 0 && !this.locked) spin = da * 2.2;
       }
     }
     // velocity eases toward what's asked (both speeding up and slowing down)
@@ -281,9 +287,13 @@ export class WalkCam {
     else this.vel.copy(want);
     if (this.turnTo !== null) {
       const da = Math.atan2(Math.sin(this.turnTo - this.yaw), Math.cos(this.turnTo - this.yaw));
-      this.yaw += da * Math.min(1, dt * 3);
+      spin = da * 3;
       if (Math.abs(da) < 0.01) this.turnTo = null;
     }
+    // (up to speed and down again, as a head turns: it was at its fastest in its first frame, up to 390 degrees a second)
+    const up = TURN_UP * dt;
+    this.spin += Math.max(-up, Math.min(up, Math.max(-TURN, Math.min(TURN, spin)) - this.spin));
+    this.yaw += this.spin * dt;
     if (this.vel.lengthSq() > 1e-6) {
       this.pos.x += this.vel.x * dt; this.pos.z += this.vel.y * dt;
       this.obs = this.obstacles(this.pos);
@@ -317,6 +327,8 @@ export class WalkCam {
     this.camera.lookAt(this.look);
   }
   private stop() { this.dest = null; }
+  /** Somebody has the view in hand: it isn't turned for them. (Look round as you got to a table and it pulled you back to it.) */
+  private held() { this.turnTo = null; this.spin = 0; }
   private unmark() { this.marker.visible = false; this.markerMat.opacity = 0; }
 
   /** Out of tables and people, inside the glass: push out along the shortest way (so you slide, never stick). */

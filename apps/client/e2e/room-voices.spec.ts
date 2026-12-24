@@ -134,7 +134,7 @@ test('at a table too: past the ones with no voice to the next that has one, and 
   const said = await hear(page, { to: at[7] });
   expect(said.map((s) => s.id)).toEqual([at[0], at[7]]);
   expect(said[1].from - said[0].to).toBeGreaterThan(7.5); expect(said[1].from - said[0].to).toBeLessThan(12);
-  expect(said[1].dots).toBe(true); expect(said[1].last, 'the last words are left where they were').not.toBe('fell');
+  expect(said[1].dots).toBe(true); expect(said[1].last, 'the last words are left where they were, by a face').toBe('by');
 });
 
 test('a table with nobody left to hear isn\'t silent for ever: the next is waited for as long as a voice can take, the one after for a beat, then it\'s on to the next table', async ({ page }) => {

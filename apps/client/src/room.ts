@@ -58,6 +58,9 @@ export class Room {
   /** person index for a name on this floor (one person per commenter) */
   who(name: string) { return this.crowd.index(name); }
 
+  /** ...if that's who will come to `spot` when they're called; -1: they'll come out of the audience there (callOver) */
+  whoFor(spot: TableSpot, name: string) { const i = this.who(name); return i >= 0 && this.stage?.tooFar(i, spot) ? -1 : i; }
+
   /** They're speaking (somewhere) until `until`: nobody calls them away mid-sentence. */
   speaking(i: number, until: number) { this.busyUntil.set(i, Math.max(this.busyUntil.get(i) ?? 0, until)); }
 
@@ -74,12 +77,15 @@ export class Room {
     if (i >= 0 && this.going.has(i)) return 'busy';         // on their way to another table: never yanked back and forth
     if (i >= 0 && this.tableOf(i) === spot) return 'here';
     if (i >= 0 && (this.busyUntil.get(i) ?? 0) > now) return 'busy';
+    // (FLOOR_TIMELINE) across the hall, their words would be over before they were there: they step back into the crowd where
+    // they are, and out of it at this table
+    const far = i >= 0 && !!this.stage?.tooFar(i, spot);
+    if (far) { this.leave(i); this.crowd.hide(i, true); i = -1; }
     let from: THREE.Vector3;
-    // (FLOOR_TIMELINE) one of this table's chairs: they say it from their seat (a moment, if they're just coming in)
-    const sat = i < 0 ? this.stage?.seat(name, spot) : null;
-    if (sat === -1) return 'coming';
+    // (FLOOR_TIMELINE) one of this table's chairs: they say it from their seat
+    const sat = i < 0 ? this.stage?.seat(name, spot, far) : null;
     if (sat != null) { this.onArrive(sat, spot); return 'here'; }
-    const stepping = i < 0 ? this.stage?.bring(name, spot, now) : null;
+    const stepping = i < 0 ? this.stage?.bring(name, spot, now, far) : null;
     if (stepping) {                                      // out of the audience, at the edge of this table's lane
       i = stepping.i; from = stepping.from.clone();
     } else if (i < 0) {                                  // not in the room yet: out of the lift
@@ -96,6 +102,7 @@ export class Room {
       const p = this.crowd.people[i];
       p.pose.pos.copy(place); p.pose.facing = Math.atan2(spot.pos.x - place.x, spot.pos.z - place.z);
       this.crowd.active.add(i);
+      this.stage!.appear(i, place);
       spot.seats.push({ name, pos: p.pose.pos, facing: p.pose.facing, seated: false });
       this.onArrive(i, spot);
       return 'here';

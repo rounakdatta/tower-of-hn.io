@@ -101,7 +101,12 @@ test('they stop: their words stay by them and fade there, and go with the pictur
   assert.ok(el.classList.contains('show') && there(), 'for a moment');
   await wait(400); subs.place(null, [], SAFE, 1 / 60, false);
   assert.ok(!el.classList.contains('show') && there(), 'and as they fade');
-  // the next to speak is on the other side of the room: nothing is left of where the last words were
+  // the next to speak: nothing is left of where the last words were, whether it's the same side of their face...
+  const fresh = page().subs, next = at(520, 470);
+  for (const s of [subs, fresh]) { says(s, 'bea', 'said nearer the middle'); s.place(next, [], SAFE, 1 / 60, false); }
+  assert.deepEqual([subs.state().spot, subs.state().x, subs.state().y], [fresh.state().spot, fresh.state().x, fresh.state().y], 'by them at once');
+  subs.show(null); await wait(400);
+  // ...or the other
   says(subs, 'ben', 'said on the right');
   subs.place(at(1000), [], SAFE, 1 / 60, false);
   assert.equal(subs.state().spot, 2);

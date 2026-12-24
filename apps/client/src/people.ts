@@ -75,6 +75,8 @@ interface Person {
   /** not in the room just now (CROWD_V2: back at their place in the audience, drawn there): not drawn, in nobody's
    *  way, their slot kept for when they come forward again */
   hidden?: boolean;
+  /** how much of them there is to see (0..1): someone stepping out of the audience, or back into it, is a moment fading */
+  see: number;
 }
 
 /** How far each hair style reaches from the head's centre, sideways (the head itself is 0.2 m): what a head needs. */
@@ -93,6 +95,10 @@ const len3 = (x: number, y: number, z: number) => Math.sqrt(x * x + y * y + z * 
 
 /** a row of the actors' texture: every bone (two texels each), where they stand and which way they face, the face (five) */
 const T_PLACE = BONES * 2, T_FACE = T_PLACE + 1, TEXELS = T_FACE + 5;
+/** how much of them is drawn: the left hand's spare number (the right hand's is its mug) */
+const T_SEE = BONE.handL * 2;
+/** seconds that fade takes: as long as their copy in the audience takes to do the opposite */
+const FADE = 0.35;
 /** radians of nod for 1 of `nod` */
 const NOD = 0.35;
 /** closer than this someone is drawn in full (m) */
@@ -118,6 +124,8 @@ export class Crowd {
   active = new Set<number>();          // people whose transforms update every frame
   /** standing people stepped aside for a passer-by, easing back (placed every frame until they're home) */
   private shoved = new Set<number>();
+  /** people fading in, and (hidden: gone, to everything but the eye) fading out */
+  private fading = new Set<number>();
   /** what walkers keep clear of besides people (the tables, the lens), room space; refreshed in place */
   keepClear: () => { x: number; z: number; r: number }[] = () => [];
   /**
@@ -196,19 +204,19 @@ export class Crowd {
     const place = at(int(T_PLACE)), ca = place.w.cos(), sa = place.w.sin(), width = look(2).w;
     const bone = (k: N) => { const p = at(k.mul(2)) as N; return { p: p.xyz, w: p.w, q: at(k.mul(2).add(1)) }; };
     const spin = (v: N): N => vec3(v.x.mul(ca).add(v.z.mul(sa)), v.y, v.z.mul(ca).sub(v.x.mul(sa))), face = [0, 1, 2, 3, 4].map((k) => at(int(T_FACE + k)));
-    return { look, bone, head: bone(int(BONE.head)), at: (p, wide = true) => spin(wide ? p.mul(vec3(width, 1, width)) : p).add(place.xyz), way: spin, see: float(1), face, jaw: face[4].z };
+    return { look, bone, head: bone(int(BONE.head)), at: (p, wide = true) => spin(wide ? p.mul(vec3(width, 1, width)) : p).add(place.xyz), way: spin, see: at(int(T_SEE)).w, face, jaw: face[4].z };
   }
 
   private newcomer(name: string, pose: Pose): Person {
     const look = lookOf(name);
-    return { name, look, pose, expr: expr(), target: expr(), speed: new Float64Array(NF), gait: new Float64Array(2), rests: restsOf(look.phase) };
+    return { name, look, pose, expr: expr(), target: expr(), speed: new Float64Array(NF), gait: new Float64Array(2), rests: restsOf(look.phase), see: 1 };
   }
   /** person i's look, into their row */
   private dress(i: number) { writeLook(this.who, i * LOOK * 4, this.people[i].look); this.u.who.value.needsUpdate = true; }
 
   /** Replace everyone on the floor. */
   set(people: { name: string; pose: Pose }[]) {
-    this.active.clear(); this.shoved.clear();
+    this.active.clear(); this.shoved.clear(); this.fading.clear();
     this.people = people.slice(0, MAX_PEOPLE).map(({ name, pose }) => this.newcomer(name, pose));
     this.grow(this.people.length);
     this.byName = new Map(this.people.map((p, k) => [p.name, k]));
@@ -240,33 +248,41 @@ export class Crowd {
   show(name: string, pose: Pose, turned?: { yaw: number; down: number }): number {
     let i = this.byName.get(name) ?? -1;
     if (i >= 0 && !this.people[i].hidden) return i;
+    if (this.fading.has(i)) i = -1;                       // (still fading where they were: this is them somewhere else)
     if (i < 0) {
       // a slot someone left (back in the audience) is reused before the crowd grows: the crowd stays the size of who is
       // here, not of everyone who has ever spoken (an hour at a big table had grown it to 135 slots for 55 people)
-      if (this.people.length >= SLOTS_SOFT || this.people.length >= MAX_PEOPLE) i = this.people.findIndex((p) => p.hidden);
+      if (this.people.length >= SLOTS_SOFT || this.people.length >= MAX_PEOPLE) i = this.people.findIndex((p, k) => p.hidden && !this.fading.has(k));
       if (i < 0 && this.people.length >= MAX_PEOPLE) return -1;
-      if (i < 0) { i = this.people.length; this.grow(i + 1); this.active.add(i); } else this.byName.delete(this.people[i].name);
+      if (i < 0) { i = this.people.length; this.grow(i + 1); this.active.add(i); } else if (this.byName.get(this.people[i].name) === i) this.byName.delete(this.people[i].name);
       this.people[i] = this.newcomer(name, pose);
       this.byName.set(name, i);
       this.dress(i);
     }
     const p = this.people[i];
     p.hidden = false; p.pose = { ...pose, pos: pose.pos.clone() }; p.walk = undefined; p.shove = undefined;
+    p.see = 1; this.fading.delete(i);
     this.calmDown(p);
     if (turned) { p.expr.yaw = p.target.yaw = turned.yaw; p.expr.nod = p.target.nod = turned.down / NOD; p.expr.smile = restingSmile(p.look.phase); }
     this.place(i); this.flush();
     return i;
   }
-  /** Person i leaves the room for their place in the audience (not drawn; their slot is kept). */
-  hide(i: number) {
+  /** ...where they'd be seen to appear: not all at once */
+  fadeIn(i: number, from = 0) { this.people[i].see = from; this.fading.add(i); }
+  /** Person i leaves the room for their place in the audience (not drawn, or with `fade`, not for long; their slot is
+   *  kept). */
+  hide(i: number, fade = false) {
     const p = this.people[i];
     if (!p || p.hidden) return;
     p.hidden = true; p.walk = undefined; p.shove = undefined;
     this.active.delete(i); this.shoved.delete(i);
+    if (fade) this.fading.add(i); else this.fading.delete(i);
   }
+  /** how much of person i is drawn (0..1) */
+  visible(i: number) { const p = this.people[i]; return !p || (p.hidden && !this.fading.has(i)) ? 0 : p.see; }
   isHidden(i: number) { return !!this.people[i]?.hidden; }
-  /** does `name` have a slot (here, or hidden: back in the audience)? */
-  hasSlot(name: string) { return this.byName.has(name); }
+  /** everyone who isn't back in the audience (their indices) */
+  shown() { return this.people.flatMap((p, i) => (p.hidden ? [] : [i])); }
 
   /** Someone new takes person i's place (a newcomer to a long conversation), half-standing: they sit down into it (the
    *  chair tucks in with them). Everyone else keeps their pose and expression. */
@@ -377,7 +393,7 @@ export class Crowd {
     }
     const o = i * TEXELS * 4, a = this.act;
     solve(a, o, s);
-    a[o + BONE.handR * 8 + 3] = mug * Math.max(0, 1 - e.holdR * 1.5);
+    a[o + BONE.handR * 8 + 3] = mug * Math.max(0, 1 - e.holdR * 1.5); a[o + T_SEE * 4 + 3] = p.see;
     const q = o + T_PLACE * 4;
     a[q] = pose.pos.x + (p.shove?.x ?? 0) - Math.sin(pose.facing) * back; a[q + 1] = pose.pos.y; a[q + 2] = pose.pos.z + (p.shove?.z ?? 0) - Math.cos(pose.facing) * back; a[q + 3] = pose.facing;
     // the face: five rows (face.ts)
@@ -650,7 +666,7 @@ export class Crowd {
   }
 
   update(dt: number) {
-    if (!this.active.size && !this.shoved.size) return;
+    if (!this.active.size && !this.shoved.size && !this.fading.size) return;
     this.frameNo++;
     this.clearNow = this.keepClear();
     this.stepWalkers(dt);
@@ -674,6 +690,11 @@ export class Crowd {
       if (p.expr.lean > 0.02 && !p.walk) this.roomToLean(i);
       this.place(i);
     }
+    for (const i of this.fading) {
+      const p = this.people[i], to = p.hidden ? 0 : 1;
+      p.see = this.act[i * TEXELS * 4 + T_SEE * 4 + 3] = p.hidden ? Math.max(0, p.see - dt / FADE) : Math.min(1, p.see + dt / FADE);
+      if (p.see === to) this.fading.delete(i);
+    }
     this.flush();
   }
 
@@ -685,7 +706,7 @@ export class Crowd {
     this.frustum.setFromProjectionMatrix(this.m.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     const c = camera.position, y = this.group.position.y + 0.9, counts = [0, 0];
     this.people.forEach((p, i) => {
-      if (p.hidden) return;
+      if (!this.visible(i)) return;
       const at = this.ball.center.set(p.pose.pos.x + (p.shove?.x ?? 0), y + p.pose.pos.y, p.pose.pos.z + (p.shove?.z ?? 0));
       if (!this.frustum.intersectsSphere(this.ball) || (i !== but && Math.hypot(at.x - c.x, at.z - c.z) < clear)) return;
       const l = at.distanceToSquared(c) < NEAR * NEAR ? 0 : 1;

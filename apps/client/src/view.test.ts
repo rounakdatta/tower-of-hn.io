@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { hidden, clearest, reach, turnsTo, type Dot } from './view.ts';
+import { hidden, clearest, facesAway, past, reach, turnsTo, type Dot } from './view.ts';
 
 const eye: Dot = { x: 0, y: 1.8, z: 0 }, face: Dot = { x: 3, y: 1.55, z: 0 };
 const on = (t: number, up = 0, side = 0): Dot => ({ x: 3 * t, y: 1.8 - 0.25 * t + up, z: side });
@@ -69,4 +69,22 @@ test('a table packed all round: the angle that sees most of them, never one from
   const stander = { x: 2.15, y: 1.8, z: 0.05 };          // right where the lens would go
   const a = clearest(c, 2.15, 1.85, 0, who, [...ring, stander]);
   assert.ok(Math.hypot(Math.cos(a) * 2.15 - stander.x, Math.sin(a) * 2.15 - stander.z) > 0.4, `clear of the one standing there: ${a}`);
+});
+
+test('somebody turned to the table has their back to you behind them, an ear beside them, and their face to you across it', () => {
+  const head = { x: 1.6, z: 0 }, c = { x: 0, z: 0 };
+  for (const [at, away] of [[{ x: 3, z: 0.2 }, true], [{ x: 1.6, z: 2 }, true], [{ x: 0.5, z: 2.2 }, false], [{ x: -2.3, z: 0 }, false]] as const) assert.equal(facesAway(at, head, c), away, JSON.stringify(at));
+});
+
+test('on the way up from a table you go past the lamp over its middle, never through it, and straight there when it isn\'t in the way', () => {
+  const lamp = { x: 4, z: -2 }, d = (p: { x: number; z: number }, q: { x: number; z: number }) => Math.hypot(p.x - q.x, p.z - q.z);
+  let round = 0, straight = 0;
+  for (let k = 0; k < 400; k++) {
+    const p = (r: number, a: number) => ({ x: lamp.x + Math.cos(a) * r, z: lamp.z + Math.sin(a) * r }), a = p(0.3 + (k % 7) * 0.2, k * 0.71), b = p(2.4, k * 1.37), via = past(lamp, a, b, 0.6);
+    // (how near the straight way comes, sampled)
+    let near = 9; for (let t = 0; t <= 1; t += 0.01) near = Math.min(near, d(lamp, { x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t }));
+    if (d(via, { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 }) < 1e-9) { straight++; assert.ok(near > 0.2, `straight there, ${near.toFixed(2)} m from the lamp`); }
+    else { round++; assert.ok(Math.abs(d(via, lamp) - 0.6) < 1e-9, `${d(via, lamp).toFixed(2)} m clear`); assert.ok(d(via, a) < d(a, b) + 0.6 && d(via, b) < d(a, b) + 0.6); }
+  }
+  assert.ok(round > 50 && straight > 50, `${round} round it, ${straight} straight`);
 });

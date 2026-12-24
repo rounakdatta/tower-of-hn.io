@@ -87,7 +87,7 @@ The voice and the tags drive the performance, and nothing is canned:
 - **Comebacks.** Someone hitting back at whoever challenged them (the tagger reads each reply against what it answers, and knows a reply back in a back-and-forth) leans in with narrowed eyes and a half smile, points, and comes in fast; if it really stings they stand. The one it's aimed at looks stung, the rest of the table goes "oooh".
 - **Voices.** Heated and excited lines carry, sad and tender ones sit back (within ±2.5 dB).
 - **Timing.** Heated replies cut in over the last word, a joke gets room for its laugh, an answer to a question comes quickly, and a change of subject takes a breath.
-- **The camera.** A small virtual cinematographer models everyone as capsules and won't shoot through a head. It keeps faces visible and changes angle and size on long comments. Its shots:
+- **The camera.** A small virtual cinematographer models everyone as capsules and won't shoot through a head. It keeps faces visible and changes angle and size on long comments. Between them, and on your own feet, it turns as a head does: up to speed and down again, the short way round, never by way of the floor. Its shots:
   - a rise shot, then a hero angle looking up at the one standing, over the shoulder of the one being told off
   - a reverse looking down at them
   - reaction cutaways to whoever is being answered
@@ -126,7 +126,7 @@ It runs on the homelab (`homelab.setup/kubernetes/apps/towerofhn`), at https://t
 
 Both images are private, in GHCR. `docs/DEPLOY.md` covers the costs and the reasoning.
 
-- **Switches.** How the room plays is switched in towerd's `CLIENT_FLAGS` and carried to every page in `head.json`. The live site runs `stream,cue,quick,crowd,timeline,floor,fast`; `reply` (replying to HN) is off. `docs/LAUNCH.md` has each one and how to roll it back; `?play=` tries a set on one page. The hall as it looks and sounds since 0.5.21 has no switch: roll the web image back to 0.5.19 for the one before.
+- **Switches.** How the room plays is switched in towerd's `CLIENT_FLAGS` and carried to every page in `head.json`. The live site runs `stream,cue,quick,crowd,timeline,floor,fast`; `reply` (replying to HN) is off. `docs/LAUNCH.md` has each one and how to roll it back; `?play=` tries a set on one page. The hall as it looks and sounds since 0.5.22 has no switch: roll the web image back to 0.5.19 for the one before.
 - **Support.** `SPONSOR_URL` (GitHub Sponsors) and `SPONSOR_COFFEE` (Buy Me a Coffee) put two small icons by the name, a line at the foot of the start page and a `/support` page. Unset, nothing of it is in the page.
 - **Release.** Push an annotated tag `vX.Y.Z` on its own; CI builds and pushes both images at that version. Then bump the three image tags in homelab.setup's `values.yaml` (tag AND digest; the voice image is used twice), deploy that branch with `deploy-stuff.yml --ref`, check it, and merge.
 - **Housekeeping is automatic.**
