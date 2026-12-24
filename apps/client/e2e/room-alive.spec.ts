@@ -544,16 +544,21 @@ test('the screen turned and turned back while you sit: when you stand up, no tab
   for (const size of [{ width: height, height: width }, { width, height }]) { await page.setViewportSize(size); await page.waitForTimeout(200); await step(page, 10); }
   await call(page, 'standUp'); await step(page, 120);
   // (looking down at the tables all round, their signs are as high on the screen as they're let, whatever its lens takes in)
-  const got = await page.evaluate(() => {
-    const t = (window as unknown as { __tohn: T }).__tohn, w = t.where(), bar = document.getElementById('floorbar')!.getBoundingClientRect(), gaps: number[] = [];
+  // (from beside a few of them: a sign that would lie across somebody's face isn't put up)
+  const got = await page.evaluate(async () => {
+    const t = (window as unknown as { __tohn: T }).__tohn, bar = document.getElementById('floorbar')!.getBoundingClientRect(), gaps: number[] = [];
     const down = Math.atan(0.9 * Math.tan((t.fov() * Math.PI) / 360)) - Math.atan(0.48 / 4);
-    for (let a = 0; a < 24; a++) {
-      t.lookAt(w.x + Math.sin((a * Math.PI) / 12), w.z + Math.cos((a * Math.PI) / 12), -down); for (let n = 0; n < 4; n++) t.frame(1 / 30, false);
-      for (const e of document.querySelectorAll('.tlabel.on')) gaps.push(e.getBoundingClientRect().top - bar.bottom);
+    for (const k of [-1, 1, 3, 5, 8, 12]) {
+      if (k >= 0) { t.goTo(k); for (let n = 0; n < 240 && (n < 5 || t.where().walking); n++) { t.frame(1 / 30, false); if (n % 10 === 9) await new Promise((r) => setTimeout(r, 4)); } }
+      const w = t.where();
+      for (let a = 0; a < 24; a++) {
+        t.lookAt(w.x + Math.sin((a * Math.PI) / 12), w.z + Math.cos((a * Math.PI) / 12), -down); for (let n = 0; n < 4; n++) t.frame(1 / 30, false);
+        for (const e of document.querySelectorAll('.tlabel.on')) gaps.push(e.getBoundingClientRect().top - bar.bottom);
+      }
     }
     return gaps;
   });
-  expect(got.length, 'signs there were (on a phone the map has most of that strip)').toBeGreaterThan(test.info().project.use.hasTouch ? 1 : 3);
+  expect(got.length, 'signs there were (on a phone the map has most of that strip)').toBeGreaterThan(test.info().project.use.hasTouch ? 20 : 50);
   expect(got.filter((d) => d < 40).length, 'some of them right under the title').toBeGreaterThan(0);
   expect(Math.min(...got), 'px between the title and the nearest').toBeGreaterThan(0);
 });
