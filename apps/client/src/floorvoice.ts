@@ -104,12 +104,14 @@ export class FloorVoice {
   /** Everybody acting, but `stay`, is one of the audience again: at their ease first, as it is. (Swapped for their place
    *  there at once, in the middle of a word, they jumped: a mouth shut, a hand down and a head round in one frame.) */
   letGo(stay: number[] = []) {
-    const now = this.audio.now();
-    this.fronts.clear();
+    const now = this.audio.now(), was = new Map(this.leaving);
+    // (nobody is still leaving who isn't here: those of a floor you had left were looked for among the next one's)
+    this.fronts.clear(); this.leaving.clear();
     for (const i of this.crowd.shown()) {
-      if (stay.includes(i)) this.leaving.delete(i);
-      else if (this.crowd.isWalking(i)) this.stageOf().sendHome(i, now);
-      else if (!this.leaving.has(i)) { this.room.forget(i); this.leaving.set(i, now); }
+      if (stay.includes(i)) continue;
+      if (this.crowd.isWalking(i)) { this.stageOf().sendHome(i, now); continue; }
+      if (!was.has(i)) this.room.forget(i);
+      this.leaving.set(i, was.get(i) ?? now);
     }
   }
   /** Voices that landed since (comment id → its voicing): the comments still to come play them. */

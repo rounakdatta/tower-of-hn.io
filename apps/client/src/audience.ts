@@ -365,8 +365,8 @@ export class Audience {
 
   /** Once a frame: ease the playhead; every SORT_EVERY seconds sort who is drawn how, and at once when the camera has moved,
    *  turned or widened past what they were sorted for (a cut to a lens close by, turned another way, left out whoever was
-   *  behind the new face, and then there they all were); and turn their heads. Nobody nearer the camera than `clear` is drawn. */
-  update(camera: THREE.PerspectiveCamera, now: number, dt: number, clear = 0) {
+   *  behind the new face, and then there they all were); and turn their heads. */
+  update(camera: THREE.PerspectiveCamera, now: number, dt: number) {
     if (!this.n) return;
     const at = this.u.at.value, to = this.atTarget;
     if (at !== to) this.u.at.value = Math.abs(to - at) < 0.02 ? to : at + (to - at) * Math.min(1, dt * 6);
@@ -375,7 +375,7 @@ export class Audience {
     if (jumped || this.lastSort < 0 || now - this.lastSort >= (this.soon ? 0.05 : SORT_EVERY)) {
       this.soon = false;
       this.lastSort = now; v.at.copy(camera.position); v.dir.copy(this.camDir); v.fov = camera.fov;
-      this.sort(camera, now, clear);
+      this.sort(camera, now);
     }
     this.turnHeads(now);
   }
@@ -424,7 +424,8 @@ export class Audience {
   }
   private to = { yaw: 0, down: 0 };
 
-  private sort(camera: THREE.PerspectiveCamera, now: number, clear: number) {
+  /** (nobody nearer the camera than `clear` is drawn) */
+  private sort(camera: THREE.PerspectiveCamera, now: number, clear = 0) {
     // a slightly wider frustum than the lens, so a glide between sorts never shows anyone missing at the edges
     const fov = camera.fov;
     camera.updateMatrixWorld();                           // (the rig has just moved it: this frame's view, not the last one's)
@@ -457,6 +458,14 @@ export class Audience {
 
   /** sort again at the next update (what's drawn just changed: the galleries came into view) */
   resort() { this.lastSort = -1; }
+  /** Who is drawn, and how finely, in one picture through another lens: somebody's photo. The room's is worked out afresh
+   *  after it, and nobody in it is any different for it. (Every head the lens saw was turned a frame or two further round) */
+  forPhoto(lens: THREE.PerspectiveCamera, now: number, clear: number) {
+    const { ease } = this;
+    this.sort(lens, now, clear);
+    this.ease = ease; this.headTex.needsUpdate = true;
+    this.resort();
+  }
 
   /** how much of person i is drawn (0..1), as the shader has it: person() (for checks) */
   visible(i: number, now: number) {
@@ -497,10 +506,10 @@ export class Audience {
     const o = this.off(i), d = o + AT;
     return out.set(this.data[d], this.data[d + 1] + headY(this.data[o + 7], this.data[d + 4] > 0.5 ? 0 : 1), this.data[d + 2]);
   }
-  /** Which way person i's head is turned right now (yaw from the way they face, and how far down): whoever takes over from
-   *  them does it there. */
+  /** Which way person i's head is turned (yaw from the way they face, and how far down), as it was last drawn: whoever takes
+   *  over from them does it there. (Out of the picture, nobody has looked after it: where it has got to since) */
   headTurn(i: number, now: number): { yaw: number; down: number } {
-    this.turnHead(i, now);
+    if (this.heads.behind(i, now)) this.turnHead(i, now);
     return { yaw: this.heads.at[i * 4], down: this.heads.at[i * 4 + 1] };
   }
   /** ...and which way it's drawn (for checks: asked where it is now, it goes there) */

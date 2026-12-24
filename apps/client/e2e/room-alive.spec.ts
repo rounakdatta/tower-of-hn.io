@@ -554,8 +554,11 @@ test('someone\'s card has a photo of them, taken where they are, and taking it c
   await pixels();
   const before = await pixels();
   expect(before.length, 'a picture of a room, not a blank').toBeGreaterThan(50_000);
-  const here = await call<{ name: string }[]>(page, 'heads'), shots: string[] = [];
-  for (const who of [here[3].name, here[here.length - 5].name]) {
+  // (which way everybody's head is: a photo turned those its lens saw a frame or two further round, and now and then one of
+  // them was far off in the room's picture too)
+  const heads = async () => new Map((await call<{ name: string; as: string; way: number }[]>(page, 'everybody')).map((p) => [`${p.name}, ${p.as}`, p.way])), way = await heads();
+  const here = await call<{ name: string }[]>(page, 'heads'), shots: string[] = [], two = [here[3].name, here[here.length - 5].name];
+  for (const who of two) {
     await call(page, 'profile', who);
     const photo = page.locator('#profile .ava canvas');
     await expect(photo).toBeVisible();
@@ -573,6 +576,8 @@ test('someone\'s card has a photo of them, taken where they are, and taking it c
   }
   expect(shots[0], 'two people, two pictures').not.toBe(shots[1]);
   expect(await pixels(), 'the room, to the pixel, as it was').toBe(before);
+  expect(way.size).toBeGreaterThan(50);
+  expect([...(await heads())].filter(([who, to]) => to !== way.get(who) && !two.some((n) => who.startsWith(`${n}, `))).map(([who]) => who), 'whose head it turned').toEqual([]);
   const all = await call<{ by: string }[]>(page, 'floorComments'), gone = all.map((c) => c.by).find((n) => !here.some((h) => h.name === n))!;
   await call(page, 'profile', gone);
   await expect(page.locator('#profile h2')).toHaveText(gone);

@@ -9,7 +9,7 @@ import { BEAT, BREATH, HUSH, MORE, goOn, lineEnd, pause, talking } from './pace.
 import { sayer } from './caption.ts';
 export { FACE };
 import type { TableSpot } from './interior.ts';
-import type { Rig } from './rig.ts';
+import { DARK, type Rig } from './rig.ts';
 import { ROOM, FLOOR_H } from './world.ts';
 import type { UI } from './ui.ts';
 import type { Room } from './room.ts';
@@ -18,9 +18,8 @@ import { HALL } from './hall.ts';
 
 /** a table's clear lane ends this far from its edge: past it, the audience (hall.ts) */
 const HALL_LANE_EDGE = HALL.FRONT + HALL.LANE - 0.1;
-/** how the camera gets to a shot; and how long the screen takes to go dark (index.html, #fade), s */
+/** how the camera gets to a shot */
 type How = 'cut' | 'glide' | 'dip';
-const DARK = 0.315;
 
 /** How a speaker's face sits for each delivery (the voice moves it from there, syllable by syllable). */
 

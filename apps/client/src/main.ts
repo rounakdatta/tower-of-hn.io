@@ -36,7 +36,7 @@ import { floorModel, type FloorModel } from './floorline.ts';
 import { tOf, uOf, latest, seatFrom, tableAt, countUpTo, saidBy, saidAfter } from './floortime.ts';
 import { clamp, count, esc, hash32 } from './util.ts';
 import { sayer, type Face } from './caption.ts';
-import { Rig } from './rig.ts';
+import { DARK, Rig } from './rig.ts';
 import { UI } from './ui.ts';
 
 const params = new URLSearchParams(location.search);
@@ -173,7 +173,7 @@ const roomStage = new Stage(crowd, roomAudience, interior, room);
 scene.add(roomAudience.group);
 roomAudience.group.visible = false;                       // (drawn, and its shaders built, only once a room uses it)
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
-if (reducedMotion) { roomAudience.u.motion.value = 0; crowd.calm = true; }
+if (reducedMotion) { roomAudience.u.motion.value = 0; crowd.calm = rig.still = true; }
 roomStage.clock = () => clock;
 // FLOOR_TIMELINE (head.play "floor", with "crowd"): the whole floor in one building, every table and every person on it,
 // and one line for the floor's own clock: drag it and the whole room goes to that moment (floormode.ts)
@@ -1476,8 +1476,32 @@ function standUp() {
   moveCam([camera.position.clone(), new THREE.Vector3(via.x, roomY + (building ? 2.15 : EYE), via.z), stand], [rig.target.clone(), look, look], 1.3, () => { if (mode === 'floor' && !follow) begin(); }, steer);
 }
 
-/** Back out through the glass in front of you, still facing the room: the tower comes into view as you pull away,
- *  and the glass closes behind you before the room goes (frame() clears it once you're well out). */
+/** The way from `p`, in this room, out through the tower's windows, backwards (`at`: so far behind you, so high): over
+ *  everybody's heads, if it's any distance and there's room for that under the ceiling, or straight. Null: there isn't one. A
+ *  hall is wider and higher than the tower: from out there, or up there, it's through a wall; and it's never through anybody. */
+function wayOut(p: THREE.Vector3, at: (r: number, h: number) => THREE.Vector3) {
+  const cr = Math.hypot(p.x, p.z);
+  if (cr > (building ? hallView.uClip.value : R)) return [];   // (you were still on your way in: just back again)
+  if (cr > R - 0.3 || p.y > roomY + 2.6) return null;
+  const exit = at(R - 0.3, 1.65), far = Math.hypot(exit.x - p.x, exit.z - p.z), over = (k: number) => p.clone().lerp(exit, k).setY(roomY + 2.4);
+  const ways = far > 2.5 && building && hallView.height > 2.8 ? [far < 5 ? [over(0.5)] : [over(1.6 / far), over(1 - 1.6 / far)], []] : [[]];
+  return ways.map((up) => [...up, ...(far > 0.5 ? [exit] : []), at(R + 6, 2.3)]).find((way) => !throughSomebody([p, ...way])) ?? null;
+}
+/** A flight along these goes through somebody, or into their hair (but for whoever the camera is that close to already). */
+function throughSomebody(points: THREE.Vector3[]) {
+  const way = new THREE.CatmullRomCurve3(points, false, 'centripetal'), q = new THREE.Vector3(), h = new THREE.Vector3(), near: number[] = [];
+  const hit = () => h.y + 0.3 > q.y && Math.hypot(h.x - q.x, h.z - q.z) < Math.min(0.45, Math.hypot(h.x - points[0].x, h.z - points[0].z) - 0.02);
+  for (let k = 1; k <= 60; k++) {
+    way.getPoint(k / 60, q);
+    if (crowd.shown().some((i) => { crowd.headPos(i, h); return hit(); })) return true;
+    if (audience.near(q.x, q.z, 0.45, near).some((i) => { audience.headAt(i, h); h.y += roomY; return hit(); })) return true;
+  }
+  return false;
+}
+
+/** Back out through the glass, still facing the room: the tower comes into view as you pull away, and the glass closes
+ *  behind you before the room goes (frame() clears it once you're well out). If there's no way out like that, the screen dips
+ *  and you're outside. */
 function leaveFloor() {
   hideLine();
   // (a drag in hand ends with the line, and there's no floor to go back to: it used to start the narration again, over the tower)
@@ -1496,18 +1520,24 @@ function leaveFloor() {
   const r = Math.max(0, sync.head?.tower.indexOf(left) ?? cam.rank);
   focusSid = sync.head?.tower[r] ?? focusSid;
   if (tower.slotOf.has(left)) doorSlot = tower.slotOf.get(left)!;
-  const p = camera.position.clone(), dir = new THREE.Vector3(p.x, 0, p.z);
-  if (dir.lengthSq() < 0.25) dir.set(-Math.sin(walk.yaw), 0, -Math.cos(walk.yaw));
+  // backwards, the way you're facing: the room, and then the tower, are in front of you all along. (It used to be out through
+  // the glass on your side of the room, and from a table by the window you looked at the night until you'd turned round)
+  const p = camera.position.clone(), dir = new THREE.Vector3(p.x - look0.x, 0, p.z - look0.z);
+  if (dir.lengthSq() < 1e-4) dir.set(Math.sin(cam.theta), 0, Math.cos(cam.theta));
   dir.normalize();
-  const { pos, look } = cam.poseAt(r, Math.atan2(dir.x, dir.z));
-  const centre = new THREE.Vector3(0, roomY + 1.05, 0);
+  const at = (r: number, h: number) => new THREE.Vector3(dir.x * r, roomY + h, dir.z * r), { pos, look } = cam.poseAt(r, Math.atan2(dir.x, dir.z));
+  const land = () => { if (mode === 'tower') { cam.resume(r); showFocus(); } };
   rig.pos.copy(p); rig.target.copy(look0); rig.matchLens(); rig.fovTarget = 45;
-  rig.fly([p, new THREE.Vector3(dir.x * (R - 0.3), roomY + 1.65, dir.z * (R - 0.3)), new THREE.Vector3(dir.x * (R + 6), roomY + 2.3, dir.z * (R + 6)), pos],
-    [look0, centre, new THREE.Vector3(0, roomY + 1.2, 0), look], 2.8, clock, () => {
-      if (mode !== 'tower') return;
-      cam.resume(r);
-      showFocus();
-    });
+  const way = wayOut(p, at);
+  if (way || rig.still) {
+    rig.fly([p, ...(way ?? []), pos], [look0, look], 2.8, clock, land, undefined, true);
+    // (its walls close in as you go. They were the tower's from the first frame: everything further out than its glass, tables,
+    // people, half the floor, was gone from in front of you before you had moved)
+    if (building) hallView.close(clock, Math.max(0.35, rig.until((q) => Math.hypot(q.x, q.z) > R)));
+  } else {
+    const out = at(R + 2, 1.6);                            // just outside the windows, looking in, and still backing away
+    rig.cut(out, at(0, 1.2), 0, clock + DARK, () => { if (building) hallView.shut(); rig.fly([out, at(R + 9, 2.4), pos], [at(0, 1.2), look], 2.4, clock, land, undefined, true); });
+  }
   audio.sfx('whoosh');
 }
 
@@ -1681,7 +1711,7 @@ function pictureOf(name: string) {
   else if (a >= 0 && audience.present(a)) { audience.headAt(a, at); at.y += roomY; yaw = audience.places[a].facing + audience.headTurn(a, clock).yaw; }
   else return null;
   // (who is drawn, and how finely, is worked out for the lens that's looking: this one, and then ours again)
-  return portrait.take(at, yaw, (lens, clear) => { crowd.view(lens, clear, i); if (a >= 0) { audience.resort(); audience.update(lens, clock, 0, clear); audience.resort(); } });
+  return portrait.take(at, yaw, (lens, clear) => { crowd.view(lens, clear, i); if (a >= 0) audience.forPhoto(lens, clock, clear); });
 }
 const profiles = new Map<string, Promise<unknown>>();
 function showProfile(name: string, prefer?: number) {
@@ -1912,8 +1942,6 @@ function frame(dt: number, draw = true) {
   // out again, behind closed glass, the room goes
   if (doorSlot >= 0) {
     const p = camera.position, cr = Math.hypot(p.x, p.z), rad = cr - R;
-    // (FLOOR_TIMELINE) leaving a building: its walls close in behind you, so you're never outside what's drawn of it
-    if (building && mode === 'tower') hallView.uClip.value = Math.max(R, Math.min(hallView.uClip.value, cr + 1.5));
     // inside: within the glass (a building's, wider than the tower), and between this floor and the top of its hall (a
     // floor with galleries rises through the floors above it; so does a building's high ceiling)
     const wall = building ? Math.max(R, hallView.uClip.value) : R;
@@ -1987,6 +2015,7 @@ function frame(dt: number, draw = true) {
     if (building) costed('audience', () => audience.update(camera, clock, dt)); else audience.update(camera, clock, dt);
   }
   cards.update(building ? floorMode.plan : null, camera.position, (who) => floorMode.here(who), clock, dt);
+  crowd.within = building ? hallView.uClip.value : Infinity;
   crowd.view(camera);
   ui.update();
   // (a machine that can't keep up loses the glow and the soft focus as a lamp is turned down: gone in one frame, the picture blinked)
@@ -2187,9 +2216,9 @@ if (recording) {
      *  the crowd's copy of them) */
     everybody: () => {
       const out: { name: string; as: string; x: number; y: number; z: number; way: number; see: number; in: boolean }[] = [], h = new THREE.Vector3(), q = { x: 0, y: 0, r: 0 };
-      const add = (name: string, as: string, way: number, see: number) => { if (see <= 0) return; const { x, y, z } = h; out.push({ name, as, x, y, z, way, see, in: onScreen(h, q) && Math.abs(q.x - innerWidth / 2) < innerWidth / 2 + q.r && Math.abs(q.y - innerHeight / 2) < innerHeight / 2 + q.r }); };
-      crowd.people.forEach((p, i) => { crowd.headPos(i, h); add(p.name, 'actor', crowd.headWay(i).way, crowd.visible(i)); });
-      audience.places.forEach((p, i) => { audience.headAt(i, h); h.y += roomY; add(audience.names[i], 'crowd', p.facing + audience.headDrawn(i), audience.visible(i, clock)); });
+      const add = (name: string, as: string, way: number, see: number, within: number) => { const { x, y, z } = h; if (see <= 0 || Math.hypot(x, z) > within) return; out.push({ name, as, x, y, z, way, see, in: onScreen(h, q) && Math.abs(q.x - innerWidth / 2) < innerWidth / 2 + q.r && Math.abs(q.y - innerHeight / 2) < innerHeight / 2 + q.r }); };
+      crowd.people.forEach((p, i) => { crowd.headPos(i, h); add(p.name, 'actor', crowd.headWay(i).way, crowd.visible(i), crowd.within); });
+      audience.places.forEach((p, i) => { audience.headAt(i, h); h.y += roomY; add(audience.names[i], 'crowd', p.facing + audience.headDrawn(i), audience.visible(i, clock), building ? hallView.uClip.value : Infinity); });
       return out;
     },
     /** whose voice is heard now, in which comment, whose mouth is saying it (nobody's, if they aren't there), and how much of the line is left (s) */

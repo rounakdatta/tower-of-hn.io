@@ -716,6 +716,9 @@ export class Crowd {
     this.flush();
   }
 
+  /** nobody further out than this is drawn (m from the middle): a building's walls, drawing back or closing in (the audience
+   *  is cut off there as the boards are) */
+  within = Infinity;
   /** Once a frame, after the camera has moved: who is in view, and who is close enough to be drawn in full. Nobody nearer
    *  the camera than `clear` is drawn, but for `but`: whose picture it is. (Leaning back, or pushed back by someone
    *  squeezing past, they could be left out of it themselves.) */
@@ -726,7 +729,7 @@ export class Crowd {
     this.people.forEach((p, i) => {
       if (!this.visible(i)) return;
       const at = this.ball.center.set(p.pose.pos.x + (p.shove?.x ?? 0), y + p.pose.pos.y, p.pose.pos.z + (p.shove?.z ?? 0));
-      if (!this.frustum.intersectsSphere(this.ball) || (i !== but && Math.hypot(at.x - c.x, at.z - c.z) < clear)) return;
+      if (!this.frustum.intersectsSphere(this.ball) || Math.hypot(at.x, at.z) > this.within || (i !== but && Math.hypot(at.x - c.x, at.z - c.z) < clear)) return;
       const l = at.distanceToSquared(c) < NEAR * NEAR ? 0 : 1;
       this.lods[l].pid.array[counts[l]++] = i;
     });

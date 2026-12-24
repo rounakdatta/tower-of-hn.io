@@ -262,8 +262,8 @@ export class HallView {
     if (dur <= 0 || this.R <= TOWER_R + 0.01) { this.uClip.value = this.R + 0.6; this.reveal = null; this.uEdge.value = 0; this.place(this.R); return; }
     this.reveal = { from: TOWER_R, to: this.R + 0.6, at: now, dur };
   }
-  /** ...and close in again (flying out): the hall is the tower's room again by the time we reach the glass */
-  close(now: number, dur = 0.9) { this.reveal = { from: this.uClip.value, to: TOWER_R, at: now, dur }; }
+  /** ...and close in again as you fly out: the hall is the tower's room again as you reach its glass */
+  close(now: number, dur: number) { this.reveal = { from: this.uClip.value, to: TOWER_R, at: now, dur }; }
   /** where the walls are, before they draw back (flying in: the tower's room) */
   shut() { this.reveal = null; this.uClip.value = TOWER_R; this.uEdge.value = 0; this.place(TOWER_R); }
   get opening() { return this.reveal !== null; }
