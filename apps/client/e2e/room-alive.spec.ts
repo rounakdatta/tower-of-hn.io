@@ -1444,6 +1444,13 @@ test('a link someone brings up floats over their hair, not across a face, howeve
   }, top);
   await head(1); expect(await pressed(), 'no room for it').toEqual({ on: true, seen: false, there: true, hit: false });
   await head(0); expect(await pressed(), 'there to be pressed').toEqual({ on: true, seen: true, there: true, hit: true });
+  // (back in the audience since, and somebody new in their place: it isn't the newcomer's)
+  const moved = await page.evaluate(() => {
+    const t = (window as unknown as { __tohn: T }).__tohn, people = (t.crowd as any).people, i = t.speaking().i, them = people[i];
+    const at = () => { t.frame(0.0001, false); const b = document.getElementById('placard')!.getBoundingClientRect(); return [b.left, b.top]; }, far = (a: number[], b: number[]) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+    const was = at(); people[i] = { ...them, name: 'somebody new' }; const then = at(); people[i] = them; return { new: far(then, was), back: far(at(), was) };
+  });
+  expect(moved.new, 'px from the newcomer').toBeGreaterThan(40); expect(moved.back).toBeLessThan(4);
   await call(page, 'standUp');
   expect(await pressed(), 'nobody showing it').toMatchObject({ on: false, seen: false, hit: false });
 });

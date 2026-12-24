@@ -520,10 +520,11 @@ export class Director {
 
   /** Where a link is shown, asked as it's drawn: over whoever is saying it, or is still on their way here to say it (it hung
    *  over the middle of the table, across somebody else's face, for as long as the words lasted); over the table if they
-   *  aren't coming (a full room; talking at another one) */
+   *  aren't coming (a full room; talking at another one), or have gone since and somebody new has their place in the crowd */
   private over(s: Scheduled, spot: TableSpot) {
-    const i = s.who >= 0 ? s.who : this.room?.who(s.turn.by) ?? -1;
-    return s.who >= 0 || (i >= 0 && this.room!.bound(i) === spot) ? this.crowd.headPos(i, this.tmp) : this.tmp.set(spot.pos.x, this.roomY + 1.1, spot.pos.z);
+    const i = s.who >= 0 ? s.who : this.room?.who(s.turn.by) ?? -1, name = this.crowd.people[i]?.name;
+    return (s.who >= 0 && (name === s.clip.who || name === s.turn.by)) || (s.who < 0 && i >= 0 && this.room!.bound(i) === spot)
+      ? this.crowd.headPos(i, this.tmp) : this.tmp.set(spot.pos.x, this.roomY + 1.1, spot.pos.z);
   }
 
   private onClip(s: Scheduled, now: number) {
