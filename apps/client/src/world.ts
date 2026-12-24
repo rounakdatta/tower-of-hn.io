@@ -30,11 +30,13 @@ export const rand = (seed: THREE.Node<'float'>) => hash(seed.add(65536));
 /** One (0..1) for each cell of a grid, up to 512 cells either way from the middle, and no two cells the same: with a dot
  *  product for a seed, cut to a whole number, cells along a line had one between them, and the stars stood in rows. */
 export const randCell = (cell: THREE.Node<'vec3'>) => { const c = uvec3(cell.add(1024)); return hash(c.x.add(c.y.mul(2048)).add(c.z.mul(4194304))); };
-/** The stars in a direction from the eye, each twinkling in its own time: the same ones over the tower, through the windows and
+/** The stars in a direction from the eye: round and soft, most of them faint and a few bright, each twinkling in its own time (a
+ *  cell filled to its edges was a speck of two or three odd pixels). The same ones over the tower, through the windows and
  *  through a skylight. */
 export const stars = (d: THREE.Node<'vec3'>) => {
-  const r = randCell(tfloor(d.mul(420)));
-  return step(0.9975, r).mul(sin(uTime.mul(1.3).add(r.mul(3e4))).mul(0.4).add(0.6)).mul(0.9);
+  const p = d.mul(340), cell = tfloor(p), r = randCell(cell), own = hash(r.mul(1e6));
+  return step(0.993, r).mul(smoothstep(0.5, 0.1, length(p.sub(cell).sub(0.5)))).mul(mix(0.35, 1.3, own.mul(own)))
+    .mul(sin(uTime.mul(1.3).add(r.mul(3e4))).mul(0.3).add(0.7));
 };
 
 export function buildSky(scene: THREE.Scene) {

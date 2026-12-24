@@ -63,20 +63,23 @@ test('in the hall: it snows outside and not in, the skylight shows the night\'s 
   expect(snow.outside, 'snow through the windows').toBeGreaterThan(100);
   expect(snow.inside, 'snow in the room').toEqual(snow.inside.map(() => 0));
 
-  // the skylight, from above the lamps: points of light strewn about, as in the night over the tower (they were painted on the
-  // glass as big as a hand; and in the sky itself they stood in rows)
+  // the skylight, from above the lamps: points of light strewn about, as in the night over the tower, each brightest in its middle
+  // (they were painted on the glass as big as a hand; and in the sky itself they stood in rows, specks of two or three odd pixels)
   const sky = await page.evaluate(async (height) => {
     const w = window as unknown as { __tohn: T; __shot: (dt?: number) => Promise<ImageData> }; w.__tohn.snow(false); w.__tohn.lens(0, height - 1.5, 0, 0.02, height, 0, 50); w.__tohn.frame(1 / 30, false);
-    const { data: d, width: W, height: H } = await w.__shot(), on = new Uint8Array(W * H), stars: { x: number; y: number; size: number }[] = []; w.__tohn.snow(true);
-    for (let i = 0; i < on.length; i++) on[i] = d[i * 4] + d[i * 4 + 1] + d[i * 4 + 2] > 330 ? 1 : 0;
-    for (let i = 0; i < on.length; i++) if (on[i]) { let x0 = W, x1 = 0, y0 = H, y1 = 0; const q = [i]; on[i] = 0; while (q.length) { const p = q.pop()!, x = p % W, y = (p / W) | 0; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); for (const o of [p - 1, p + 1, p - W, p + W]) if (on[o]) { on[o] = 0; q.push(o); } } stars.push({ x: (x0 + x1) / 2, y: (y0 + y1) / 2, size: Math.max(x1 - x0, y1 - y0) + 1 }); }
-    // (in rows: the same step from one star to another, over and over, in the grid the sky is made in: 420 to a radian)
-    const f = H / 2 / Math.tan((25 * Math.PI) / 180), at = stars.map((s) => { const x = s.x - W / 2, z = s.y - H / 2, k = 420 / Math.hypot(x, z, f); return [x * k, z * k]; }), steps = new Map<string, number>();
+    const { data: d, width: W, height: H } = await w.__shot(), on = new Uint8Array(W * H), stars: { x: number; y: number; size: number; soft: boolean }[] = []; w.__tohn.snow(true);
+    const bright = (i: number) => d[i * 4] + d[i * 4 + 1] + d[i * 4 + 2];
+    for (let i = 0; i < on.length; i++) on[i] = bright(i) > 330 ? 1 : 0;
+    for (let i = 0; i < on.length; i++) if (on[i]) { let x0 = W, x1 = 0, y0 = H, y1 = 0, lo = 765, hi = 0; const q = [i]; on[i] = 0; while (q.length) { const p = q.pop()!, x = p % W, y = (p / W) | 0; lo = Math.min(lo, bright(p)); hi = Math.max(hi, bright(p)); x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); for (const o of [p - 1, p + 1, p - W, p + W]) if (on[o]) { on[o] = 0; q.push(o); } } stars.push({ x: (x0 + x1) / 2, y: (y0 + y1) / 2, size: Math.max(x1 - x0, y1 - y0) + 1, soft: hi - lo > 60 }); }
+    // (in rows: the same step from one star to another, over and over, in the grid the sky is made in: 340 to a radian)
+    const f = H / 2 / Math.tan((25 * Math.PI) / 180), at = stars.map((s) => { const x = s.x - W / 2, z = s.y - H / 2, k = 340 / Math.hypot(x, z, f); return [x * k, z * k]; }), steps = new Map<string, number>();
     for (const [i, a] of at.entries()) for (const [j, b] of at.entries()) if (i !== j && b[0] >= a[0] && Math.hypot(b[0] - a[0], b[1] - a[1]) < 40) { const k = `${Math.round(b[0] - a[0])},${Math.round(b[1] - a[1])}`; steps.set(k, (steps.get(k) ?? 0) + 1); }
-    return { n: stars.length, biggest: Math.max(...stars.map((s) => s.size)), inStep: Math.max(0, ...steps.values()) };
+    const wide = stars.filter((s) => s.size > 1);
+    return { n: stars.length, biggest: Math.max(...stars.map((s) => s.size)), inStep: Math.max(0, ...steps.values()), wide: wide.length, soft: wide.filter((s) => s.soft).length };
   }, height);
   expect(sky.n, 'stars in the skylight').toBeGreaterThan(60);
   expect(sky.biggest, 'the biggest of them, px across').toBeLessThan(12);
+  expect(sky.wide, 'stars wider than a pixel').toBeGreaterThan(50); expect(sky.soft / sky.wide, 'of those, how many are brightest in the middle').toBeGreaterThan(0.8);
   expect(sky.inStep / sky.n, 'how many of them have another just as far off, the same way (a hundredth, strewn at random; an eighth, in rows)').toBeLessThan(0.05);
 
   // everyone here with white hair, at their own table, under its lamp: it's still hair (it was one flat white shape, with a glow)
