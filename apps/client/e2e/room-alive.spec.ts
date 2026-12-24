@@ -1151,7 +1151,7 @@ test('...and half way there\'s half of them to see', async ({ page }) => {
   const seen = await page.evaluate(async () => {
     const t = (window as unknown as { __tohn: T }).__tohn, c = t.crowd as any, canvas = document.querySelector('canvas')!, W = 480, H = Math.round((W * canvas.height) / canvas.width);
     const small = new OffscreenCanvas(W, H).getContext('2d', { willReadFrequently: true })!, step = async (n: number) => { for (let i = 0; i < n; i++) { t.frame(1 / 30, false); if (i % 10 === 9) await new Promise((r) => setTimeout(r, 4)); } };
-    const shot = () => new Promise<Uint8ClampedArray>((r) => requestAnimationFrame(() => { t.frame(1 / 30, true); small.drawImage(canvas, 0, 0, W, H); r(small.getImageData(0, 0, W, H).data); }));
+    const shot = (dt = 1 / 30) => new Promise<Uint8ClampedArray>((r) => requestAnimationFrame(() => { t.frame(dt, true); small.drawImage(canvas, 0, 0, W, H); r(small.getImageData(0, 0, W, H).data); }));
     // (up from a table where somebody who came over has the word, on their feet: you face them, and see them go back)
     let i = -1;
     for (let k = 0; k < t.tables().length && i < 0; k++) {
@@ -1163,17 +1163,22 @@ test('...and half way there\'s half of them to see', async ({ page }) => {
     for (let n = 0; n < 40 * 30 && !c.people[i].hidden; n++) await step(1);
     const at = c.people[i].pose.pos, head = t.project(at.x, 1.75, at.z), feet = t.project(at.x, 0.4, at.z), k = W / innerWidth, r = (feet.y - head.y) * 0.22;
     const x0 = Math.max(0, Math.round((head.x - r) * k)), x1 = Math.min(W, Math.round((head.x + r) * k)), y0 = Math.max(0, Math.round((head.y - r) * k)), y1 = Math.min(H, Math.round(feet.y * k));
-    const shots: { see: number; d: Uint8ClampedArray }[] = [];
-    while (c.visible(i) && shots.length < 20) { const d = await shot(); shots.push({ see: c.visible(i), d }); }
-    await step(6); const gone = await shot();
-    // how unlike the empty floor it is, where they stood
-    return shots.map(({ see, d }) => { let sum = 0; for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) for (let n = 0; n < 3; n++) sum += Math.abs(d[(y * W + x) * 4 + n] - gone[(y * W + x) * 4 + n]); return { see, of: sum / ((x1 - x0) * (y1 - y0) * 3) }; });
+    // how unlike that same moment without them each picture is, where they stand (the rest of the room is in both, and doesn't count)
+    const seen: { see: number; of: number }[] = [], visible = c.visible;
+    while (c.visible(i) && seen.length < 20) {
+      const d = await shot(), see = c.visible(i);
+      c.visible = (k: number) => (k === i ? 0 : visible.call(c, k)); const bare = await shot(0); c.visible = visible;
+      let sum = 0;
+      for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) for (let n = 0; n < 3; n++) sum += Math.abs(d[(y * W + x) * 4 + n] - bare[(y * W + x) * 4 + n]);
+      seen.push({ see, of: sum / ((x1 - x0) * (y1 - y0) * 3) });
+    }
+    return seen;
   });
   expect(seen, 'somebody who came over').not.toBeNull();
   const [first] = seen!, half = seen!.filter((s) => s.see > 0.3 && s.see < 0.7);
   expect(first.of, 'they were there').toBeGreaterThan(6);
   expect(half.length, 'pictures of them half gone').toBeGreaterThan(2);
-  for (const s of seen!) expect(Math.abs(s.of / first.of - s.see / first.see), `${s.see.toFixed(2)} of them: ${(s.of / first.of).toFixed(2)} of the picture`).toBeLessThan(0.2);
+  for (const s of seen!) expect(Math.abs(s.of / first.of - s.see / first.see), `${s.see.toFixed(2)} of them: ${(s.of / first.of).toFixed(2)} of the picture`).toBeLessThan(0.06);
 });
 
 test('a table pressed on the map is where you go, though you\'re still getting up from another, or on your way over to one', async ({ page }) => {
