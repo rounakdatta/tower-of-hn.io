@@ -218,6 +218,36 @@ test('a phone\'s map opens big: its names clear of each other and of the key, al
   expect(bar.y, 'below the clock').toBeGreaterThanOrEqual(47); expect(bar.y + bar.height, 'on the black').toBeLessThanOrEqual(lid.height);
 });
 
+test('a floor nobody has commented on yet says so, and has a way on: the next floor with people on it, or whoever has just been the first', async ({ page }) => {
+  // (it said new comments walk in by the lift, and nobody ever did)
+  const BASE = '/fx/onepassword/live/', EMPTY = 4242, get = async (p: string) => (await page.request.get(BASE + p)).json();
+  const head = await get('head.json'), full: number = head.tower[0], there = await get(`f/${full}/${head.floors[full]}.json`);
+  const one = (there.tables as { turns: { id: number; by: string; v?: unknown; replyTo?: number }[] }[]).flatMap((t) => t.turns).find((u) => u.v)!, first = { ...one, depth: 0, at: 60, replyTo: undefined };
+  let came = false;
+  await page.route((u) => u.pathname.startsWith(BASE) && /head\.json$|\/f\/4242\/|\/e\//.test(u.pathname), (r) => {
+    const at = new URL(r.request().url()).pathname, n = came ? 1 : 0, rev = 1 + n;
+    if (at.endsWith('head.json')) return r.fulfill({ json: { ...head, epoch: rev, tower: [EMPTY, full], floors: { ...head.floors, [EMPTY]: rev }, stories: { ...head.stories, [EMPTY]: ['Only just gone up', 1, n, 'fixture', 'https://example.com/'] }, people: { [full]: 356, [EMPTY]: n } } });
+    if (at.includes('/e/')) return r.fulfill({ status: 404, body: '' });
+    return r.fulfill({ json: { rev, epoch: rev, story: { ...there.story, id: EMPTY, title: 'Only just gone up', score: 1, comments: n }, tables: came ? [{ root: first.id, seated: [first.by], standing: [], turns: [first] }] : [] } });
+  });
+  const on = page.locator('#sitdown'), title = page.locator('#floorbar'), mode = (m: string) => until(page, m, (t, m) => t.mode() === m, m);
+  await page.goto(`/?record&manual&webgl&data=${BASE}&play=${PLAY}&narrate`);
+  await page.waitForFunction(() => (window as unknown as W).__ready === true); await step(page, 60);
+  await expect(page.locator('#fmeta')).toHaveText('No comments yet · 1 point · example.com');
+  await expect(page.getByRole('button', { name: 'Look in on floor 1: Only just gone up' })).toBeVisible();
+  const arrive = async () => {
+    await call(page, 'enter', 0); await mode('floor'); await step(page, 30); await expect(on, 'on the way in there\'s nothing to press yet').toBeHidden();
+    await step(page, 150); await expect(page.locator('#hint')).toHaveText('Nobody has commented here yet'); await expect(on).toHaveText('On to floor 2 · 356 people');
+  };
+  await arrive();
+  await on.click(); await expect(title, 'on to the next').toContainText(there.story.title); await step(page, 200); await expect(on).not.toContainText('On to floor');
+  await call(page, 'leave'); await mode('tower'); await step(page, 60);
+  await arrive(); came = true;
+  await expect.poll(async () => { await step(page, 2); return on.textContent(); }, { timeout: 15_000 }).toBe(`${first.by} just commented: listen in`);
+  await expect(page.locator('#hint')).toHaveText('');
+  await on.click(); await until(page, 'the first to comment, heard', (t, by) => t.floorSpeaking()?.by === by, first.by);
+});
+
 test('the keyboard finds everything on the screen that can be pressed, and nothing that isn\'t there', async ({ page }) => {
   // (what was only see-through still took the focus, and was read out: five controls nobody sees before the door itself)
   /** each stop of the Tab key, from the top of the page */

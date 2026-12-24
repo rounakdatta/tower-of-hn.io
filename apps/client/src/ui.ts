@@ -1,6 +1,6 @@
 // The overlay: a thin DOM layer over the scene. Quiet by default; cinematic at a table.
 import * as THREE from 'three/webgpu';
-import { dedent, domainOf, esc } from './util.ts';
+import { count, dedent, domainOf, esc } from './util.ts';
 import { lookOf } from './people.ts';
 import type { TableSpot } from './interior.ts';
 import type { Line } from './performer.ts';
@@ -95,7 +95,7 @@ export class UI {
     if (!d) { el.classList.remove('show'); return; }
     const dom = domainOf(d.url);
     el.innerHTML = `<div class="rank">${d.rank}</div><div class="body"><div class="t">${esc(d.title)}</div>`
-      + `<div class="m">${dom ? esc(dom) + ' · ' : ''}${d.score} points · ${d.comments} comments${d.act ? ` · <b>${d.act} new in 15 min</b>` : ''}</div></div>`;
+      + `<div class="m">${dom ? esc(dom) + ' · ' : ''}${count(d.score, 'point')} · ${count(d.comments, 'comment')}${d.act ? ` · <b>${d.act} new in 15 min</b>` : ''}</div></div>`;
     el.style.transform = `translate(${Math.min(x + 18, innerWidth - 380)}px, ${Math.max(12, y - 24)}px)`;
     el.classList.add('show');
   }
@@ -109,12 +109,16 @@ export class UI {
     $('fname').textContent = f.title;
     $('fname').title = f.title;
     // the crowd first (how many different people are in there), then the rest
-    const crowd = f.people ? `<span class="crowd"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="5.5" cy="5" r="2.4"/><circle cx="11" cy="5.6" r="2"/><path d="M1 13.5c.3-2.9 2.2-4.4 4.5-4.4s4.2 1.5 4.5 4.4zM10.3 13.5c-.1-1.6-.7-2.9-1.6-3.7.6-.4 1.4-.6 2.3-.6 2 0 3.5 1.3 3.8 4.3z"/></svg>${f.people} ${f.people === 1 ? 'person' : 'people'}</span> · ` : '';
+    const crowd = f.people ? `<span class="crowd"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="5.5" cy="5" r="2.4"/><circle cx="11" cy="5.6" r="2"/><path d="M1 13.5c.3-2.9 2.2-4.4 4.5-4.4s4.2 1.5 4.5 4.4zM10.3 13.5c-.1-1.6-.7-2.9-1.6-3.7.6-.4 1.4-.6 2.3-.6 2 0 3.5 1.3 3.8 4.3z"/></svg>${count(f.people, 'person', 'people')}</span> · ` : '';
     // a row going on in there says so (the same red as everywhere else)
     const row = (f.heat ?? 0) >= 0.4 ? `<span class="hot" style="color:${MOOD.heated.color}">● heated</span> · ` : '';
-    $('fmeta').innerHTML = `${row}${crowd}${f.comments} comments${f.act ? ` · <b>${f.act} new</b>` : ''} · ${f.score} points${dom ? ' · ' + esc(dom) : ''}`;
-    $('fmeta').title = `${f.people ?? '?'} people · ${f.comments} comments (${f.act} in the last 15 minutes) · ${f.score} points${dom ? ' · ' + dom : ''}`;
-    $('fgo').setAttribute('aria-label', `Listen in on floor ${f.rank}: ${f.title}`);
+    const said = f.comments ? count(f.comments, 'comment') : 'No comments yet', points = count(f.score, 'point');
+    $('fmeta').innerHTML = `${row}${crowd}${said}${f.act ? ` · <b>${f.act} new</b>` : ''} · ${points}${dom ? ' · ' + esc(dom) : ''}`;
+    $('fmeta').title = `${f.people ? `${count(f.people, 'person', 'people')} · ` : ''}${said}${f.act ? ` (${f.act} in the last 15 minutes)` : ''} · ${points}${dom ? ' · ' + dom : ''}`;
+    // (nobody there to listen to yet)
+    const go = f.people === 0 ? 'Look in' : 'Listen in';
+    $('fgo').firstChild!.textContent = `${go} `;
+    $('fgo').setAttribute('aria-label', `${go} on floor ${f.rank}: ${f.title}`);
     if (onGo) el.onclick = (e) => { e.stopPropagation(); onGo(); };
     el.classList.toggle('show', show);
   }
@@ -364,8 +368,8 @@ export class UI {
       if (so && !said && this.frameNo % 4 === 0 && slot.counts !== `${so.turns}|${people}`) {
         slot.counts = `${so.turns}|${people}`;
         const [c, p, plus] = slot.nodes ??= [slot.el.querySelector('.count'), slot.el.querySelector('.ppl'), slot.el.querySelector('.plus')];
-        if (c) c.textContent = `${so.turns.toLocaleString('en-US')} comment${so.turns === 1 ? '' : 's'}`;
-        if (p) p.textContent = `${people.toLocaleString('en-US')} ${people === 1 ? 'person' : 'people'}`;
+        if (c) c.textContent = count(so.turns, 'comment');
+        if (p) p.textContent = count(people, 'person', 'people');
         if (plus) plus.textContent = `+${people - 1}`;
       }
       return;
@@ -380,8 +384,8 @@ export class UI {
       const row = rowOf(t.turns);
       const meta = said
         ? `<em class="${this.met.has(said.turn.by) ? 'met' : ''}">${esc(said.turn.by)}</em>${word ? ` · <span style="color:${MOOD[now].color}">${esc(word)}</span>` : ' is speaking'}`
-        : so ? `<span class="count">${so.turns.toLocaleString('en-US')} comment${so.turns === 1 ? '' : 's'}</span> · <span class="ppl">${people.toLocaleString('en-US')} ${people === 1 ? 'person' : 'people'}</span>`
-        : `${row && (mood === 'heated' || mood === 'tense') ? `${esc(row[0])} ⇄ ${esc(row[1])}` : `${people} ${people === 1 ? 'person' : 'people'}`}${mood !== 'calm' ? ` · <em style="color:${MOOD[mood].color}">${MOOD[mood].word}</em>` : ''}`;
+        : so ? `<span class="count">${count(so.turns, 'comment')}</span> · <span class="ppl">${count(people, 'person', 'people')}</span>`
+        : `${row && (mood === 'heated' || mood === 'tense') ? `${esc(row[0])} ⇄ ${esc(row[1])}` : count(people, 'person', 'people')}${mood !== 'calm' ? ` · <em style="color:${MOOD[mood].color}">${MOOD[mood].word}</em>` : ''}`;
       html = `${kick ? `<i class="kick">${kick}</i>` : ''}<b class="gist"><i class="dot" style="color:${MOOD[now].color}"></i><span>${gist ? `“${esc(gist)}”` : `${esc(t.turns[0]?.by ?? '')}${people > 1 ? ` <em class="plus">+${people - 1}</em>` : ''}`}</span></b><span class="meta">${meta}</span>`;
     }
     slot.el.innerHTML = html;

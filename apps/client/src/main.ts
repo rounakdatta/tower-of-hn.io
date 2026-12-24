@@ -34,7 +34,7 @@ import { FloorVoice } from './floorvoice.ts';
 import { HallSound } from './hallsound.ts';
 import { floorModel, type FloorModel } from './floorline.ts';
 import { tOf, uOf, latest, seatFrom, tableAt, countUpTo, saidBy, saidAfter } from './floortime.ts';
-import { esc, hash32 } from './util.ts';
+import { count, esc, hash32 } from './util.ts';
 import { sayer, type Face } from './caption.ts';
 import { Rig } from './rig.ts';
 import { UI } from './ui.ts';
@@ -411,7 +411,7 @@ function startFollow() {
   follow = true; followSpot = null; followWho = -1;
   if (walk.enabled) { rig.pos.copy(camera.position); rig.target.copy(walk.look); rig.matchLens(); walk.disable(); }
   rig.fovTarget = 50;
-  if (!followHinted) { followHinted = true; ui.hint(`Following the conversation · ${touch ? 'tap' : 'click'} a table to go there`); after(7, () => { if (follow) ui.hint(''); }); }
+  if (!followHinted) { followHinted = true; const line = `Following the conversation · ${touch ? 'tap' : 'click'} a table to go there`; ui.hint(line); after(7, () => unsay(line)); }
 }
 function stopFollow() {
   if (!follow) return;
@@ -832,7 +832,7 @@ walk.led = () => follow && mode === 'floor' && !scrubber.scrubbing;
 walk.onTake = stopFollow;
 walk.cuts = reducedMotion;
 walk.onMove = () => {
-  if (walkHint) { walkHint = false; localStorage.setItem('tohn-walk', '1'); if (!walk.locked) ui.hint(''); tapHint = false; }
+  if (walkHint) { walkHint = false; localStorage.setItem('tohn-walk', '1'); unsay(HINT_DESK, HINT_TOUCH); }
   if (touch && !localStorage.getItem('tohn-stick')) { localStorage.setItem('tohn-stick', '1'); walk.ghost(false); }
 };
 walk.onUse = () => { const t = beside(); if (t) sit(t, true); };
@@ -844,8 +844,8 @@ walk.onLock = (locked) => {
   if (locked) ui.profile(null);                          // back to the room: a card left open would sit under the dot
   if (mode !== 'floor') return;
   // captured: the keys, briefly (the label under the dot carries the rest); let go: nothing (they know now)
-  ui.hint(locked ? 'WASD walk · E sit · Esc frees the mouse' : '');
-  if (locked) { const at = clock; after(6, () => { if (walk.locked && clock - at >= 5.9) ui.hint(''); }); }
+  ui.hint(locked ? HINT_KEYS : '');
+  if (locked) after(6, () => unsay(HINT_KEYS));
   if (!locked) ui.aim('');
 };
 // ---------------------------------------------------------------- replying, by voice (reply.ts, loaded the first time)
@@ -962,7 +962,9 @@ function walkToTable(s: TableSpot) {
 const STROLL = 8;
 const HINT_TOUCH = 'Tap a table to go there';
 const HINT_DESK = 'Click a table to go there · click the floor to look around';
-let tapHint = false;
+const HINT_KEYS = 'WASD walk · E sit · Esc frees the mouse';
+/** A line comes down by itself, or once it's been done: that line only. (One floor's timer wiped what the next one had to say) */
+const unsay = (...lines: string[]) => { if (lines.includes($id('hint').textContent!)) ui.hint(''); };
 const HOME = { pos: new THREE.Vector3(96, 58, 128), target: new THREE.Vector3(0, TOWER_TOP * 0.5, 0) };
 camera.position.copy(HOME.pos); camera.lookAt(HOME.target);
 
@@ -991,10 +993,10 @@ sync.onHead = (h: Head, prev) => {
   else if (r < 0 && cam.rank >= 0 && h.tower[cam.rank] !== undefined) focusSid = h.tower[cam.rank];
   if (cam.enabled) showFocus();
   const act = Object.values(h.act).reduce((a, b) => a + b, 0);
-  ui.live(`${innerWidth < 380 ? '' : 'live · '}${act} new comments in 15 min`);   // a small phone: the green dot says live
+  ui.live(`${innerWidth < 380 ? '' : 'live · '}${count(act, 'new comment')} in 15 min`);   // a small phone: the green dot says live
   const talking = h.tower.reduce((n, id) => n + (h.stories[id]?.[2] ?? 0), 0);
   const st = document.getElementById('stats');
-  if (st) st.textContent = `${h.tower.length} floors · ${talking.toLocaleString()} comments · ${act} landed in the last 15 minutes`;
+  if (st) st.textContent = `${h.tower.length} floors · ${count(talking, 'comment')} · ${act} landed in the last 15 minutes`;
   // a floor where voices are raised says so from the street, once (not the one in focus: its card already does)
   for (const [k, id] of h.tower.entries()) {
     if ((h.heat?.[id] ?? 0) < 0.4 || rowSeen.has(id)) continue;
@@ -1253,8 +1255,7 @@ async function enterFloor(sid: number, push = false, listen = false) {
       if (building) { overview(); follow = true; followSpot = null; }
       else walk.begin(stand, Math.atan2(-stand.x, -stand.z));     // facing into the room
       // (CROWD_V2) the honest count: everyone who commented, the people the hall holds
-      ui.card(v2 ? `Floor ${rank + 1} · ${floor.story.comments.toLocaleString('en-US')} comments${stage.people > 1 ? ` · ${stage.people.toLocaleString('en-US')} people` : ''}`
-        : `Floor ${rank + 1} · ${floor.story.comments} comments`, floor.story.title);
+      ui.card(`Floor ${rank + 1} · ${floor.story.comments ? count(floor.story.comments, 'comment') : 'no comments yet'}${v2 && stage.people > 1 ? ` · ${count(stage.people, 'person', 'people')}` : ''}`, floor.story.title);
       ui.tableLabels(spots, roomY, walkToTable, bestSpot(false));
       ui.showLabels(true); map.show(true);
       chose = ui.chosen = false;
@@ -1268,12 +1269,12 @@ async function enterFloor(sid: number, push = false, listen = false) {
         if (!recording || params.has('narrate')) floorVoice.start(floor, floorMode.clock, spots, Math.max(0, latest(floorMode.clock, floorMode.t)));
       }
       const empty = !spots.some((x) => !x.bar), remarks = spots.some((x) => x.bar);
-      // nobody here yet (a story that's just gone up): say so, and lean back moves on down the tower. Otherwise, the
+      // nobody here yet (a story that's just gone up): say so, with the way on (wayOn); lean back takes it by itself. Otherwise, the
       // first time only: on a phone the ghost stick teaches walking and, a few seconds in, one line says how to go
       // somewhere; at a desk, one line, until the first walk or click
-      if (empty) ui.hint(remarks ? 'Only one-liners so far: they’re at the bar' : 'Nobody’s talking on this floor yet: new comments walk in by the lift');
+      if (empty) ui.hint(remarks ? 'Only one-liners so far: they’re at the bar' : 'Nobody has commented here yet');
       else if (walkHint && !touch) ui.hint(HINT_DESK);
-      else if (walkHint && touch) after(4, () => { if (mode === 'floor' && walkHint) { tapHint = true; ui.hint(HINT_TOUCH); after(8, () => { if (tapHint) { tapHint = false; ui.hint(''); } }); } });
+      else if (walkHint && touch) after(4, () => { if (nth === entering && mode === 'floor' && walkHint) { ui.hint(HINT_TOUCH); after(8, () => unsay(HINT_TOUCH)); } });
       else ui.hint('');
       if (empty && leanBack) after(3, () => { if (mode === 'floor' && leanBack && sync.head) { const o = sync.head.tower; enterFloor(o[(o.indexOf(activeStory) + 1) % Math.min(o.length, 10)], true); } });
       if (touch && !localStorage.getItem('tohn-stick')) walk.ghost(true);
@@ -1290,6 +1291,7 @@ async function enterFloor(sid: number, push = false, listen = false) {
     // and the tables play them); comments, people and tables that arrive meanwhile join the building the next time
     // you come in (the clock and the plan are made once per visit: never under your feet)
     if (building) { floorVoices(f); return; }
+    if (!spots.length && f.tables.length && mode === 'floor') ui.hint('');   // (nobody was here, and now somebody is: wayOn says who)
     // the room keeps up with the floor (new turns, audio that just landed): a table you sit at next starts current
     for (const sp of spots) {
       if (sp.bar && sp.index < 0) continue;
@@ -1654,8 +1656,19 @@ function canReply(name: string) { return replyOn() && spots.some((s) => !s.bar &
 function nameAt(a: ReturnType<typeof aimAt>) { return a.kind === 'person' ? a.name : null; }
 /** (led, the camera is with whoever is speaking, not with whoever began the table: naming them would puzzle) */
 function offerSeat(t: TableSpot | null) {
-  seatOffered = !!t;
-  ui.sitDown(t ? { label: highTable(t) ? `Join ${t.table.turns[0]?.by}` : walk.enabled ? `Sit down with ${t.table.turns[0]?.by}` : 'Sit down here', go: () => sit(t, true), key: !touch } : null);
+  const on = t || spots.length || !walk.enabled ? null : wayOn();
+  seatOffered = !!(t || on);
+  ui.sitDown(t ? { label: highTable(t) ? `Join ${t.table.turns[0]?.by}` : walk.enabled ? `Sit down with ${t.table.turns[0]?.by}` : 'Sit down here', go: () => sit(t, true), key: !touch } : on);
+}
+/** On a floor nobody had commented on when you came: in to the first who has, once they can be heard; till then, on to the next
+ *  floor down with people on it. (It used to say new comments walk in by the lift. Nobody did: a floor with no tables has none
+ *  to add them to.) */
+function wayOn() {
+  const first = activeFloor?.tables.flatMap((t) => t.turns).find((u) => u.v), h = sync.head;
+  if (first) return { label: `${first.by} just commented: listen in`, go: () => { void enterFloor(activeStory); } };
+  if (!h) return null;
+  const { tower: ids, people = {} } = h, here = ids.indexOf(activeStory), k = ids.map((_, n) => (here + 1 + n) % ids.length).find((n) => people[ids[n]]);
+  return k === undefined ? null : { label: `On to floor ${k + 1} · ${count(people[ids[k]], 'person', 'people')}`, go: () => { void enterFloor(ids[k]); } };
 }
 let seatOffered = false;
 /** the table you're standing beside (close enough to sit), if any */
@@ -1668,7 +1681,7 @@ function nearTable() {
 function beside() { return walk.enabled ? nearTable() : follow && !rig.busy(clock) ? followSpot : null; }
 walk.onTap = (x, y) => {
   const a = aimAt(x, y);
-  if (a.kind !== 'person') { chose = ui.chosen = true; if (tapHint) { tapHint = false; ui.hint(''); } }
+  if (a.kind !== 'person') { chose = ui.chosen = true; unsay(HINT_TOUCH); }
   if (a.kind === 'person') { walk.release(); showProfile(a.name); return; }
   if (a.kind === 'table') {
     if (beside() === a.spot) sit(a.spot, true);                                 // already beside it: sit down
