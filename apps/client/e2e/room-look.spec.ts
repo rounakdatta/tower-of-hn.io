@@ -1,7 +1,7 @@
 // What it looks like, measured on the picture itself: the city lit all the way round, a night sky over the hall that is the
 // night's, no snow indoors, white hair that's still hair under its lamp, and words you can read whatever is behind them.
 import { test, expect, type Page } from '@playwright/test';
-import { PLAY, step, call, enter, named, type W } from './room/drive.ts';
+import { PLAY, step, call, enter, named, until, type W } from './room/drive.ts';
 
 type T = Record<string, (...a: any[]) => any>;
 /** the pictures are counted on a desktop's screen; a phone draws the same scene */
@@ -216,4 +216,46 @@ test('a phone\'s map opens big: its names clear of each other and of the key, al
   await call(page, 'sit', 0); await step(page, 60); await page.waitForTimeout(1200);
   const bar = (await page.locator('#floorbar').boundingBox())!, lid = (await page.locator('#lbt').boundingBox())!;
   expect(bar.y, 'below the clock').toBeGreaterThanOrEqual(47); expect(bar.y + bar.height, 'on the black').toBeLessThanOrEqual(lid.height);
+});
+
+test('the keyboard finds everything on the screen that can be pressed, and nothing that isn\'t there', async ({ page }) => {
+  // (what was only see-through still took the focus, and was read out: five controls nobody sees before the door itself)
+  /** each stop of the Tab key, from the top of the page */
+  const stops = async () => {
+    await page.waitForTimeout(700);
+    await page.evaluate(() => { const top = document.createElement('i'); top.tabIndex = -1; document.body.prepend(top); top.focus(); top.remove(); });
+    const out: { id: string; name: string; see: number }[] = [];
+    for (let k = 0; k < 20; k++) {
+      await page.keyboard.press('Tab');
+      const at = await page.evaluate(async () => {
+        const e = document.activeElement, t = (window as unknown as W).__tohn; if (!e || e === document.body) return null;
+        /** how much of it there is to see */
+        const see = () => { const b = e.getBoundingClientRect(); let s = b.right > 0 && b.bottom > 0 && b.left < innerWidth && b.top < innerHeight ? 1 : 0; for (let q: Element | null = e; q; q = q.parentElement) s *= +getComputedStyle(q).opacity; return s; };
+        // (the line's knob comes up when it's reached)
+        for (let n = 0; n < 40 && see() < 0.3; n++) { t?.frame(1 / 30, false); await new Promise((r) => setTimeout(r, 50)); }
+        return { id: e.id || String(e.className) || e.tagName.toLowerCase(), name: (e.getAttribute('aria-label') ?? e.textContent ?? '').trim(), see: see() };
+      });
+      if (!at || out.some((o) => o.id === at.id && o.name === at.name)) break;
+      out.push(at);
+    }
+    for (const o of out) { expect(o.see, `${o.id} is there to see (a sign far off, faintly)`).toBeGreaterThan(0.3); expect(o.name, `${o.id} has a name`).not.toBe(''); }
+    return out.map((o) => o.id).filter((id) => !id.startsWith('tlabel'));   // (which tables' signs are up changes as they talk)
+  };
+  await page.goto(`/?webgl&data=/fx/onepassword/live/&play=${PLAY}`);
+  await expect(page.getByRole('button', { name: 'Enter the tower' })).toBeEnabled({ timeout: 60_000 });
+  expect(await stops(), 'at the door').toEqual(['enter']);
+  await page.goto(`/?record&manual&webgl&data=/fx/onepassword/live/&play=${PLAY}&t=3h&narrate`);
+  await page.waitForFunction(() => (window as unknown as W).__ready === true); await step(page, 60);
+  expect(await stops(), 'outside').toEqual(['lean', 'fgo', 'elevator']);
+  await call(page, 'enter', 0); await page.waitForFunction(() => (window as unknown as W).__tohn.mode() === 'floor'); await step(page, 180);
+  // (the line's card is up as you arrive, where the button for a seat goes)
+  await until(page, 'a seat on offer', () => document.getElementById('sitdown')!.classList.contains('show') && document.getElementById('timeline')!.dataset.state === 'rest');
+  expect(await stops(), 'on foot').toEqual(['a', 'back', 'sitdown', 'tl-knob']);
+  await call(page, 'sit'); await step(page, 90);
+  const seated = await stops();
+  expect(seated, 'at a table').toEqual(['a', 'back', 'pause', 'next', 'leave', 'tl-knob']);
+  // somebody's card, and away again
+  await page.evaluate(() => { const t = (window as unknown as W & { __tohn: T }).__tohn; t.profile(t.people()[0].name); });
+  await expect(page.getByRole('dialog', { name: 'Commenter' })).toBeVisible(); await page.getByRole('button', { name: 'Close' }).click();
+  expect(await stops(), 'their card closed').toEqual(seated);
 });
