@@ -2145,6 +2145,8 @@ if (params.has('debug')) (window as any).__dbg = {
   peeking: () => !!preview,
   /** things indoors whose shaders aren't built yet */
   backstage: () => backstage,
+  /** the cuts the picture has made: anything else that jumps from one frame to the next is a fault */
+  cuts: () => rig.cuts,
 };
 if (recording) {
   (window as any).__tohn = {
