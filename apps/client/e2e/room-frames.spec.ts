@@ -16,6 +16,8 @@ interface Got {
    *  over by an actor or handed back, cuts, frames that weren't drawn, how far the lens, the lift's light and the tables'
    *  lamps went, and how many people came or went */
   turned: number; handed: number; cuts: number; waits: number; soft: number; lift: number; lamps: number; came: number;
+  /** how many were there twice for a moment, an actor fading into the crowd's copy of them or out of it */
+  twice: number;
   /** the closest the lens came to a head (m) */
   close: number;
 }
@@ -24,7 +26,7 @@ type Win = { __tohn: T; __here: () => Promise<void>; __watch: (what: string, sec
 /** in the page: `__watch(what, secs, till)` steps the scene and compares, till `till` says something or the time's up */
 const watcher = (page: Page) => page.evaluate(() => {
   const w = window as unknown as Win, t = w.__tohn, DEG = 180 / Math.PI, FPS = 60;
-  const got: Got = (w.__got = { jumps: [], steps: [], turned: 0, handed: 0, cuts: 0, waits: 0, soft: 0, lift: 0, lamps: 0, came: 0, close: 9 });
+  const got: Got = (w.__got = { jumps: [], steps: [], turned: 0, handed: 0, cuts: 0, waits: 0, soft: 0, lift: 0, lamps: 0, came: 0, twice: 0, close: 9 });
   const apart = (p: Seen, q: Seen) => Math.hypot(q.x - p.x, q.y - p.y, q.z - p.z), turn = (p: Seen, q: Seen) => Math.abs(Math.atan2(Math.sin(q.way - p.way), Math.cos(q.way - p.way))) * DEG;
   let was: Seen[] | null = null, light = t.picture(), lamps = new Map<number, number>(), cuts = -1;
   // (whoever is drawn twice, an actor fading into the crowd's copy of them a step away, is both: each goes on from itself.
@@ -37,12 +39,22 @@ const watcher = (page: Page) => page.evaluate(() => {
       if (said) return said;
       t.frame(1 / FPS, false);
       if (n % 10 === 9) await w.__here();
-      const p = t.picture() as { drawn: boolean; soft: number; lift: number; glow: number }, v = t.floorView() as { cuts: number };
+      const p = t.picture() as { drawn: boolean; soft: number; lift: number; glow: number; missing: string[] }, v = t.floorView() as { cuts: number };
       if (!p.drawn) { got.waits++; continue; }             // (nobody sees this one)
       const now = (t.everybody() as Seen[]).filter((q) => q.see > 0.02), at = `${what}, ${(n / FPS).toFixed(2)} s`, on = new Map((t.lamps() as { table: number; up: number }[]).filter((l) => l.table >= 0).map((l) => [l.table, l.up]));
       const [x, y, z] = t.scene().cam as number[];
-      if (v.cuts !== cuts) got.cuts++;
+      // (whoever is in it is in it: an actor one of the crowd again, and not drawn there till the crowd was next sorted, was gone for as long)
+      if (p.missing.length) got.jumps.push(`${at}: not drawn, ${p.missing.join(', ')}`);
+      // (a new picture has nobody half there in it)
+      if (v.cuts !== cuts) { got.cuts++; for (const q of now) if (q.in && q.see < 0.98) got.jumps.push(`${at}: ${q.name} (${q.as}), ${q.see.toFixed(2)} there, as the picture cuts`); }
       else if (was) {
+        // (and as one takes over from the other, they're the same: in the same place, looking the same way)
+        for (const q of now) if (q.in && !was.some((o) => o.name === q.name && o.as === q.as)) {
+          const o = now.find((o) => o.name === q.name && o.as !== q.as);
+          if (!o) continue;
+          got.twice++;
+          if (apart(q, o) < 0.03 && turn(q, o) > 8) got.jumps.push(`${at}: ${q.name}, the ${o.as} turned ${turn(q, o).toFixed(0)} degrees from the ${q.as} taking over`);
+        }
         for (const [one, other, why] of [[was, now, 'gone'], [now, was, 'new']] as const) for (const q of one) {
           if (!q.in || q.see <= 0.3) continue;
           const same = like(q, other);
@@ -183,6 +195,34 @@ test('a machine that can\'t keep up loses the glow as a lamp is turned down, not
   expect(all, 'levels of light: the glow was there, and has gone').toBeGreaterThan(1);
   expect(Math.max(...steps) / all, `the most of it in one frame (${steps.map((x) => x.toFixed(2)).join(' ')} of ${all.toFixed(2)})`).toBeLessThan(0.25);
   expect(solid, 'nothing to be seen through it').toBe(true);
+});
+
+test('the lens opens and closes: what\'s far goes sharp, and soft again, a little at a time', async ({ page }) => {
+  // (drawn at half its sharpness however little the lens was open, everything behind the table, the whole city in the windows,
+  // went from soft to crisp in its last frame)
+  test.skip(!!test.info().project.use.hasTouch, 'the same lens on a phone');
+  await page.setViewportSize({ width: 640, height: 360 });
+  await fixed(page);
+  await enter(page, 'onepassword', '&narrate&t=3h');
+  await call(page, 'sit', 3); await step(page, 120);
+  const { closing, opening } = await page.evaluate(async () => {
+    const t = (window as unknown as Win).__tohn, canvas = document.querySelector('canvas')!, W = canvas.width, H = canvas.height, c = new OffscreenCanvas(W, H).getContext('2d', { willReadFrequently: true })!;
+    /** how much fine detail there is in the picture: how far each dot is from the one beside it, once that's more than the grain */
+    const fine = (dt: number) => new Promise<number>((r) => requestAnimationFrame(() => {
+      t.frame(dt, true); c.drawImage(canvas, 0, 0);
+      const d = c.getImageData(0, 0, W, H).data; let sum = 0;
+      for (let i = 0; i < d.length - 4; i += 4) { const by = Math.abs(d[i + 1] - d[i + 5]); if (by > 14) sum += by; }
+      r(sum / (W * H));
+    }));
+    const over = async (lite: boolean) => { const all = [await fine(1e-3)]; t.lite(lite); for (let n = 0; n < 12; n++) all.push(await fine(1 / 15)); return all; };
+    await fine(1e-3); await fine(1e-3);        // (the first there is with the lens open is blank: what blurs it is still being built)
+    return { closing: await over(true), opening: await over(false) };
+  });
+  for (const [how, all] of Object.entries({ closing, opening })) {
+    const most = Math.max(...all.slice(1).map((v, n) => Math.abs(v - all[n]))), said = all.map((v) => v.toFixed(2)).join(' '), whole = Math.abs(all[12] - all[0]);
+    expect(whole / Math.max(...all), `${how}: how much of the picture's detail comes and goes with it (${said})`).toBeGreaterThan(0.15);
+    expect(most / whole, `${how}: the most of it in one step (${said})`).toBeLessThan(0.35);
+  }
 });
 
 test('nobody who comes over to say something is given the place you\'re standing in', async ({ page }) => {

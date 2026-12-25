@@ -14,12 +14,12 @@ const GLASS = 7;
 /** Out, and every frame of it that's drawn, a sixtieth of a second each, till the tower's camera has had it for a while.
  *  `late`: after the dark, how much each picture differs from the one before (levels of 255, on average); `bare`: pictures from
  *  outside with no tower in them; `askew`: how far its titles were turned from you; `lurch`: the most the camera's pace changed
- *  in a frame once it was there, m/s, and `pace`, how fast it goes round in the end */
+ *  in a frame once it had come to rest there, m/s, and `pace`, how fast it goes round in the end */
 const leave = (page: Page) => page.evaluate(async (GLASS) => {
   const t = (window as unknown as { __tohn: T }).__tohn, here = (window as unknown as { __here: () => Promise<void> }).__here, DEG = 180 / Math.PI;
   const got: Left = { cuts: 0, dark: 0, late: [], bare: 0, askew: 0, walls: [], swing: 0, off: 0, close: 9, top: 0, beyond: [], out: 0, lurch: 0, pace: 0, card: '', over: false };
   const canvas = document.querySelector('canvas')!, small = Object.assign(document.createElement('canvas'), { width: 320, height: 180 }).getContext('2d', { willReadFrequently: true })!;
-  let last: Uint8ClampedArray | null = null, was = t.scene().cam as number[];
+  let last: Uint8ClampedArray | null = null, was = t.scene().cam as number[], rest = false;
   const picture = () => new Promise<void>((r) => requestAnimationFrame(() => {
     t.frame(1 / 60, true); r(); if (!t.picture().drawn) return;
     small.drawImage(canvas, 0, 0, 320, 180);
@@ -40,7 +40,7 @@ const leave = (page: Page) => page.evaluate(async (GLASS) => {
     if (v.cuts !== cuts) got.cuts++; else got.swing = Math.max(got.swing, Math.acos(Math.min(1, dir[0] * v.dir[0] + dir[1] * v.dir[1] + dir[2] * v.dir[2])) * DEG * 60);
     const { floors, faces } = t.towerDebug(), turned = faces - Math.atan2(cam[0], cam[2]), pace = Math.hypot(cam[0] - was[0], cam[1] - was[1], cam[2] - was[2]) * 60;
     if (r > Math.max(GLASS, f?.on ? f.clip : 0) + 0.2) { if (!floors) got.bare++; got.askew = Math.max(got.askew, Math.abs(Math.atan2(Math.sin(turned), Math.cos(turned))) * DEG); }
-    if (n > 175) got.lurch = Math.max(got.lurch, Math.abs(pace - got.pace));
+    if (r > 30 && pace < 0.5) rest = true; if (rest) got.lurch = Math.max(got.lurch, Math.abs(pace - got.pace));
     got.pace = pace; was = cam;
     if (r > GLASS) got.off = Math.max(got.off, Math.acos(Math.max(-1, Math.min(1, (up * v.dir[1] - cam[0] * v.dir[0] - cam[2] * v.dir[2]) / Math.hypot(r, up)))) * DEG);
     if (f?.on) {
@@ -161,27 +161,56 @@ test('left while the people round your table are still on their way back to thei
   expect(wrong).toEqual([]);
 });
 
-test('the tower in your hand: let go of as it turns, it goes on round a little, and comes to rest; held still first, or caught as it goes, it stays where it is', async ({ page }) => {
+test('the tower in your hand: let go of as it turns, it goes on round a little, and comes to rest, on a busy page too; held still first, or caught as it goes, it stays where it is', async ({ page }) => {
+  // (a tower of a dozen floors: the one the fixture has, twelve times over)
+  await page.route('**/live/head.json', async (r) => {
+    const h = await (await r.fetch()).json(), tower = Array.from({ length: 12 }, (_, k) => h.tower[0] + k);
+    await r.fulfill({ json: { ...h, tower, ...Object.fromEntries(['floors', 'stories', 'act', 'people', 'heat'].map((k) => [k, Object.fromEntries(tower.map((sid) => [sid, h[k][h.tower[0]]]))])) } });
+  });
   await page.goto(`/?record&manual&webgl&data=/fx/n5/live/&play=${PLAY}`);
   await page.waitForFunction(() => (window as unknown as W).__ready === true); await step(page, 90);
   const cdp = await page.context().newCDPSession(page), touch = !!test.info().project.use.hasTouch, { width, height } = page.viewportSize()!;
   // (the browser's own input, each event at a time of its own: how fast a hand was going doesn't hang on how fast the test is)
-  let now = Date.now() / 1000 - 2, x = 0;
-  const y = Math.round(height * 0.45), says = (what: 'down' | 'move' | 'up', later: number) => (now += later, touch
+  let now = Date.now() / 1000 - 2, x = 0, y = 0;
+  const says = (what: 'down' | 'move' | 'up', later: number) => (now += later, touch
     ? cdp.send('Input.dispatchTouchEvent', { type: ({ down: 'touchStart', move: 'touchMove', up: 'touchEnd' } as const)[what], touchPoints: what === 'up' ? [] : [{ x, y, id: 1 }], timestamp: now })
     : cdp.send('Input.dispatchMouseEvent', { type: ({ down: 'mousePressed', move: 'mouseMoved', up: 'mouseReleased' } as const)[what], x, y, button: 'left', buttons: what === 'up' ? 0 : 1, clickCount: 1, timestamp: now }));
-  /** round to the right by a third of the window, in an eighth of a second; and `then` it's held for so long before it's let go of */
-  const swing = async (then: number) => { x = Math.round(width * 0.7); await says('down', 0.1); for (let k = 0; k < 8; k++) { x -= Math.round(width * 0.04); await says('move', 0.016); } await says('up', then); };
-  /** which way round we are (degrees), `frames` later */
+  /** A third of the window, round to the right or `down` the tower, in an eighth of a second; and `then` it's held for so long
+   *  before it's let go of. `busy`: the page has its hands full all the while, and hears of the whole of it at once */
+  const swing = async (then: number, { down = false, busy = false } = {}) => {
+    x = Math.round(width * 0.7); y = Math.round(height * 0.45);
+    const is = busy ? page.waitForEvent('console', (m) => m.text() === 'busy') : null, said: Promise<unknown>[] = [];
+    const full = busy ? page.evaluate(() => { console.log('busy'); const t = performance.now(); while (performance.now() - t < 400); }) : null; await is;
+    const say = async (...what: Parameters<typeof says>) => { said.push(says(...what)); if (!busy) await said[said.length - 1]; };
+    await say('down', 0.1);
+    for (let k = 0; k < 8; k++) { if (down) y -= Math.round(height * 0.04); else x -= Math.round(width * 0.04); await say('move', 0.016); }
+    await say('up', then); await full; await Promise.all(said);
+  };
+  /** which way round we are (degrees), `frames` later; and how high */
   const after = async (frames: number) => { await step(page, 1, 1e-6); await step(page, frames); return page.evaluate(() => { const c = (window as unknown as { __tohn: T }).__tohn.scene().cam as number[]; return (Math.atan2(c[0], c[2]) * 180) / Math.PI; }); };
+  const high = async () => { await step(page, 1, 1e-6); return page.evaluate(() => ((window as unknown as { __tohn: T }).__tohn.scene().cam as number[])[1]); };
   const on = (from: number, to: number) => ((to - from + 540) % 360) - 180;
-  const before = await after(0);
-  await swing(0.01); const let0 = await after(0), let1 = await after(30), let2 = await after(120), let3 = await after(30);
-  expect(on(before, let0), 'round with the hand, degrees').toBeGreaterThan(40);
-  expect(on(let0, let1), 'and on, let go of').toBeGreaterThan(10); expect(on(let0, let2), 'but not for ever').toBeLessThan(60);
-  expect(Math.abs(on(let2, let3)), 'it has come to rest').toBeLessThan(0.5);
-  await swing(0.3); const held = await after(0); expect(on(let3, held)).toBeGreaterThan(40);
-  expect(Math.abs(on(held, await after(60))), 'held still before it was let go of').toBeLessThan(0.01);
+  await page.evaluate(() => { const w = window as unknown as { moves: number }; w.moves = 0; addEventListener('pointermove', () => w.moves++, true); });
+  const moves = () => page.evaluate(() => { const w = window as unknown as { moves: number }, n = w.moves; w.moves = 0; return n; });
+  for (const busy of [false, true]) {
+    const how = busy ? ' (a busy page)' : '', before = await after(0); await moves();
+    await swing(0.01, { busy }); const let0 = await after(0), let1 = await after(30), let2 = await after(120), let3 = await after(30);
+    if (busy) expect(await moves(), 'times it heard of the finger going round').toBeLessThan(4);
+    expect(on(before, let0), `round with the hand, degrees${how}`).toBeGreaterThan(40);
+    expect(on(let0, let1), `and on, let go of${how}`).toBeGreaterThan(10); expect(on(let0, let2), `but not for ever${how}`).toBeLessThan(60);
+    expect(Math.abs(on(let2, let3)), `it has come to rest${how}`).toBeLessThan(0.5);
+    await swing(0.3, { busy }); const held = await after(0); expect(on(let3, held)).toBeGreaterThan(40);
+    expect(Math.abs(on(held, await after(60))), `held still before it was let go of${how}`).toBeLessThan(0.01);
+  }
   await swing(0.01); await after(4); x = Math.round(width * 0.6); await says('down', 0.1);
-  const caught = await after(0); expect(Math.abs(on(caught, await after(30))), 'caught as it goes round').toBeLessThan(0.01); await says('up', 0.1);
+  const caught = await after(0); expect(Math.abs(on(caught, await after(30))), 'caught as it goes round').toBeLessThan(0.01);
+  x -= 12; await says('move', 0.3); await says('up', 0.3);      // (moved a little: only down and up again, it'd be a tap, and that takes you in)
+  // and down it: caught on its way to a floor, it goes on from where it is (it went back to where it was when the finger landed)
+  await after(60); const top = await high(); await swing(0.01, { down: true }); const flung = await high(); await step(page, 5);
+  expect(top - flung, 'metres down with the hand').toBeGreaterThan(7);
+  await says('down', 0.1); const landed = await high(); await step(page, 3); const there = await high();
+  expect(landed - there, 'metres it goes on by, under the finger').toBeGreaterThan(0.5);
+  y -= 12; await says('move', 0.016); y -= 1; await says('move', 0.016);
+  expect(Math.abs((await high()) - there), 'metres it jumped as it was caught').toBeLessThan(0.15);
+  await says('up', 0.1);
 });

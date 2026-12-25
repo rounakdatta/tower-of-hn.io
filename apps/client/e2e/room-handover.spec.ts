@@ -4,7 +4,7 @@
 // one frame, laughter over somebody else), and none of it shows in a test that does one thing at a time. Stepped by hand
 // on the 1Password floor (356 people).
 import { test, expect, type Page } from '@playwright/test';
-import { PLAY, step, until, call, enter, floor, drag, onMap, type W } from './room/drive.ts';
+import { PLAY, step, until, call, enter, fixed, floor, drag, onMap, type W } from './room/drive.ts';
 
 type T = Record<string, (...a: any[]) => any>;
 interface View { cam: [number, number]; busy: boolean; following: boolean }
@@ -275,4 +275,25 @@ test('with the screen off, a floor that\'s talking still hears of new voices as 
   await page.keyboard.press(' '); await step(page, 3);
   asked = 0; await page.waitForTimeout(7000);
   expect(asked, 'paused').toBeLessThanOrEqual(1);
+});
+
+test('Next, pressed just as a finished table takes you on, is that one move; pressed again a moment later, it\'s another', async ({ page }) => {
+  // (the two together took you past a table you never got to see: dark, two pictures of it, and dark again)
+  await fixed(page);
+  await enter(page, 'n50', '&narrate&t=9000');
+  const { least, count } = await page.evaluate(() => {
+    const t = (window as unknown as { __tohn: T }).__tohn, said = new Map<number, number>();
+    for (const c of t.floorComments() as { table: number }[]) said.set(c.table, (said.get(c.table) ?? 0) + 1);
+    return { least: [...said].sort((a, b) => a[1] - b[1])[0][0], count: t.tables().length as number };
+  });
+  /** which table you're at */
+  const at = () => page.evaluate(() => { const t = (window as unknown as { __tohn: T }).__tohn, p = t.scene().table.pos; return t.tables().findIndex((q: { x: number; z: number }) => Math.hypot(q.x - p[0], q.z - p[2]) < 0.05); });
+  await call(page, 'sit', least); await step(page, 60);
+  expect(await at()).toBe(least);
+  await until(page, 'the table is finished, and takes you on', (t, k) => { const p = t.scene().table.pos, q = t.tables()[k]; return Math.hypot(q.x - p[0], q.z - p[2]) > 0.05; }, least);
+  await page.locator('#next').click(); await step(page, 6);
+  expect(await at(), 'on by itself, and Next pressed').toBe((least + 1) % count);
+  await step(page, 45);
+  await page.keyboard.press('n'); await step(page, 6);
+  expect(await at(), 'and Next again, a second and a half later').toBe((least + 2) % count);
 });

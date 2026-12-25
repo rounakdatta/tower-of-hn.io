@@ -1,6 +1,6 @@
 // Tower of HN: Hacker News as a living tower.
 import * as THREE from 'three/webgpu';
-import { pass, screenUV, screenCoordinate, smoothstep, vec3, vec4, fract, dot, float, uniform, lights } from 'three/tsl';
+import { pass, screenUV, screenCoordinate, smoothstep, vec3, vec4, fract, dot, float, mix, uniform, lights } from 'three/tsl';
 import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { dof } from 'three/addons/tsl/display/DepthOfFieldNode.js';
 import { LiveSync, type Floor, type Head, type Turn } from './sync.ts';
@@ -119,10 +119,13 @@ const grain = fract(g1.x.add(g1.y).mul(g1.z)).sub(0.5).mul(uGlow.mul(0.013));
 const uFocus = uniform(2), uBokeh = uniform(0);
 /** shallow focus as a lens has it: this much either side of where it's focused is sharp (m), and it's gone this much further */
 const uSharp = uniform(0.2), uFall = uniform(1);
+/** how much of the soft picture is in it (0..1). What's far behind is drawn at half its sharpness however little the lens is
+ *  open, stars and lit windows above all: soft in its last frame, crisp in the next, the whole city twinkled */
+const uSoft = uniform(0);
 const offFocus = scenePass.getViewZNode().negate().sub(uFocus), softZ = uFocus.add(offFocus.sign().mul(offFocus.abs().sub(uSharp).max(0))).negate();
 const bloomed = bloom(color, 0.62, 0.45, 0.78);
 const plainOut = color.add(bloomed).mul(vignette).mul(warm).add(grain);
-const dofOut = dof(color, softZ, uFocus, uFall, uBokeh).add(bloomed).mul(vignette).mul(warm).add(grain);
+const dofOut = mix(color, dof(color, softZ, uFocus, uFall, uBokeh), uSoft).add(bloomed).mul(vignette).mul(warm).add(grain);
 /** lite: no bloom, no shallow focus (a phone whose GPU can't keep up even at 1x gets these back as frame rate) */
 const liteOut = color.mul(vignette).mul(warm);
 /** the finish on the picture. Each kind keeps its own pipeline: one whose output changed was built again, bloom and all, in
@@ -1432,6 +1435,11 @@ function sit(s: TableSpot | undefined, push = false) {
   } else showLine(s);
 }
 
+/** when the table you were at last finished, and you were taken on to the next */
+let takenOn = -9;
+/** On to the next table, because you asked. (Asked just as you're being taken on anyway, that was it: you'd be past the next
+ *  one before you had seen it, two dips into the dark with one picture between them) */
+function askNext() { if (clock - takenOn > 1) nextTable(); }
 function nextTable() {
   if (!director.spot) return;
   const convo = spots.filter((s) => !s.bar);
@@ -1447,7 +1455,7 @@ director.onEnd = () => {
     const order = sync.head.tower, next = order[(order.indexOf(activeStory) + 1) % Math.min(order.length, 10)];
     leaveFloor();
     after(2.9, () => enterFloor(next));
-  } else nextTable();
+  } else { takenOn = clock; nextTable(); }
 };
 director.onNewReply = (by) => ui.toast(you.me && by === you.me ? '<b>That’s you</b>, by the lift: here it comes' : `<b>${esc(by)}</b> just replied on Hacker News`);
 
@@ -1565,7 +1573,7 @@ document.getElementById('lean')!.onclick = () => {
   enterFloor(busiest, true);
 };
 document.getElementById('leave')!.onclick = () => stepOut(1);
-document.getElementById('next')!.onclick = () => nextTable();
+document.getElementById('next')!.onclick = askNext;
 pauseButton.onclick = () => director.togglePause();
 /** Is Space somebody else's? A field's, or the button's that the Tab key is on. One that was clicked keeps the focus too, and
  *  there it's still the pause: it isn't pressed a second time */
@@ -1592,7 +1600,7 @@ addEventListener('keydown', (e) => {
     clearTimeout(keySeek);
     keySeek = window.setTimeout(() => { keyTo = -1; seekTo(k); }, 350);
   }
-  else if ((e.key === 'n' || e.key === 'N') && mode === 'table') nextTable();
+  else if ((e.key === 'n' || e.key === 'N') && mode === 'table') askNext();
   else if (e.key === 'm' || e.key === 'M') audio.setMuted(!audio.muted);
   else if ((e.key === 'r' || e.key === 'R') && replyOn() && !e.metaKey && !e.ctrlKey && !e.altKey && !reply?.open && !(e.target as HTMLElement)?.closest?.('input, textarea')) {
     e.preventDefault();
@@ -1824,7 +1832,7 @@ if (navigator.mediaSession && !recording) {
   };
   ms.setActionHandler('play', () => { toggle(true); audio.wake(); });
   ms.setActionHandler('pause', () => toggle(false));
-  try { ms.setActionHandler('nexttrack', () => { if (mode === 'table') nextTable(); }); } catch { /* not offered */ }
+  try { ms.setActionHandler('nexttrack', () => { if (mode === 'table') askNext(); }); } catch { /* not offered */ }
 }
 
 // ---------------------------------------------------------------- the screen stays on while there's something to hear
@@ -2040,7 +2048,7 @@ function frame(dt: number, draw = true) {
     // the more of the room is in the picture, the deeper the focus: a face alone for a close-up, everyone at the table for
     // a wide shot (how tall a slice of the room the picture holds where it's focused, squared: what a real lens does)
     const far = camera.position.distanceTo(rig.target), tall = 2 * far * Math.tan((camera.fov * Math.PI) / 360);
-    uFocus.value = far; uSharp.value = Math.min(5, 0.34 * tall * tall); uFall.value = (0.7 + tall) / shallow; uBokeh.value = 2.4 * shallow;
+    uFocus.value = far; uSharp.value = Math.min(5, 0.34 * tall * tall); uFall.value = (0.7 + tall) / shallow; uBokeh.value = 2.4 * shallow; uSoft.value = Math.min(1, 2 * shallow);
   }
   rim.intensity += ((mode === 'table' ? 1.1 : 0) - rim.intensity) * Math.min(1, dt * 3);
   if (rim.intensity > 0.01) {

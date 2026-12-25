@@ -44,7 +44,8 @@ export class TowerCam {
 
   constructor(private camera: THREE.PerspectiveCamera, private el: HTMLElement) {
     el.addEventListener('pointerdown', (e) => this.down(e));
-    el.addEventListener('pointermove', (e) => this.move(e));
+    // (a busy page hears of a whole stretch of a finger's way in one event: a flick's speed is in the places between)
+    el.addEventListener('pointermove', (e) => { const way = e.getCoalescedEvents?.() ?? []; for (const p of way.length ? way : [e]) this.move(p); });
     el.addEventListener('pointerup', (e) => this.up(e, false));
     el.addEventListener('pointercancel', (e) => this.up(e, true));
     el.addEventListener('wheel', (e) => this.wheel(e), { passive: false });
@@ -165,10 +166,10 @@ export class TowerCam {
     if (g.kind === 'pending') {
       if (Math.hypot(dx, dy) < 8) return;
       g.kind = Math.abs(dy) > Math.abs(dx) ? 'v' : 'h';       // one axis at a time: no diagonal drift
-      g.x0 = e.clientX; g.y0 = e.clientY;
-      return;
+      g.x0 = e.clientX; g.y0 = e.clientY; g.yAt0 = this.y;    // (caught on its way to a floor, it has gone on since the finger landed)
     }
-    const went = (at: number) => { g.trail.push({ t: e.timeStamp, at }); if (g.trail.length > 8) g.trail.shift(); };
+    // (the last eighth of a second of it: how fast it was going when it was let go of)
+    const went = (at: number) => { g.trail.push({ t: e.timeStamp, at }); while (g.trail.length > 2 && e.timeStamp - g.trail[0].t > 120) g.trail.shift(); };
     if (g.kind === 'h') { went(this.theta = g.th0 - (e.clientX - g.x0) / innerWidth * Math.PI); return; }
     // vertical: what's under the finger stays under the finger
     went(this.y = this.soft(g.yAt0 + (e.clientY - g.y0) * this.metresPerPx()));
@@ -187,8 +188,8 @@ export class TowerCam {
       return;
     }
     // a fling carries on a little; a finger that had stopped before it was lifted isn't one
-    const t = g.trail, last = t[t.length - 1], first = t.find((p) => last.t - p.t < 120);
-    const v = first && last.t > first.t && e.timeStamp - last.t < 80 ? (last.at - first.at) / ((last.t - first.t) / 1000) : 0;
+    const first = g.trail[0], last = g.trail[g.trail.length - 1];
+    const v = last.t > first.t && e.timeStamp - last.t < 80 ? (last.at - first.at) / ((last.t - first.t) / 1000) : 0;
     if (g.kind === 'h') this.spin = Math.max(-2.5, Math.min(2.5, v));
     if (g.kind === 'v') {
       // (...and lands on the nearest floor)

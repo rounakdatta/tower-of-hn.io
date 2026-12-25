@@ -72,7 +72,7 @@ const hear = (page: Page, { to = 0, many = Infinity, calm = 60 }: { to?: number;
       quiet += 1 / 30; seen ||= dots.classList.contains('show');
       if (by && last !== 'fell') last = subs.classList.contains('beside') ? 'by' : 'fell';
     } else {
-      if (at?.id === id) at.to = now; else { said.push({ id, from: now, to: now, clips: [], dots: seen, last }); seen = false; }
+      if (at?.id === id) at!.to = now; else { said.push({ id, from: now, to: now, clips: [], dots: seen, last }); seen = false; }
       by = subs.classList.contains('beside'); last = '';
       const clip = /point (\d+)/.exec(subs.textContent!)?.[1], clips = said.at(-1)!.clips;
       if (quiet === 0 && clip && clips.at(-1) !== clip) clips.push(clip);
