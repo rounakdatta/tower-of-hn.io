@@ -1485,12 +1485,13 @@ test('somebody who takes the place in front of the lens doesn\'t hide whoever is
       }
       return false;
     };
-    /** a while of the same comment: how often one shot of them gives way to another (a look at a listener, and back, isn't that) */
-    const cutsIn = async (frames: number) => {
+    /** a while of the same comment: how often one shot of them gives way to another (a look at a listener, and back, isn't that;
+     *  `same`: the camera set down where it was already is) */
+    const cutsIn = async (frames: number, same = false) => {
       const id = t.saying().id; let cuts = 0;
       for (let n = 0; n < frames && t.saying()?.id === id; n++) {
-        const [x, y, z] = t.scene().cam as number[], was = theirs(); await step(1); const c = t.scene().cam as number[];
-        if (was && theirs() && t.saying().id === id && Math.hypot(c[0] - x, c[1] - y, c[2] - z) > 0.3) cuts++;
+        const [x, y, z] = t.scene().cam as number[], was = theirs(), before = t.floorView().cuts as number; await step(1); const c = t.scene().cam as number[];
+        if (was && theirs() && t.saying().id === id && (same ? t.floorView().cuts > before : Math.hypot(c[0] - x, c[1] - y, c[2] - z) > 0.3)) cuts++;
       }
       return cuts;
     };
@@ -1513,8 +1514,7 @@ test('somebody who takes the place in front of the lens doesn\'t hide whoever is
     for (let k = 0; k < 4 && await close(); k++) {
       const me = speaker(), them = head(me), others = crowd.people.filter((p: { hidden: boolean }, i: number) => !p.hidden && i !== me), was = others.map((p: any) => p.pose.pos.clone());
       others.forEach((p: any, k: number) => { const a = (k / others.length) * Math.PI * 2, h = head(crowd.people.indexOf(p)), q = p.pose.pos; q.set(q.x + them[0] + Math.sin(a) * 0.28 - h[0], q.y + them[1] - h[1], q.z + them[2] + Math.cos(a) * 0.28 - h[2]); });
-      // (each time it set the camera down, to the same place again or not)
-      const was0 = t.floorView().cuts as number; await cutsIn(150); round.push((t.floorView().cuts as number) - was0);
+      round.push(await cutsIn(150, true));
       others.forEach((p: any, k: number) => p.pose.pos.copy(was[k])); await step(60);
     }
     return { out, round, soon };
@@ -1522,7 +1522,7 @@ test('somebody who takes the place in front of the lens doesn\'t hide whoever is
   expect(got.out.length, 'times it was tried').toBeGreaterThan(1);
   expect(got.soon.length, 'times the line was nearly over').toBeGreaterThan(1);
   for (const g of got.soon) { expect(g.put, 'somebody in the way').toBeLessThan(0.05); expect(g.cuts, 'cuts just before the next one').toBe(0); }
-  expect(got.round.length, 'times there was no clear angle').toBeGreaterThan(2); expect(Math.max(...got.round), 'cuts in five seconds of it: the camera doesn\'t go on looking').toBeLessThan(3);
+  expect(got.round.length, 'times there was no clear angle').toBeGreaterThan(2); expect(Math.max(...got.round), `cuts in five seconds of it: the camera doesn't go on looking (${got.round})`).toBeLessThan(3);
   for (const g of got.out) {
     // (metres between the line from the lens to their face and the nearest other head)
     expect(g.alone, 'a clear view to begin with').toBeGreaterThan(0.17); expect(g.put, 'and then not').toBeLessThan(0.05);
