@@ -443,6 +443,34 @@ function stopFollow() {
 /** As high as a flight across the hall goes: well under the ceiling, but over people's heads in the lowest of them too (well
  *  under its ceiling was as high as those heads are, and in a room of five it went through one) */
 const highest = () => roomY + Math.max(hallView.height - 0.8, Math.min(2, hallView.height - 0.3));
+/** The ways to `to` by a point `k` of the way there, `y` high: straight over, or further and further aside */
+function aside(to: THREE.Vector3, k: number, y: number) {
+  const from = camera.position, mid = from.clone().lerp(to, k).setY(y), side = new THREE.Vector3(to.z - from.z, 0, from.x - to.x).normalize();
+  return [0, 0.5, -0.5, 1, -1, 1.5, -1.5, 2, -2, 2.5, -2.5, 3, -3].map((s) => mid.clone().addScaledVector(side, s)).filter((p, i) => !i || Math.hypot(p.x, p.z) < ROOM.R - 0.5).map((p) => [p, to]);
+}
+/** The first of these ways (from where the camera is) with a berth to everybody's head and every lamp, or the one with the most.
+ *  (Straight to where it was going, one flight in four in a hall of a few dozen went through a lampshade.) */
+function clearWay(ways: THREE.Vector3[][]) {
+  let best = ways[0], most = -Infinity;
+  for (const way of ways) { const b = berth([camera.position.clone(), ...way]); if (b > most) { most = b; best = way; } if (b >= 0) break; }
+  return best;
+}
+/** How much more room a flight along these leaves than it takes not to go through somebody, into their hair, or through the lamp
+ *  over a table (m; under 0: it does). Whoever, or whatever, the camera is that close to already doesn't count. */
+function berth(points: THREE.Vector3[]) {
+  const way = new THREE.CatmullRomCurve3(points, false, 'centripetal'), from = points[0], q = new THREE.Vector3(), h = new THREE.Vector3(), near: number[] = [];
+  const heads = crowd.shown().map((i) => crowd.headPos(i, new THREE.Vector3())), off = (a: THREE.Vector3, b: THREE.Vector3) => Math.hypot(a.x - b.x, a.z - b.z);
+  const lamps = building ? floorMode.plan!.tables.filter((t, k) => !t.tall && floorMode.table(k)?.open).map((t) => new THREE.Vector3(t.x, roomY + LAMP_Y, t.z)) : [];
+  let least = Infinity;
+  const past = (h: THREE.Vector3) => { if (h.y + 0.3 > q.y) least = Math.min(least, off(h, q) - Math.min(0.45, off(h, from) - 0.02)); };
+  for (let k = 1; k <= 60; k++) {
+    way.getPoint(k / 60, q);
+    heads.forEach(past);
+    for (const i of audience.near(q.x, q.z, 0.45, near)) { audience.headAt(i, h); h.y += roomY; past(h); }
+    for (const l of lamps) least = Math.min(least, l.distanceTo(q) - Math.min(0.55, l.distanceTo(from) - 0.02));
+  }
+  return least;
+}
 function followFrame() {
   if (!follow || mode !== 'floor' || !building || scrubber.scrubbing || floorBefore) return;
   // the comment being said; once it's nearly said, the next one: the camera sets off so it's there as that one starts
@@ -467,8 +495,7 @@ function followFrame() {
   followSpot = sp; followWho = who; overhead = false;
   const d = camera.position.distanceTo(cam);
   // a long hop goes up over the hall on the way (you see the floor, and where you're going); a short one stays low
-  const mid = camera.position.clone().lerp(cam, 0.5);
-  mid.y = Math.min(highest(), Math.max(camera.position.y, cam.y) + Math.min(6, d * 0.2));
+  const [mid] = clearWay(aside(cam, 0.5, Math.min(highest(), Math.max(camera.position.y, cam.y) + Math.min(6, d * 0.2))));
   const midLook = rig.target.clone().lerp(head, 0.5);
   moveCam([camera.position.clone(), mid, cam], [rig.target.clone(), midLook, head.clone()], followHop = followTime(d));
 }
@@ -537,7 +564,9 @@ function overview() {
   const h = Math.max(2.2, Math.min(hallView.height - 0.45, Math.max(4, R0 * 0.42)));
   // (a tall screen looks more steeply down: its lens is widened upward, and would be mostly ceiling and sky)
   const tall = innerHeight > innerWidth, back = tall ? 0.38 : 0.5;
-  const pos = new THREE.Vector3(d.x * R0 * back, roomY + h, d.y * R0 * back), look = new THREE.Vector3(-d.x * R0 * (tall ? 0.02 : 0.1), roomY, -d.y * R0 * (tall ? 0.02 : 0.1));
+  // (from a little further round, if a lamp hangs just there, or on the way up)
+  const side = Math.atan2(d.x, d.y), from = (a: number) => new THREE.Vector3(Math.sin(a) * R0 * back, roomY + h, Math.cos(a) * R0 * back);
+  const [pos] = clearWay([0, 1, -1, 2, -2, 3, -3, 4, -4].map((k) => [from(side + k * 0.15)])), look = new THREE.Vector3(pos.x, 0, pos.z).multiplyScalar(-(tall ? 0.02 : 0.1) / back).setY(roomY);
   if (walk.enabled) { rig.pos.copy(camera.position); rig.target.copy(walk.look); rig.matchLens(); walk.disable(); }
   rig.fovTarget = tall ? 70 : 58;
   moveCam([camera.position.clone(), pos], [rig.target.clone(), look], Math.max(0.9, Math.min(1.8, camera.position.distanceTo(pos) / 9)));
@@ -568,7 +597,7 @@ function floorLand(at: THREE.Vector3, yaw: number | THREE.Vector3) {
   if (walk.enabled) { rig.pos.copy(camera.position); rig.target.copy(walk.look); rig.matchLens(); walk.disable(); }
   rig.fovTarget = 56;
   const over = Math.max((from.y + stand.y) / 2, Math.min(highest(), stand.y + Math.min(6, d * 0.2)));
-  moveCam([from, from.clone().lerp(stand, 0.55).setY(over), stand], [rig.target.clone(), look, look], followTime(d), () => {
+  moveCam([from, clearWay(aside(stand, 0.55, over))[0], stand], [rig.target.clone(), look, look], followTime(d), () => {
     if (mode !== 'floor' || follow || scrubber.scrubbing) return;      // (asked to follow on the way down: it goes on from here)
     begin();
   }, steer);
@@ -1538,20 +1567,8 @@ function wayOut(p: THREE.Vector3, at: (r: number, h: number) => THREE.Vector3) {
   if (cr > R - 0.3 || p.y > roomY + 2.6) return null;
   const exit = at(R, 1.65), far = Math.hypot(exit.x - p.x, exit.z - p.z), over = (k: number) => p.clone().lerp(exit, k).setY(roomY + 2.4);
   const ways = far > 2.5 && building && hallView.height > 2.8 ? [far < 5 ? [over(0.5)] : [over(1.6 / far), over(1 - 1.6 / far)], []] : [[]];
-  return ways.map((up) => [...up, ...(far > 0.5 ? [exit] : []), at(R + 6, 2.3)]).find((way) => !throughSomebody([p, ...way])) ?? null;
+  return ways.map((up) => [...up, ...(far > 0.5 ? [exit] : []), at(R + 6, 2.3)]).find((way) => berth([p, ...way]) >= 0) ?? null;
 }
-/** A flight along these goes through somebody, or into their hair (but for whoever the camera is that close to already). */
-function throughSomebody(points: THREE.Vector3[]) {
-  const way = new THREE.CatmullRomCurve3(points, false, 'centripetal'), q = new THREE.Vector3(), h = new THREE.Vector3(), near: number[] = [];
-  const hit = () => h.y + 0.3 > q.y && Math.hypot(h.x - q.x, h.z - q.z) < Math.min(0.45, Math.hypot(h.x - points[0].x, h.z - points[0].z) - 0.02);
-  for (let k = 1; k <= 60; k++) {
-    way.getPoint(k / 60, q);
-    if (crowd.shown().some((i) => { crowd.headPos(i, h); return hit(); })) return true;
-    if (audience.near(q.x, q.z, 0.45, near).some((i) => { audience.headAt(i, h); h.y += roomY; return hit(); })) return true;
-  }
-  return false;
-}
-
 /** Back out through the glass, still facing the room: the tower comes into view as you pull away, and the glass closes
  *  behind you before the room goes (frame() clears it once you're well out). If there's no way out like that, the screen dips
  *  and you're outside. */
@@ -2233,7 +2250,7 @@ if (recording) {
     walkTo: (x: number, z: number) => walk.goTo(new THREE.Vector3(x, 0, z)),
     /** debug: call someone (or a stranger, who comes by lift) over to the k-th table */
     callOver: (name: string, k: number) => room.callOver(name, spots.filter((sp) => !sp.bar)[k], audio.now()),
-    tables: () => spots.filter((sp) => !sp.bar).map((sp, k) => ({ k, x: +sp.pos.x.toFixed(2), z: +sp.pos.z.toFixed(2), people: sp.seats.map((st) => st.name) })),
+    tables: () => spots.filter((sp) => !sp.bar).map((sp, k) => ({ k, x: +sp.pos.x.toFixed(2), z: +sp.pos.z.toFixed(2), people: sp.seats.map((st) => st.name), lamp: !floorMode.plan?.tables[sp.index]?.tall && !!floorMode.table(sp.index)?.open })),
     lookAt: (x: number, z: number, pitch = walk.pitch) => { walk.yaw = Math.atan2(x - walk.pos.x, z - walk.pos.z); walk.pitch = pitch; },
     ensureAudio: () => audio.ensure(),
     /** what a frame costs the GPU: draw calls, triangles, and what's held */

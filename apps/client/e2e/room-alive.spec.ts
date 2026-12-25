@@ -4,7 +4,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { PLAY, step, call, enter, fixed, named, floor, drag, look, onMap, until, type W } from './room/drive.ts';
+import { PLAY, step, bend, brief, call, enter, fixed, named, floor, drag, look, onMap, until, type W } from './room/drive.ts';
 
 type T = Record<string, (...a: any[]) => any>;
 interface Other { name: string; far: number; home: number; seated: boolean; company: number }
@@ -1367,10 +1367,7 @@ test('words being read at the bottom of the picture aren\'t snatched up by a fac
 test('a quote: the name by a face is the name of whoever has that face; on foot they read it out, at the table the one quoted says it again', async ({ page }) => {
   // everyone is brief, and every answer starts with a line of what it answers, in that person's voice (as the server voices one)
   const answers = new Map(FLOOR.tables.flatMap((t) => t.turns.map((u) => [u.id, t.turns.find((x) => x.id === u.replyTo)?.by] as const)));
-  await page.route((u) => /^\/fx\/onepassword\/live\/c\//.test(u.pathname), async (r) => {
-    const side = await (await r.fetch()).json(), who = answers.get(+/c\/(\d+)\./.exec(r.request().url())![1]);
-    await r.fulfill({ json: { ...side, clips: [...(who ? [{ ...side.clips[0], who }] : []), side.clips[0]] } });
-  });
+  await bend(page, /^\/fx\/onepassword\/live\/c\//, (side, id) => ({ ...side, clips: [...(answers.get(id) ? [{ ...side.clips[0], who: answers.get(id) }] : []), side.clips[0]] }));
   await enter(page, 'onepassword', '&narrate&t=1h');
   /** the lines said in a while: whose words, whose comment, whose mouth moved and how far, and the name they were given */
   const lines = (secs: number) => page.evaluate(async (secs) => {
@@ -1421,11 +1418,10 @@ test('a link someone brings up floats over their hair, not across a face, howeve
   // other comment is angry enough to get up for)
   const url = 'https://example.github.io/somewhere/thatgoes/onandonfor/longerthanacaptioniswide.html';
   let late: Promise<void> | undefined, come = () => {};
-  await page.route((u) => /^\/fx\/onepassword\/live\/c\//.test(u.pathname), async (r) => {
-    const side = await (await r.fetch()).json();
-    const angry = +/c\/(\d+)\./.exec(r.request().url())![1] % 2 ? {} : { emotion: 'angry', stance: 'disagree', intensity: 0.95 };
+  await bend(page, /^\/fx\/onepassword\/live\/c\//, async (side, id) => {
+    const angry = id % 2 ? {} : { emotion: 'angry', stance: 'disagree', intensity: 0.95 };
     await late;
-    await r.fulfill({ json: { ...side, ...angry, links: [{ url, domain: 'example.com', text: url }], clips: side.clips.map((c: object, i: number) => (i ? c : { ...c, t: `Look at ${url} for this` })) } });
+    return { ...side, ...angry, links: [{ url, domain: 'example.com', text: url }], clips: side.clips.map((c: object, i: number) => (i ? c : { ...c, t: `Look at ${url} for this` })) };
   });
   await fixed(page);
   await enter(page, 'onepassword', '&narrate&t=1h');
@@ -1493,10 +1489,7 @@ test('a link someone brings up floats over their hair, not across a face, howeve
 test('whoever gets up to say something is who you see, though they begin with what they\'re answering, in the voice of whoever said it', async ({ page }) => {
   test.skip(!!test.info().project.use.hasTouch, 'once will do');
   const answers = new Map(FLOOR.tables.flatMap((t) => t.turns.map((u) => [u.id, t.turns.find((x) => x.id === u.replyTo)?.by] as const)));
-  await page.route((u) => /^\/fx\/onepassword\/live\/c\//.test(u.pathname), async (r) => {
-    const side = await (await r.fetch()).json(), who = answers.get(+/c\/(\d+)\./.exec(r.request().url())![1]);
-    await r.fulfill({ json: { ...side, clips: [...(who ? [{ ...side.clips[0], who }] : []), side.clips[0]] } });
-  });
+  await bend(page, /^\/fx\/onepassword\/live\/c\//, (side, id) => ({ ...side, clips: [...(answers.get(id) ? [{ ...side.clips[0], who: answers.get(id) }] : []), side.clips[0]] }));
   await fixed(page);
   await enter(page, 'onepassword', '&narrate&t=2h&force=angry');
   // (from the moment the camera is on somebody getting up: the first shot after it, if somebody else's words are still being said)
@@ -1522,10 +1515,7 @@ test('whoever gets up to say something is who you see, though they begin with wh
 for (const how of ['as they are', 'everybody brief', 'everybody brief, and up out of their chair']) test(`table after table, ${how}: nobody is a face that flashes by, and no cut only makes the picture twitch`, async ({ page }) => {
   test.skip(!!test.info().project.use.hasTouch, 'once will do');
   // (two to three seconds each: the view of the whole table is up for as long, and somebody has a word left by then)
-  if (how.includes('brief')) await page.route((u) => /^\/fx\/onepassword\/live\/c\//.test(u.pathname), async (r) => {
-    const side = await (await r.fetch()).json(), c = side.clips[0], d = 1.6 + (+/c\/(\d+)\./.exec(r.request().url())![1] % 7) * 0.25, n = Math.round(d * 30);
-    await r.fulfill({ json: { ...side, dur: d, clips: [{ ...c, d, env: c.env.slice(0, n), shape: c.shape.slice(0, n) }] } });
-  });
+  if (how.includes('brief')) await bend(page, /^\/fx\/onepassword\/live\/c\//, (side, id) => brief(side, 1.6 + (id % 7) * 0.25));
   await fixed(page);
   await enter(page, 'onepassword', `&narrate&t=2h${how.includes('chair') ? '&force=angry' : ''}`);
   const got = await page.evaluate(async () => {
@@ -1663,9 +1653,9 @@ test('the camera is never put behind a chair somebody is about to take: nobody c
 test('code somebody shows is there to read as they talk, without the step in it was written with, and what they say goes round it', async ({ page }) => {
   // (every comment shows some, stepped in as Hacker News asks for it, and enough of it to be in the way)
   const more = Array.from({ length: 8 }, (_, i) => `      python${i + 2}.7: this one is deprecated now - you want to try python${i + 3}`).join('\n');
-  await page.route((u) => /^\/fx\/onepassword\/live\/c\//.test(u.pathname), async (r) => {
-    const side = await (await r.fetch()).json(), clips = side.clips.map((c: { t: string }) => ({ ...c, t: `    ${c.t}` }));
-    await r.fulfill({ json: { ...side, clips, code: clips.map((c: { t: string }) => `${c.t.slice(0, 44)}\n${more}`) } });
+  await bend(page, /^\/fx\/onepassword\/live\/c\//, (side) => {
+    const clips = side.clips.map((c: { t: string }) => ({ ...c, t: `    ${c.t}` }));
+    return { ...side, clips, code: clips.map((c: { t: string }) => `${c.t.slice(0, 44)}\n${more}`) };
   });
   await enter(page, 'onepassword', '&narrate');
   const got = await page.evaluate(async () => {
@@ -1717,9 +1707,9 @@ test('a note has its place to itself: no table\'s sign shows through it', async 
 for (const [width, height] of [[844, 390], [667, 375]]) test(`on a phone on its side (${width} × ${height}), the first time you come: the words are never across the face of whoever says them, or under the map`, async ({ page }) => {
   test.skip(!test.info().project.use.hasTouch, 'a phone');
   await page.setViewportSize({ width, height });
-  await page.route((u) => u.pathname.endsWith('/onepassword/live/head.json'), async (r) => {
-    const head = await (await r.fetch()).json(); head.stories[head.tower[0]][0] = 'Ask HN: What would you have to see before you moved every password you have to somewhere else?';
-    await r.fulfill({ json: head });
+  await bend(page, /\/onepassword\/live\/head\.json$/, (head) => {
+    head.stories[head.tower[0]][0] = 'Ask HN: What would you have to see before you moved every password you have to somewhere else?';
+    return head;
   });
   await page.goto(`/?record&manual&webgl&data=/fx/onepassword/live/&play=${PLAY}&narrate`);
   await page.waitForFunction(() => (window as unknown as W).__ready === true);

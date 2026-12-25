@@ -1,7 +1,7 @@
 // What it looks like, measured on the picture itself: the city lit all the way round, a night sky over the hall that is the
 // night's, no snow indoors, white hair that's still hair under its lamp, and words you can read whatever is behind them.
 import { test, expect, type Page } from '@playwright/test';
-import { PLAY, step, call, enter, fixed, named, until, type W } from './room/drive.ts';
+import { PLAY, step, bend, call, enter, fixed, named, until, type W } from './room/drive.ts';
 
 type T = Record<string, (...a: any[]) => any>;
 /** the pictures are counted on a desktop's screen; a phone draws the same scene */
@@ -266,9 +266,9 @@ test('a phone\'s map opens big: its names clear of each other and of the key, al
 test('outside, whichever way up the phone is, and whatever its notch: the name, the buttons, the floor\'s card and the line of floors are clear of each other', async ({ page }) => {
   test.skip(!test.info().project.use.hasTouch, 'a phone\'s');
   // (a full tower, and titles that take two lines)
-  await page.route(/\/live\/head\.json$/, async (r) => {
-    const h = await (await r.fetch()).json(), ids = Array.from({ length: 30 }, (_, k) => 9000 + k), all = <X>(x: X) => Object.fromEntries(ids.map((id) => [id, x]));
-    await r.fulfill({ json: { ...h, tower: ids, floors: all(1), act: all(0), people: all(1204), heat: all(0.5), stories: all(['A title that says at some length what was found, by whom, and what became of it afterwards', 1512, 1651, 'someone', 'https://research.example.com/a']) } });
+  await bend(page, /\/live\/head\.json$/, (h) => {
+    const ids = Array.from({ length: 30 }, (_, k) => 9000 + k), all = <X>(x: X) => Object.fromEntries(ids.map((id) => [id, x]));
+    return { ...h, tower: ids, floors: all(1), act: all(0), people: all(1204), heat: all(0.5), stories: all(['A title that says at some length what was found, by whom, and what became of it afterwards', 1512, 1651, 'someone', 'https://research.example.com/a']) };
   });
   await page.goto(`/?record&manual&webgl&data=/fx/onepassword/live/&play=${PLAY}`);
   await page.waitForFunction(() => (window as unknown as W).__ready === true); await step(page, 60);

@@ -4,7 +4,7 @@
 // glass; from beside a table by the window you looked at the night until you'd turned round; and the way out was sometimes
 // through somebody's head.)
 import { test, expect, type Page } from '@playwright/test';
-import { call, enter, fixed, floor, step, until, PLAY, type W } from './room/drive.ts';
+import { bend, call, enter, fixed, floor, step, until, PLAY, type W } from './room/drive.ts';
 
 type T = Record<string, (...a: any[]) => any>;
 interface Left { cuts: number; dark: number; late: number[]; bare: number; askew: number; walls: number[]; swing: number; off: number; close: number; top: number; beyond: string[]; posts: number; lid: number; roof: number; out: number; lurch: number; pace: number; card: string; over: boolean }
@@ -293,7 +293,12 @@ test('with as little motion as may be, you\'re in the room, and out of it, witho
     await page.waitForFunction(() => (window as unknown as W).__ready === true); await step(page, 60);
     // (and again from as close to the tower as you can go: nearer than that hall's walls are)
     for (const way of fx === 'onepassword' ? ['in', 'out', 'in, from close by', 'out, close by'] : ['in', 'out']) {
-      const near = way.includes('close'); if (way === 'in, from close by') await page.evaluate(() => { const t = (window as unknown as { __tohn: T }).__tohn; t.orbit(1, 20, 0, t.scene().cam[1]); });
+      const near = way.includes('close');
+      if (way === 'in, from close by') {
+        const { width, height } = page.viewportSize()!; await page.mouse.move(width / 2, height / 3); await page.keyboard.down('Control');
+        await expect.poll(async () => { await page.mouse.wheel(0, -240); await step(page, 15); const { cam } = await call<{ cam: number[] }>(page, 'scene'); return Math.hypot(cam[0], cam[2]); }, { message: 'closer', timeout: 20_000 }).toBeLessThan(20.5);
+        await page.keyboard.up('Control');
+      }
       if (way.startsWith('in')) { await call(page, 'enter', 0); await until(page, 'in', (t) => t.mode() === 'floor', null, 20, 1e-9); }
       // (looking along the glass: what's at your back, the way out, isn't where you stand)
       else { await page.evaluate(() => { const t = (window as unknown as { __tohn: T }).__tohn, [x, , z] = t.scene().cam; t.lookAt(x + z * 9, z - x * 9); t.frame(1 / 30, false); }); await call(page, 'leave'); }
@@ -306,7 +311,7 @@ test('with as little motion as may be, you\'re in the room, and out of it, witho
       const door = await page.evaluate(() => { const { doorSlot, hidden } = (window as unknown as { __tohn: T }).__tohn.towerDebug(); return { doorSlot, hidden }; }), { on, R, clip } = await floor(page);
       // (nobody is talking yet: it's the wide shot, from further out than the tower's own glass)
       if (way.startsWith('in')) { expect(f.out).toBeLessThan(on ? 21 : GLASS); expect(door.hidden, `${what}in it`).toBeGreaterThanOrEqual(0); if (on) { expect(f.out).toBeGreaterThan(GLASS); expect(clip, `${what}its walls where they belong`).toBeGreaterThan(R); } }
-      else { expect(f.out).toBeGreaterThan(near ? 18 : 40); expect({ ...door, on }, `${what}the room has gone, and the tower is there`).toEqual({ doorSlot: -1, hidden: -1, on: false }); expect(f.still, 'metres the camera has gone in the last second, at the tower').toBeLessThan(1e-6); }
+      else { expect(f.out).toBeGreaterThan(near ? 18 : 40); if (near) expect(f.out, 'closer than its walls were').toBeLessThan(21); expect({ ...door, on }, `${what}the room has gone, and the tower is there`).toEqual({ doorSlot: -1, hidden: -1, on: false }); expect(f.still, 'metres the camera has gone in the last second, at the tower').toBeLessThan(1e-6); }
     }
   }
 });
@@ -332,9 +337,9 @@ test('left while the people round your table are still on their way back to thei
 
 test('the tower in your hand: let go of as it turns, it goes on round a little, and comes to rest, on a busy page too; held still first, or caught as it goes, it stays where it is', async ({ page }) => {
   // (a tower of a dozen floors: the one the fixture has, twelve times over)
-  await page.route('**/live/head.json', async (r) => {
-    const h = await (await r.fetch()).json(), tower = Array.from({ length: 12 }, (_, k) => h.tower[0] + k);
-    await r.fulfill({ json: { ...h, tower, ...Object.fromEntries(['floors', 'stories', 'act', 'people', 'heat'].map((k) => [k, Object.fromEntries(tower.map((sid) => [sid, h[k][h.tower[0]]]))])) } });
+  await bend(page, /\/live\/head\.json$/, (h) => {
+    const tower = Array.from({ length: 12 }, (_, k) => h.tower[0] + k);
+    return { ...h, tower, ...Object.fromEntries(['floors', 'stories', 'act', 'people', 'heat'].map((k) => [k, Object.fromEntries(tower.map((sid) => [sid, h[k][h.tower[0]]]))])) };
   });
   await page.goto(`/?record&manual&webgl&data=/fx/n5/live/&play=${PLAY}`);
   await page.waitForFunction(() => (window as unknown as W).__ready === true); await step(page, 90);

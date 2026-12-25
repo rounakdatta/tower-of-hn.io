@@ -31,6 +31,14 @@ export const fixed = (page: Page, seed = +(process.env.SEED ?? 1)) => page.addIn
   window.fetch = async (...what) => { coming++; try { const r = await ask(...what); await r.clone().arrayBuffer(); return r; } finally { coming--; } };
   (window as unknown as { __here: () => Promise<void> }).__here = async () => { for (let quiet = 0; quiet < 2; quiet = coming ? 0 : quiet + 1) await new Promise((r) => setTimeout(r)); };
 }, seed);
+/** What the server says at paths like this, changed on its way to the page: `how` is given it, and the comment it's about (0: it's
+ *  about none). (What the page has given up on, or still asks for as the test ends, is let go: it was the end of a test that had passed.) */
+export const bend = (page: Page, path: RegExp, how: (said: any, comment: number) => object | Promise<object>) => page.route((u) => path.test(u.pathname), async (r) => {
+  try { await r.fulfill({ json: await how(await (await r.fetch()).json(), +(/\/c\/(\d+)\./.exec(r.request().url())?.[1] ?? 0)) }); }
+  catch (e) { if (!/disposed|closed|already handled/i.test(String(e))) throw e; }
+});
+/** a comment said in `d` seconds, whatever it says */
+export const brief = (side: any, d: number) => { const c = side.clips[0], n = Math.round(d * 30); return { ...side, dur: d, clips: [{ ...c, d, env: c.env.slice(0, n), shape: c.shape.slice(0, n) }] }; };
 export interface Floor { on: boolean; R: number; height: number; clip: number; revealed: boolean; t: number; end: number; u: number; tables: number; people: number; here: number; said: number; by: string | null; playing: boolean; mode: string; line: boolean; band: [number, number] | null; valuetext: string }
 
 export async function enter(page: Page, fx: string, extra = '') {

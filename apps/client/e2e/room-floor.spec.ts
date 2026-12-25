@@ -4,7 +4,7 @@
 // directly; letting go plays the floor's narration from there, in the order the comments were written. Chromium, the
 // scene's clock stepped by hand; the line is driven with the real mouse, keys and touch input.
 import { test, expect } from '@playwright/test';
-import { PLAY, step, call, enter, floor, slider, at, drag, settle, same, type Floor, type W } from './room/drive.ts';
+import { PLAY, step, bend, brief, call, enter, fixed, floor, slider, at, drag, onMap, settle, same, type Floor, type W } from './room/drive.ts';
 
 test('the whole 1Password floor is one building: 58 tables, 356 people, every one placed, the walls drawn back to hold them', async ({ page }) => {
   await enter(page, 'onepassword');
@@ -175,27 +175,44 @@ test('following the floor, the camera faces whoever speaks: from across their ta
   expect(chairs, 'tables opened from a chair').toBeGreaterThan(20);
 });
 
-test('in a low room, too, the camera goes from table to table over people\'s heads', async ({ page }) => {
-  // (as far under its ceiling as in a hall, that was as high as their heads are: of fifteen flights in rooms of a few people,
-  // one was through somebody's. Here: the first three tables of a floor, a few comments each, brief ones)
+test('in a low room the camera goes from table to table, up to where you see all of it, and down to your feet, over people\'s heads and past every lamp', async ({ page }) => {
+  // (As far under a low ceiling as in a hall was as high as heads are: one flight in forty-five was through somebody's. And
+  // straight over, it was through the lamp of whichever table was on the way: one in four, in a room of a few dozen. Here: the
+  // tables of a floor at which people answer each other, a few comments each, brief ones)
   test.skip(!!test.info().project.use.hasTouch, 'the same flights on a phone');
-  await page.route((u) => u.pathname.startsWith('/fx/n50/live/f/'), async (r) => { const f = await (await r.fetch()).json(); await r.fulfill({ json: { ...f, tables: f.tables.filter((t: { turns: unknown[] }) => t.turns.length > 1).slice(0, 3).map((t: { turns: unknown[] }) => ({ ...t, turns: t.turns.slice(0, 3) })) } }); });
-  await page.route((u) => u.pathname.startsWith('/fx/n50/live/c/'), async (r) => { const side = await (await r.fetch()).json(), c = side.clips[0], n = 60; await r.fulfill({ json: { ...side, dur: 2, clips: [{ ...c, d: 2, env: c.env.slice(0, n), shape: c.shape.slice(0, n) }] } }); });
+  await bend(page, /^\/fx\/n50\/live\/f\//, (f) => ({ ...f, tables: f.tables.filter((t: { turns: unknown[] }) => t.turns.length > 1).map((t: { turns: unknown[] }) => ({ ...t, turns: t.turns.slice(0, 3) })) }));
+  await bend(page, /^\/fx\/n50\/live\/c\//, (side) => brief(side, 2));
+  await fixed(page);
   await enter(page, 'n50', '&narrate');
-  const { height } = await floor(page); expect(height, 'a low room').toBeLessThan(2.6);
-  const hops = await page.evaluate(async () => {
-    const t = (window as unknown as { __tohn: Record<string, (...a: any[]) => any> }).__tohn, all: { far: number; up: number; near: number }[] = []; let way: number[][] = [], near = 9;
-    for (let n = 0; n < 1500; n++) {
-      t.frame(1 / 30, false); if (n % 10 === 9) await new Promise((r) => setTimeout(r, 2));
-      const c = t.scene().cam as number[];
-      if (t.floorView().busy) { way.push([c[0], c[1] - t.towerDebug().roomY, c[2]]); near = Math.min(near, ...t.everybody().map((p: { x: number; y: number; z: number }) => Math.hypot(p.x - c[0], p.y - c[1], p.z - c[2]))); continue; }
-      if (way.length) { const a = way[0], z = way[way.length - 1], from = (p: number[]) => Math.hypot(p[0] - a[0], p[2] - a[2]), far = from(z), mid = way.reduce((m, p) => (Math.abs(from(p) - far / 2) < Math.abs(from(m) - far / 2) ? p : m)); all.push({ far, up: mid[1], near }); }
-      way = []; near = 9;
+  const { height, R } = await floor(page); expect(height, 'a low room').toBeLessThan(2.6);
+  /** every flight there is, till `most` of them are over: how far, how high half way, how far aside of the straight line, and how near to
+   *  a head it came, and to the middle of a lampshade */
+  const flights = (frames: number, most = 99) => page.evaluate(async ([frames, most]) => {
+    const t = (window as unknown as { __tohn: Record<string, (...a: any[]) => any> }).__tohn, here = (window as unknown as { __here: () => Promise<void> }).__here, roomY = t.towerDebug().roomY;
+    const all: { far: number; up: number; aside: number; head: number; lamp: number }[] = []; let way: number[][] = [], head = 9, lamp = 9;
+    for (let n = 0; n < frames && all.length < most; n++) {
+      t.frame(1 / 30, false); if (n % 10 === 9) await here();
+      const [x, y, z] = t.scene().cam as number[], going = t.floorView().busy;
+      if (going || way.length) { way.push([x, y - roomY, z]); for (const p of t.everybody()) head = Math.min(head, Math.hypot(p.x - x, p.y - y, p.z - z)); for (const l of t.tables()) if (l.lamp) lamp = Math.min(lamp, Math.hypot(l.x - x, roomY + 1.92 - y, l.z - z)); }
+      if (going || !way.length) continue;
+      const a = way[0], b = way[way.length - 1], far = Math.hypot(b[0] - a[0], b[2] - a[2]), on = (p: number[]) => ((p[0] - a[0]) * (b[0] - a[0]) + (p[2] - a[2]) * (b[2] - a[2])) / (far || 1), off = (p: number[]) => Math.abs((p[0] - a[0]) * (b[2] - a[2]) - (p[2] - a[2]) * (b[0] - a[0])) / (far || 1);
+      all.push({ far, up: way.reduce((m, p) => (Math.abs(on(p) - far / 2) < Math.abs(on(m) - far / 2) ? p : m))[1], aside: Math.max(...way.map(off)), head, lamp }); way = []; head = lamp = 9;
     }
-    return all.filter((h) => h.far > 2.5);
-  });
-  expect(hops.length, 'flights across the room').toBeGreaterThan(2);
-  for (const h of hops) { expect(h.up, `metres up, half way (of ${h.far.toFixed(1)} m)`).toBeGreaterThan(1.95); expect(h.up, 'and under the ceiling').toBeLessThan(height - 0.25); expect(h.near, 'metres to the nearest head').toBeGreaterThan(0.25); }
+    return all;
+  }, [frames, most] as const);
+  const past = (f: { head: number; lamp: number }, what: string) => { expect(f.head, `${what}: metres to the nearest head`).toBeGreaterThan(0.25); expect(f.lamp, `${what}: metres to the middle of a lampshade`).toBeGreaterThan(0.45); };
+  const hops = (await flights(1700)).filter((h) => h.far > 2.5);
+  expect(hops.length, 'flights across the room').toBeGreaterThan(5);
+  for (const h of hops) { past(h, `${h.far.toFixed(1)} m across`); expect(h.up, `metres up, half way (of ${h.far.toFixed(1)} m)`).toBeGreaterThan(1.95); expect(h.up, 'and under the ceiling').toBeLessThan(height - 0.25); }
+  expect(hops.filter((h) => h.aside > 0.3).length, 'that went round one').toBeGreaterThan(0);
+  // (from beside each table: a hand on the line, and off it; and over to the other side of the room, by the map)
+  const spots = await call<{ k: number; x: number; z: number; lamp: boolean }[]>(page, 'tables');
+  for (const { k, x, z } of spots) {
+    await call(page, 'goTo', k); await step(page, 150);
+    const held = await drag(page, 0.9, 0.96, 3, 0), [up] = await flights(90, 1); expect(up, `table ${k}: up to the wide shot`).toBeTruthy(); past(up, `from table ${k} up to the wide shot`);
+    await held.up(); const [on] = await flights(90, 1); expect(on, `table ${k}: on to whoever speaks`).toBeTruthy(); past(on, `from the wide shot to whoever speaks (${k})`);
+    const r = Math.hypot(x, z) || 1; await onMap(page, { x: (-x / r) * (R - 1.6), z: (-z / r) * (R - 1.6) }); const [down] = await flights(120, 1); expect(down, `table ${k}: and down on the other side`).toBeTruthy(); past(down, `down to your feet (${k})`);
+  }
 });
 
 test('a drag asks the voice server for nothing; letting go asks once at most', async ({ page }) => {
