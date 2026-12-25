@@ -153,9 +153,9 @@ test('counts only ever say what has happened: people and tables never exceed the
 
 test('5,000 people and 58 tables: the clock is built in well under a frame budget per question', () => {
   const f = hnFloor({ people: 5000, tables: 58, seed: 99 });
-  const t0 = performance.now();
   const c = floorClock(f)!;
-  const built = performance.now() - t0;
+  // (the best of three, as in building.test.ts)
+  const took = () => { const t0 = performance.now(); floorClock(f); return performance.now() - t0; }, built = Math.min(took(), took(), took());
   const r = rng(5);
   const t1 = performance.now();
   for (let s = 0; s < 1000; s++) { const t = r() * c.end; presentAt(c, t); for (let k = 0; k < c.tables.length; k++) tableAt(c, k, t); }
