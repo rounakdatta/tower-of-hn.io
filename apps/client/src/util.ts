@@ -85,3 +85,7 @@ export function dedent(code: string): string {
   const lines = code.replace(/\s+$/, '').split('\n'), by = Math.min(...lines.filter((l) => l.trim()).map((l) => l.search(/\S/)));
   return lines.map((l) => l.slice(by)).join('\n').replace(/^\n+/, '');
 }
+
+/** Asked for, and given up on after a while: a signal that goes just after the asking leaves a request hanging for minutes, and
+ *  whatever waits for it with it. */
+export const get = (url: string, secs: number, how: RequestInit = {}) => fetch(url, { ...how, signal: AbortSignal.timeout?.(secs * 1000) });

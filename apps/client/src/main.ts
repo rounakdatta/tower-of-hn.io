@@ -34,7 +34,7 @@ import { FloorVoice } from './floorvoice.ts';
 import { HallSound } from './hallsound.ts';
 import { floorModel, type FloorModel } from './floorline.ts';
 import { tOf, uOf, latest, seatFrom, tableAt, countUpTo, saidBy, saidAfter } from './floortime.ts';
-import { clamp, count, esc, hash32 } from './util.ts';
+import { clamp, count, esc, get, hash32 } from './util.ts';
 import { sayer, type Face } from './caption.ts';
 import { DARK, Rig } from './rig.ts';
 import { UI } from './ui.ts';
@@ -1084,7 +1084,7 @@ function hush() { peekSeq++; preview?.stop(); preview = undefined; }
 async function peek(sid: number) {
   if (recording || !audio.live || document.hidden) return;
   const me = ++peekSeq;                  // a newer peek, or a hush, makes this one stand down
-  const f = await sync.floor(sid).catch(() => null);
+  const f = await sync.floor(sid);
   const ready = f?.tables.filter((t) => t.turns.length >= 2 && t.turns[0].v).slice(0, 3) ?? [];
   const v = ready[Math.floor(Math.random() * ready.length)]?.turns[0].v;
   if (!v) return;
@@ -1152,7 +1152,7 @@ async function enterFloor(sid: number, push = false, listen = false) {
   if (!sync.head) return;
   const rank = sync.head.tower.indexOf(sid), nth = ++entering;
   // (a button that seems to do nothing is pressed again, or given up on)
-  const slow = setTimeout(() => ui.toast('Opening the floor…'), 700), floor = await sync.floor(sid).catch(() => null);
+  const slow = setTimeout(() => ui.toast('Opening the floor…'), 700), floor = await sync.floor(sid);
   clearTimeout(slow);
   if (nth !== entering) return;                            // (another floor picked while this one was on its way, or you've left: that, then)
   if (!floor && rank >= 0) ui.toast('That floor isn’t answering. Try again', () => enterFloor(sid, push, listen));
@@ -1742,10 +1742,10 @@ function showProfile(name: string, prefer?: number) {
   let p = profiles.get(name);
   if (!p) {
     // busy writing other cards: once more after a moment. Nothing at all: the card stays, without the summary
-    const get = (again: boolean): Promise<unknown> => fetch(`/profile/${encodeURIComponent(name)}`)
-      .then((r) => (r.ok ? r.json() : r.status === 503 && again ? new Promise((ok) => setTimeout(ok, 3000)).then(() => get(false)) : null))
+    const ask = (again: boolean): Promise<unknown> => get(`/profile/${encodeURIComponent(name)}`, 60)
+      .then((r) => (r.ok ? r.json() : r.status === 503 && again ? new Promise((ok) => setTimeout(ok, 3000)).then(() => ask(false)) : null))
       .catch(() => null);
-    p = get(true);
+    p = ask(true);
     profiles.set(name, p);
     p.then((x) => { if (!x) profiles.delete(name); });
   }
