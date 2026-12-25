@@ -21,12 +21,14 @@ export class Heads {
   /** how fast it's going, round and down (rad/s), and when it was last looked after (s) */
   private v = new Float32Array(0);
   private when = new Float64Array(0);
+  /** the last picture each of them was in */
+  private last = new Int32Array(0);
 
   /** Room for `n` heads: those there are stay as they are. */
   grow(n: number) {
-    const { at, v, when } = this;
-    this.at = new Float32Array(n * 4); this.v = new Float32Array(n * 2); this.when = new Float64Array(n).fill(-1e9);
-    this.at.set(at.subarray(0, n * 4)); this.v.set(v.subarray(0, n * 2)); this.when.set(when.subarray(0, n));
+    const { at, v, when, last } = this;
+    this.at = new Float32Array(n * 4); this.v = new Float32Array(n * 2); this.when = new Float64Array(n).fill(-1e9); this.last = new Int32Array(n).fill(-9);
+    this.at.set(at.subarray(0, n * 4)); this.v.set(v.subarray(0, n * 2)); this.when.set(when.subarray(0, n)); this.last.set(last.subarray(0, n));
   }
 
   /**
@@ -52,8 +54,17 @@ export class Heads {
     this.v[k] = Math.max(-QUICK, Math.min(QUICK, (this.v[k] - c * w * dt) * e));
   }
 
-  /** nobody has looked after person i's head for so long (s): they weren't in the picture */
-  behind(i: number, now: number, long = 0.2) { return now - this.when[i] > long; }
+  /** nobody has looked after person i's head for a while: they weren't in the picture */
+  behind(i: number, now: number) { return now - this.when[i] > 0.2; }
+  /** Person i, far off, is in the picture numbered `frame`: is it their head's turn? Every third picture, and in the first
+   *  they're in again. (After a cut they looked where they had when last seen, and somewhere else a frame later. By the clock
+   *  it can't be told: out of it for one frame, and looked after in the one before that, was no time at all, and still a
+   *  frame too long.) */
+  due(i: number, frame: number) {
+    const again = this.last[i] < frame - 1;
+    this.last[i] = frame;
+    return again || (i + frame) % 3 === 0;
+  }
 
   /** Person i's head is like this now, and still: they were acting, and are one of the crowd again. */
   set(i: number, yaw: number, down: number, now: number) {

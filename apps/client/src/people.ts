@@ -8,7 +8,7 @@ import { hash32 } from './util.ts';
 import { R, ROOM } from './world.ts';
 import { bodyGeo, headGeo, hairGeo, shadeGeo, bodyMaterial, headMaterial, hairMaterial, shadeMaterial, lookOf, writeLook, LOOK, type Look, type N, type Person as Drawn } from './figure.ts';
 import { QUICK } from './heads.ts';
-import { BONES, BONE, SEAT_LIFT, paceOf, restInto, restsOf, shifted, solve, stance } from './pose.ts';
+import { ask, BONES, BONE, LIMBS, SEAT_LIFT, gesturing, paceOf, restInto, restsOf, shifted, solve, stance, type Busy } from './pose.ts';
 export { lookOf, type Look } from './figure.ts';
 /** how much of a smile someone has when nothing's going on (audience.ts says the same in the shader) */
 export const restingSmile = (phase: number) => 0.08 + phase * 0.22;
@@ -43,7 +43,7 @@ type Field = keyof typeof EASE;
 const FIELDS = Object.keys(EASE) as Field[], NF = FIELDS.length, RATE = FIELDS.map((f) => EASE[f][0] as number), HEAVY = FIELDS.map((f) => EASE[f][1] === 1), STAND_F = FIELDS.indexOf('stand');
 /** how fast each may go, at the most (per second): a head, and slower than that the shoulders. Asked to look over their
  *  other shoulder, somebody whipped round at 700 degrees a second. (The rest: as fast as it likes) */
-const TOP = FIELDS.map((f) => (f === 'yaw' ? QUICK : f === 'turn' ? QUICK * 0.67 : 1e9));
+const TURNS = QUICK * 0.67, TOP = FIELDS.map((f) => (f === 'yaw' ? QUICK : f === 'turn' ? TURNS : 1e9));
 /** Live expression of one person. The numbers live in one typed array (a plain object's fractions get re-boxed on every
  *  write in V8, which made garbage every frame), with names on them. */
 export type Expr = { [K in Field]: number } & { readonly v: Float64Array };
@@ -70,7 +70,8 @@ interface Person {
   name: string; look: Look; pose: Pose; expr: Expr; target: Expr; walk?: Walk;
   /** how fast each number with weight is changing */
   speed: Float64Array;
-  /** how far round a step they are (radians), and how long the step is (m; 0: standing still) */
+  /** how far round a step they are (radians), and how long the step is (m; 0: standing still); and how far the whole of them
+   *  is still turned from the way they face, just arrived somewhere, and how fast that's going (rad, rad/s) */
   gait: Float64Array;
   /** the poses they rest in (pose.ts) */
   rests: number[];
@@ -91,6 +92,8 @@ const bodyRoom = (p: Person) => 0.215 * p.look.width + (p.pose.seated ? 0.06 : 0
 /** What a walker steers round: the wider of body and head. */
 function roomOf(p: Person) { return Math.max(bodyRoom(p), headRoom(p)); }
 const SHOVE_MAX = 0.25;           // how far someone standing steps aside for a passer-by
+const COMING = 0.2;               // somebody with less of them than this to see is only just appearing
+const HURRY = 2;                  // the fastest anybody gets out of anybody's way (m/s)
 /** lengths without Math.hypot: it's a variadic built-in that optimised code doesn't inline, so every call boxed its
  *  numbers into garbage (thousands a frame here); these compile to a few multiplies and one sqrt */
 const len = (x: number, z: number) => Math.sqrt(x * x + z * z);
@@ -213,7 +216,7 @@ export class Crowd {
 
   private newcomer(name: string, pose: Pose): Person {
     const look = lookOf(name);
-    return { name, look, pose, expr: expr(), target: expr(), speed: new Float64Array(NF), gait: new Float64Array(2), rests: restsOf(look.phase), see: 1 };
+    return { name, look, pose, expr: expr(), target: expr(), speed: new Float64Array(NF), gait: new Float64Array(4), rests: restsOf(look.phase), see: 1 };
   }
   /** person i's look, into their row */
   private dress(i: number) { writeLook(this.who, i * LOOK * 4, this.people[i].look); this.u.who.value.needsUpdate = true; }
@@ -247,9 +250,9 @@ export class Crowd {
   index(name: string) { const i = this.byName.get(name); return i === undefined || this.people[i].hidden ? -1 : i; }
 
   /** Someone steps into the room (CROWD_V2): their old slot if they had one, else a new one, else the slot of someone
-   *  long gone (hidden). Their index, or -1 if the room's crowd is full of people who are all here. `turned`: where their
-   *  head was turned as one of the audience (they take over from there). */
-  show(name: string, pose: Pose, turned?: { yaw: number; down: number }): number {
+   *  long gone (hidden). Their index, or -1 if the room's crowd is full of people who are all here. `was`: how they were as
+   *  one of the audience, which they take over from: where their head was turned, and what their hands were doing. */
+  show(name: string, pose: Pose, was?: { yaw: number; down: number; busy?: Busy }): number {
     let i = this.byName.get(name) ?? -1;
     if (i >= 0 && !this.people[i].hidden) return i;
     if (this.fading.has(i)) i = -1;                       // (still fading where they were: this is them somewhere else)
@@ -267,7 +270,12 @@ export class Crowd {
     p.hidden = false; p.pose = { ...pose, pos: pose.pos.clone() }; p.walk = undefined; p.shove = undefined;
     p.see = 1; this.fading.delete(i);
     this.calmDown(p);
-    if (turned) { p.expr.yaw = p.target.yaw = turned.yaw; p.expr.nod = p.target.nod = turned.down / NOD; p.expr.smile = restingSmile(p.look.phase); }
+    if (was) {
+      const e = p.expr, busy = was.busy;
+      e.yaw = p.target.yaw = was.yaw; e.nod = p.target.nod = was.down / NOD; e.smile = restingSmile(p.look.phase);
+      // (in the middle of a gesture: an arm that was up was hanging at their side in the next frame)
+      if (busy) { e.lean = busy.talk * 0.2; for (const [n, k] of [F_LX, F_RX].entries()) { e.v[k - 1] = busy.up; gesturing(busy.how, n, p.look.height, p.look.width, e.v, k); } }
+    }
     this.place(i); this.flush();
     return i;
   }
@@ -287,6 +295,8 @@ export class Crowd {
   /** how much of person i is drawn (0..1) */
   visible(i: number) { const p = this.people[i]; return !p || (p.hidden && !this.fading.has(i)) ? 0 : p.see; }
   isHidden(i: number) { return !!this.people[i]?.hidden; }
+  /** is somebody (other than `but`) where a body at (x, z) would be, or against it? */
+  someone(x: number, z: number, but = -1) { return this.people.some((p, i) => i !== but && !p.hidden && len(p.pose.pos.x + (p.shove?.x ?? 0) - x, p.pose.pos.z + (p.shove?.z ?? 0) - z) < 0.5); }
   /** everyone who isn't back in the audience (their indices) */
   shown() { return this.people.flatMap((p, i) => (p.hidden ? [] : [i])); }
 
@@ -349,7 +359,7 @@ export class Crowd {
     // seated people can stand: the chair steps back and the body rises (inlined, no garbage: this is asked a few
     // thousand times a frame while people walk and lean)
     const st = p.pose.seated ? p.expr.stand : 1, back = p.pose.seated ? 0.06 * st : 0;
-    const yb = p.pose.facing + p.expr.turn, bodyH = 0.54 * p.look.height * (1 + 1.5 * st), pitch = p.expr.lean * 0.25;
+    const yb = p.pose.facing + p.gait[2] + p.expr.turn, bodyH = 0.54 * p.look.height * (1 + 1.5 * st), pitch = p.expr.lean * 0.25;
     const off = Math.sin(pitch) * bodyH;
     return out.set(p.pose.pos.x + (p.shove?.x ?? 0) - Math.sin(p.pose.facing) * back + Math.sin(yb) * off,
       this.group.position.y + p.pose.pos.y + SEAT_LIFT * (1 - st) + bodyH * Math.cos(pitch) + 0.17,
@@ -374,7 +384,13 @@ export class Crowd {
   target(i: number) { return this.people[i]?.target; }
 
   /** Which way person i's head is turned (in the world), and how far down. */
-  headWay(i: number) { const { pose, expr: e } = this.people[i]; return { way: pose.facing + e.turn + clampYaw(e.yaw), down: e.nod * NOD + e.lean * 0.1 }; }
+  headWay(i: number) { const { pose, gait, expr: e } = this.people[i]; return { way: pose.facing + gait[2] + e.turn + clampYaw(e.yaw), down: e.nod * NOD + e.lean * 0.1 }; }
+
+  /** ...and where their elbows, hands, knees and feet are, as they're drawn (the room's space; for checks) */
+  limbs(i: number) {
+    const a = this.act, o = i * TEXELS * 4, q = o + T_PLACE * 4, s = Math.sin(a[q + 3]), c = Math.cos(a[q + 3]), w = this.people[i].look.width;
+    return LIMBS.map((k) => { const x = a[o + k * 8] * w, z = a[o + k * 8 + 2] * w; return [a[q] + x * c + z * s, a[q + 1] + a[o + k * 8 + 1], a[q + 2] + z * c - x * s]; });
+  }
 
   /** Person i's row: every bone from where their head is and what their hands and feet are doing, and their face. */
   private place(i: number) {
@@ -390,24 +406,18 @@ export class Crowd {
     s.hp = e.nod * NOD + e.lean * 0.1 - e.bounce * 0.22; s.hw = e.turn + clampYaw(e.yaw); s.hr = e.tilt * 0.32 + Math.sin(t * 0.7 + look.phase * 9) * 0.03;
     s.shrug = e.shrug * 0.045 + laugh * 0.8 + Math.sin(t * 1.6 + look.phase * 6.28) * 0.0025;
     s.stride = stride; s.reach = p.gait[1];
-    const mug = restInto(s, p.rests, this.calm ? 0 : shifted(look.phase, t));
-    // hands: at rest, or wherever they've been asked to be. What's up by the face goes with the head, the rest with the chest
-    const ct = Math.cos(e.turn), sn = Math.sin(e.turn), swing = going * Math.cos(stride) * 0.15;
+    const mug = restInto(s, p.rests, this.calm ? 0 : shifted(look.phase, t)), swing = going * Math.cos(stride) * 0.15;
+    // hands: at rest, or wherever they've been asked to be
     for (let n = 0; n < 2; n++) {
-      const h = n ? s.r : s.l, k = n ? F_RX : F_LX, w = e.v[k - 1], v = e.v;
-      if (w > 0.002) {
-        const f = 0.55 + 0.45 * Math.max(0, Math.min(1, (v[k + 1] + 0.38) / 0.2));
-        const x = s.hx * f + v[k] * ct + v[k + 2] * sn, y = s.hy + v[k + 1], z = s.hz * f + v[k + 2] * ct - v[k] * sn;
-        h[0] += (x - h[0]) * w; h[1] += (y - h[1]) * w; h[2] += (z - h[2]) * w;
-        h[3] += (v[k + 3] * ct + v[k + 5] * sn - h[3]) * w; h[4] += (v[k + 4] - h[4]) * w; h[5] += (v[k + 5] * ct - v[k + 3] * sn - h[5]) * w;
-      }
+      const h = n ? s.r : s.l, k = n ? F_RX : F_LX;
+      if (e.v[k - 1] > 0.002) ask(s, n, e.v, k, e.v[k - 1]);
       h[2] += n ? swing : -swing; h[1] += Math.abs(swing) * 0.22;
     }
     const o = i * TEXELS * 4, a = this.act;
     solve(a, o, s);
     a[o + BONE.handR * 8 + 3] = mug * Math.max(0, 1 - e.holdR * 1.5); a[o + T_SEE * 4 + 3] = p.see;
     const q = o + T_PLACE * 4;
-    a[q] = pose.pos.x + (p.shove?.x ?? 0) - Math.sin(pose.facing) * back; a[q + 1] = pose.pos.y; a[q + 2] = pose.pos.z + (p.shove?.z ?? 0) - Math.cos(pose.facing) * back; a[q + 3] = pose.facing;
+    a[q] = pose.pos.x + (p.shove?.x ?? 0) - Math.sin(pose.facing) * back; a[q + 1] = pose.pos.y; a[q + 2] = pose.pos.z + (p.shove?.z ?? 0) - Math.cos(pose.facing) * back; a[q + 3] = pose.facing + p.gait[2];
     // the face: five rows (face.ts)
     a[q + 4] = e.open; a[q + 5] = e.wide; a[q + 6] = e.press; a[q + 7] = e.bite;
     a[q + 8] = e.lid * (1 - e.shut); a[q + 9] = e.low; a[q + 10] = e.lidTilt; a[q + 11] = e.happy;
@@ -424,6 +434,7 @@ export class Crowd {
     const p = this.people[i];
     if (!p || !path.length) return;
     if (p.shove) { p.pose.pos.x += p.shove.x; p.pose.pos.z += p.shove.z; p.shove.x = p.shove.z = 0; }   // set off from where they stand
+    p.pose.facing += p.gait[2]; p.gait[2] = p.gait[3] = 0;                                               // (and the way they're turned)
     const n = new Float64Array(7);
     if (p.walk) { n[W_V] = p.walk.n[W_V]; n[W_SPIN] = p.walk.n[W_SPIN]; }
     n[W_BEST] = Infinity; n[W_X0] = n[W_Z0] = NaN;
@@ -482,6 +493,7 @@ export class Crowd {
     if (!clear) return;
     // then nobody inside anybody: a few rounds over every walker together (one fix can make another, in a jam);
     // done as soon as a round has nothing left to fix
+    this.sidle = HURRY * dt / 4;
     for (let round = 0; round < 4; round++) {
       let fixed = 0;
       for (let wi = 0; wi < nw; wi++) { const p = this.people[walkers[wi]]; if (p.walk && !p.pose.seated) { this.separate(walkers[wi], clear); fixed += this.moved[0]; } }
@@ -492,7 +504,11 @@ export class Crowd {
       if (!w || p.pose.seated || Number.isNaN(w.n[W_X0])) continue;
       const wn = w.n, x0 = wn[W_X0], z0 = wn[W_Z0];
       const pos = p.pose.pos, next = w.path[0];
-      const moved = len(pos.x - x0, pos.z - z0);
+      let moved = len(pos.x - x0, pos.z - z0);
+      // (nobody is somewhere else from one frame to the next. Setting off from against the glass, or with somebody suddenly in
+      // their way, they get clear of it within a few)
+      const most = HURRY * dt / moved;
+      if (most < 1 && p.see > COMING) { pos.x = x0 + (pos.x - x0) * most; pos.z = z0 + (pos.z - z0) * most; moved *= most; }
       if (moved > 1e-4) {                                 // face the way they actually move
         const head = Math.atan2(pos.x - x0, pos.z - z0), da = Math.atan2(Math.sin(head - p.pose.facing), Math.cos(head - p.pose.facing));
         // (a body gathers way as it turns: somebody setting off home was the other way round in three frames)
@@ -520,10 +536,10 @@ export class Crowd {
         if (!w.path.length) {
           p.walk = undefined;
           p.target.holdL = p.target.holdR = 0; p.target.lean = 0.05;
-          // turn to the table smoothly: the body keeps its heading and eases round (turn decays to the new facing)
-          const prev = p.pose.facing;
-          p.pose.facing = w.face;
-          p.expr.turn = Math.atan2(Math.sin(prev - w.face), Math.cos(prev - w.face)); p.target.turn = 0;
+          // turned to the table from here on, and all of them comes round to it (update()): only their shoulders did, over
+          // feet that had turned as much as half way round in one frame
+          const d = p.pose.facing - w.face;
+          p.pose.facing = w.face; g[2] = Math.atan2(Math.sin(d), Math.cos(d)); g[3] = wn[W_SPIN];
           w.onArrive?.();
         }
       }
@@ -552,6 +568,7 @@ export class Crowd {
   /** Walker i out of everyone (and every table, and the lens), exactly: two walkers share the correction; someone
    *  standing gives way a little (up to SHOVE_MAX, and it eases back); the seated, the tables and the lens don't. */
   private moved = new Float64Array(1);                    // how far the last separate() moved its walker
+  private sidle = 0;                                      // how far somebody standing goes for it, at the most
   private separate(i: number, clear: { x: number; z: number; r: number }[]) {
     const p = this.people[i], pos = p.pose.pos, me = roomOf(p), mb = bodyRoom(p), mh = headRoom(p), hi = this.hA, hj = this.hB;
     const x0 = pos.x, z0 = pos.z;
@@ -578,11 +595,15 @@ export class Crowd {
           if (oh > over) { over = oh; if (hd > 1e-5) { nx = hx / hd; nz = hz / hd; } }
         }
         if (over <= 0) continue;
+        // (whoever has only just appeared there makes way for those you can see, all of it: called over as the last to speak
+        // was leaving, they pushed them a quarter of a metre aside in the frame they came)
+        const give = over * (p.see < COMING === q.see < COMING ? 0.5 : p.see < COMING ? 0 : 1);
         if (q.walk && !q.pose.seated) {                   // both moving: each gives half (someone still getting up
                                                           // out of their chair is seated until they're up)
-          pos.x += nx * over / 2; pos.z += nz * over / 2; q.pose.pos.x -= nx * over / 2; q.pose.pos.z -= nz * over / 2;
+          pos.x += nx * (over - give); pos.z += nz * (over - give); q.pose.pos.x -= nx * give; q.pose.pos.z -= nz * give;
         } else if (!q.pose.seated) {                      // standing: they shift aside, as far as they will, into free room
-          let tx = sx - nx * over * 0.5, tz = sz - nz * over * 0.5;
+          const by = q.see < COMING ? give : Math.min(give, this.sidle);
+          let tx = sx - nx * by, tz = sz - nz * by;
           const want = len(tx, tz);
           if (want > SHOVE_MAX) { tx *= SHOVE_MAX / want; tz *= SHOVE_MAX / want; }
           this.at[0] = q.pose.pos.x + tx; this.at[1] = q.pose.pos.z + tz;
@@ -690,7 +711,7 @@ export class Crowd {
     this.stepWalkers(dt);
     this.settleShoves(dt);
     for (let k = 0; k < NF; k++) DECAY[k] = Math.exp(-RATE[k] * dt);
-    const sit = Math.exp(-4.2 * dt), stop = Math.exp(-9 * dt);
+    const sit = Math.exp(-4.2 * dt), stop = Math.exp(-9 * dt), round = Math.exp(-6 * dt);
     for (const i of this.active) {
       const p = this.people[i];
       if (!p || p.hidden) continue;
@@ -704,7 +725,13 @@ export class Crowd {
         const down = k === STAND_F && x > 0, w = down ? 4.2 : RATE[k], z = down ? sit : DECAY[k], c = sp[k] + w * x, top = TOP[k], most = top * dt;
         e[k] += Math.max(-most, Math.min(most, (x + c * dt) * z - x)); sp[k] = Math.max(-top, Math.min(top, (sp[k] - c * w * dt) * z));
       }
-      if (!p.walk && p.gait[1] > 0) p.gait[1] = p.gait[1] < 0.004 ? 0 : p.gait[1] * stop;   // the last step closes up
+      const g = p.gait;
+      if (!p.walk && g[1] > 0) g[1] = g[1] < 0.004 ? 0 : g[1] * stop;                       // the last step closes up
+      if (g[2]) {                                                                           // coming round, in small steps
+        const c = g[3] + 6 * g[2], most = TURNS * dt, by = Math.max(-most, Math.min(most, (g[2] + c * dt) * round - g[2]));
+        g[3] = Math.max(-TURNS, Math.min(TURNS, (g[3] - c * 6 * dt) * round)); g[2] += by; g[0] += Math.abs(by) * 2; g[1] = Math.max(g[1], Math.min(0.06, Math.abs(g[3]) * 0.03));
+        if (Math.abs(g[2]) < 0.002) g[2] = g[3] = 0;
+      }
       if (p.expr.lean > 0.02 && !p.walk) this.roomToLean(i);
       this.place(i);
     }

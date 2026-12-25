@@ -11,7 +11,7 @@ import {
   If, uniform, textureLoad, ivec2, int, float, vec2, vec3, vec4, sin, clamp, smoothstep, mix, step, abs, max, select, attribute, length, texture, normalize, fract, floor,
 } from 'three/tsl';
 import { bodyGeo, headGeo, hairGeo, shadeGeo, bodyMaterial, headMaterial, hairMaterial, shadeMaterial, euler, lookOf, writeLook, LOOK, type Lod, type N, type Person } from './figure.ts';
-import { BONES, SEAT_LIFT, TALKS, TALK_ROW, headY, restPoses, restsOf } from './pose.ts';
+import { BONES, LIMBS, POSE, SEAT_LIFT, TALKS, TALK_ROW, headY, restPoses, restsOf, shifted, type Busy } from './pose.ts';
 import { SHADE_ORDER } from './people.ts';
 import { uTime } from './world.ts';
 import type { Place } from './hall.ts';
@@ -176,9 +176,8 @@ export class Audience {
     const bone = (k: N) => {
       const at = (o: number, r: N): N => textureLoad(this.u.poses, ivec2(k.mul(2).add(o), int(r)));
       const p = mix(at(0, seat.y), at(0, seat.z), other).toVar() as N, q = mix(at(1, seat.y), at(1, seat.z), other).toVar() as N;
-      // (what's in their hand stays in it)
       if (hands) If(hands.greaterThan(0.002), () => { p.xyz.assign(mix(p.xyz, at(0, how!).xyz, hands)); q.assign(mix(q, at(1, how!), hands)); });
-      return { p: bent(vec3(p.x, mix(p.y.mul(tall), p.y.add(up.mul(smoothstep(0.8, 1.15, p.y))), sit), p.z)), w: p.w, q: normalize(q) };
+      return { p: bent(vec3(p.x, mix(p.y.mul(tall), p.y.add(up.mul(smoothstep(0.8, 1.15, p.y))), sit), p.z)), w: hands ? p.w.mul(float(1).sub(hands.mul(1.5)).max(0)) : p.w, q: normalize(q) };
     };
     // where they look (turnHeads()): how far round, how far down, and the eyes
     const headAt = vec3(0, mix(headTall(height, float(1)), headTall(height, float(0)), sit), 0) as N, turn = textureLoad(this.u.heads, ivec2(col, row)) as N;
@@ -380,15 +379,12 @@ export class Audience {
     this.turnHeads(now);
   }
 
-  /** Every head that's drawn comes round a little further to what it's looking at: those far off, every third frame, but
-   *  not the first they're in (after a cut they looked where they had when last seen, and somewhere else a frame later; and
-   *  out of it for a moment only, which is longer than three frames all the same, 40 degrees round from there). */
+  /** Every head that's drawn comes round a little further to what it's looking at: those far off, a third of them a frame. */
   private turnHeads(now: number) {
-    const long = Math.min(0.2, 3.5 * (now - this.turned));
     if (now !== this.turned) { this.turned = now; this.frame++; }
     this.lods.forEach((d, l) => {
       const ids = d.pid.array, n = (d.meshes[0].geometry as THREE.InstancedBufferGeometry).instanceCount;
-      for (let k = 0; k < n; k++) if (l < 2 || (ids[k] + this.frame) % 3 === 0 || this.heads.behind(ids[k], now, long)) this.turnHead(ids[k], now);
+      for (let k = 0; k < n; k++) { const due = this.heads.due(ids[k], this.frame); if (due || l < 2) this.turnHead(ids[k], now); }
     });
     this.headTex.needsUpdate = true;
   }
@@ -508,14 +504,34 @@ export class Audience {
     const o = this.off(i), d = o + AT;
     return out.set(this.data[d], this.data[d + 1] + headY(this.data[o + 7], this.data[d + 4] > 0.5 ? 0 : 1), this.data[d + 2]);
   }
-  /** Which way person i's head is turned (yaw from the way they face, and how far down), as it was last drawn: whoever takes
-   *  over from them does it there. (Out of the picture, nobody has looked after it: where it has got to since) */
-  headTurn(i: number, now: number): { yaw: number; down: number } {
+  /** Which way person i's head is turned (yaw from the way they face, and how far down), as it was last drawn, and what their
+   *  hands are doing: whoever takes over from them does it there. (Out of the picture, nobody has looked after their head:
+   *  where it has got to since) */
+  headTurn(i: number, now: number): { yaw: number; down: number; busy?: Busy } {
     if (this.heads.behind(i, now)) this.turnHead(i, now);
-    return { yaw: this.heads.at[i * 4], down: this.heads.at[i * 4 + 1] };
+    return { yaw: this.heads.at[i * 4], down: this.heads.at[i * 4 + 1], busy: this.busy(i, now) };
+  }
+  /** What person i is doing with their hands, if they have the word at their table: as person() has the shader draw it. */
+  busy(i: number, now: number): Busy | undefined {
+    const o = this.off(i), d = this.data, phase = d[o + 3], c = this.building && this.chats[d[o + SEAT + 3]]?.c;
+    if (!c || c.who !== i || !this.u.motion.value) return undefined;
+    const talk = smooth01((now - c.since) / 0.25) * (1 - smooth01((now - c.until) / TRAIL + 1)), sway = Math.sin(now * 1.7 + phase * 17) + Math.sin(now * 0.93 + phase * 5);
+    return { talk, up: talk * smooth01((sway + 0.35) / 0.75) * (Math.sin(now * 5.3 + phase * 31) * 0.1 + 0.86), how: d[o + SEAT] * TALKS + (Math.floor((c.since * 7.13 + phase * 3) * TALKS) % TALKS) };
   }
   /** ...and which way it's drawn (for checks: asked where it is now, it goes there) */
   headDrawn(i: number) { return this.heads.at[i * 4]; }
+  /** ...and where their elbows, hands, knees and feet are (the room's space; for checks): what person() has the shader do, in
+   *  numbers, all but the leaning */
+  limbs(i: number, now: number) {
+    const d = this.data, o = this.off(i), a = o + AT, height = d[o + 7], w = d[o + 11], s = Math.sin(d[a + 3]), c = Math.cos(d[a + 3]), sit = d[a + 4] > 0.5;
+    const rows = (this.u.poses.value.image as { data: Float32Array }).data, busy = this.busy(i, now), other = this.u.motion.value ? shifted(d[o + 3], now) : 0;
+    return LIMBS.map((k) => {
+      const at = (row: number, q: number) => rows[row * POSE + k * 8 + q];
+      const [x, y, z] = [0, 1, 2].map((q) => { const rest = at(d[a + 5], q) * (1 - other) + at(d[a + 6], q) * other; return busy ? rest + (at(TALK_ROW + busy.how, q) - rest) * busy.up : rest; });
+      const up = sit ? y + (headY(height, 0) - headY(1, 0)) * smooth01((y - 0.8) / 0.35) : (y * headY(height, 1)) / headY(1, 1);
+      return [d[a] + (x * c + z * s) * w, d[a + 1] + up, d[a + 2] + (z * c - x * s) * w];
+    });
+  }
   /** ...and person i takes over from whoever has been acting for them, whose head is turned like this (`way`: in the world) */
   turnedFrom(i: number, way: number, down: number, now: number) {
     const yaw = way - this.places[i].facing;

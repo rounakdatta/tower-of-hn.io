@@ -76,3 +76,13 @@ test('the same however often it is looked after, and at once after a while out o
   assert.ok(h.at[4] > 0.5 && h.at[4] < 0.6);
   h.grow(5); assert.ok(h.at[4] > 0.5, 'more people, and theirs stay as they are');
 });
+
+test('far off, a third of them come round in each picture; and in the first one somebody is in, they do', () => {
+  const h = new Heads(); h.grow(3);
+  const due = (f: number) => [0, 1, 2].filter((i) => h.due(i, f)).length;
+  assert.equal(due(1), 3, 'the first anybody is in');
+  for (let f = 2; f < 20; f++) assert.equal(due(f), 1, `picture ${f}`);
+  // (out of it for one picture is long enough)
+  for (let f = 21; f < 40; f += 2) assert.equal(due(f), 3, `back in it, picture ${f}`);
+  h.grow(4); assert.equal(due(40), 1, 'more people, and nobody else has been away'); assert.ok(h.due(3, 40));
+});

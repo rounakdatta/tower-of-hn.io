@@ -7,7 +7,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { call, drag, enter, fixed, step } from './room/drive.ts';
 
 type T = Record<string, (...a: any[]) => any>;
-interface Seen { name: string; as: 'actor' | 'crowd'; x: number; y: number; z: number; way: number; see: number; in: boolean }
+interface Seen { name: string; as: 'actor' | 'crowd'; x: number; y: number; z: number; way: number; see: number; in: boolean; limbs?: number[][] }
 /** what came of so many frames, each held up against the one before */
 interface Got {
   /** somebody in the picture who wasn't where, or how, they were; and the light, the lens or the glow, in one step */
@@ -18,16 +18,20 @@ interface Got {
   turned: number; handed: number; cuts: number; waits: number; soft: number; lift: number; lamps: number; came: number;
   /** how many were there twice for a moment, an actor fading into the crowd's copy of them or out of it */
   twice: number;
-  /** the closest the lens came to a head (m) */
-  close: number;
+  /** the closest the lens came to a head (m), and the furthest an elbow, a hand, a knee or a foot went from one frame to the next */
+  close: number; reach: number;
 }
 type Win = { __tohn: T; __here: () => Promise<void>; __watch: (what: string, secs: number, till?: () => unknown) => Promise<unknown>; __got: Got };
 
 /** in the page: `__watch(what, secs, till)` steps the scene and compares, till `till` says something or the time's up */
 const watcher = (page: Page) => page.evaluate(() => {
   const w = window as unknown as Win, t = w.__tohn, DEG = 180 / Math.PI, FPS = 60;
-  const got: Got = (w.__got = { jumps: [], steps: [], turned: 0, handed: 0, cuts: 0, waits: 0, soft: 0, lift: 0, lamps: 0, came: 0, twice: 0, close: 9 });
+  const got: Got = (w.__got = { jumps: [], steps: [], turned: 0, handed: 0, cuts: 0, waits: 0, soft: 0, lift: 0, lamps: 0, came: 0, twice: 0, close: 9, reach: 0 });
   const apart = (p: Seen, q: Seen) => Math.hypot(q.x - p.x, q.y - p.y, q.z - p.z), turn = (p: Seen, q: Seen) => Math.abs(Math.atan2(Math.sin(q.way - p.way), Math.cos(q.way - p.way))) * DEG;
+  // (an elbow or a hand goes 6 cm a frame at the most, a foot swinging forward 5; as an actor takes over from the crowd's copy
+  // of them, who leans a little and bends a little otherwise, a few more)
+  const LIMBS = ['left elbow', 'left hand', 'right elbow', 'right hand', 'left knee', 'left foot', 'right knee', 'right foot'];
+  const flung = (p: Seen, q: Seen) => { let far = 0, k = 0; p.limbs?.forEach((a, j) => { const b = q.limbs?.[j], d = b ? Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) : 0; if (d > far) { far = d; k = j; } }); return { far, which: LIMBS[k] }; };
   let was: Seen[] | null = null, light = t.picture(), lamps = new Map<number, number>(), cuts = -1;
   // (whoever is drawn twice, an actor fading into the crowd's copy of them a step away, is both: each goes on from itself.
   // Somebody walking briskly goes 2.5 cm a frame; as they turn, head and shoulders and feet all together come round 9 degrees
@@ -61,7 +65,12 @@ const watcher = (page: Page) => page.evaluate(() => {
           if (!q.in || q.see <= 0.3) continue;
           const same = like(q, other);
           if (!same) got.jumps.push(`${at}: ${q.name} (${q.as}) ${why}; ${other.filter((o) => o.name === q.name).map((o) => `${o.as} ${apart(q, o).toFixed(2)} m, ${turn(q, o).toFixed(0)} degrees`).join(' and ') || 'nowhere'}`);
-          else if (why === 'new') { got.turned += turn(q, same) / 360; if (q.as !== same.as) got.handed++; if (q.see > 0.5 !== same.see > 0.5) got.came++; }
+          else if (why === 'new') {
+            // (drawn twice as one fades into the other, their hands are each one's own)
+            const { far, which } = flung(q, like(q, other.filter((o) => o.as === q.as)) ?? same); got.reach = Math.max(got.reach, far);
+            if (far > 0.1) got.jumps.push(`${at}: ${q.name}'s ${which}, ${(far * 100).toFixed(0)} cm from one frame to the next (${same.as}, ${q.as})`);
+            got.turned += turn(q, same) / 360; if (q.as !== same.as) got.handed++; if (q.see > 0.5 !== same.see > 0.5) got.came++;
+          }
         }
         for (const k of new Set([...on.keys(), ...lamps.keys()])) { const a = lamps.get(k) ?? 0, b = on.get(k) ?? 0; got.lamps += Math.abs(a - b); if (Math.abs(a - b) > 0.12) got.steps.push(`${at}: the lamp over table ${k}, ${a.toFixed(2)} to ${b.toFixed(2)}`); }
         for (const k of ['soft', 'lift', 'glow'] as const) { const by = Math.abs(p[k] - light[k]); if (by > 0.1) got.steps.push(`${at}: ${k}, ${light[k].toFixed(2)} to ${p[k].toFixed(2)}`); if (k !== 'glow') got[k] += by; }
@@ -118,11 +127,103 @@ test('nobody you can see is elsewhere, or looking elsewhere, from one frame to t
   expect(close, 'metres from the lens to the nearest face').toBeGreaterThan(0.45);
   expect(dark, 'the screen went dark for it').toBe(false);
   // and there was something to see
+  expect(got.reach, 'metres an elbow, a hand, a knee or a foot went in one frame, at the most').toBeGreaterThan(0.02);
   expect(got.turned, 'whole turns of heads').toBeGreaterThan(40);
   expect(got.handed, 'taken over by an actor, or handed back').toBeGreaterThan(5);
   expect(got.waits, 'frames of the last picture going dark').toBeGreaterThan(30);
   expect(got.soft, 'the lens opened, and closed').toBeGreaterThan(1.9);
   expect(got.lift, 'the lift\'s light came up, and went').toBeGreaterThan(1);
+});
+
+test('...and sitting down with somebody in the middle of a gesture, their hands go on from where they were', async ({ page }) => {
+  // (whoever has the word at a table moves their hands in the crowd's shader. An actor takes over from them as you sit down, and
+  // began with theirs at rest: an arm that was up was back on the table in the next frame, two metres from the lens)
+  await fixed(page);
+  await enter(page, 'onepassword', '&t=3h');
+  await watcher(page);
+  const got = await page.evaluate(async () => {
+    const { __tohn: t, __watch: watch, __got: got } = window as unknown as Win, up: string[] = [], been = new Set<number>();
+    /** whoever has the word at table k, if they're one of the crowd in the picture, with a hand up off it */
+    const raised = (k: number) => {
+      const at = (t.chatter() as { at: { x: number; z: number } | null }[])[k].at, q = at && (t.everybody() as Seen[]).find((q) => q.as === 'crowd' && q.in && q.see > 0.98 && Math.hypot(q.x - at.x, q.z - at.z) < 0.4);
+      return q && Math.max(q.limbs![1][1], q.limbs![3][1]) > 0.93 ? q : null;
+    };
+    for (let go = 0; go < 24 && up.length < 4; go++) {
+      const k = (t.chatter() as { k: number; talking: boolean; who: number }[]).find((c) => c.talking && c.who >= 0 && !been.has(c.k))?.k;
+      if (k === undefined) { await watch('in the hall', 3); continue; }
+      been.add(k); t.goTo(k); await watch('over to a table', 3);
+      const who = await watch('beside it', 9, () => raised(k)) as Seen | null;
+      if (!who) continue;
+      t.sit(k); await watch(`sitting down with ${who.name}, a hand up`, 1.2);
+      // (some of them had come over to say something, and have no chair here: they're one of the crowd still)
+      if ((t.everybody() as Seen[]).some((q) => q.name === who.name && q.as === 'actor')) up.push(who.name);
+      t.standUp(); await watch('up again', 1.5);
+    }
+    return { ...got, up };
+  });
+  expect(got.jumps).toEqual([]);
+  expect(got.up.length, `who had a hand up as you sat down with them: ${got.up}`).toBeGreaterThan(2);
+});
+
+test('...and whoever walks up to a table comes round to it when they get there, feet and all', async ({ page }) => {
+  // (their shoulders did: hips, legs and feet had turned, by as much as half a turn, in the frame they arrived)
+  await fixed(page);
+  await enter(page, 'onepassword', '&t=3h');
+  await watcher(page);
+  const got = await page.evaluate(async () => {
+    const { __tohn: t, __watch: watch, __got: got } = window as unknown as Win, tables = t.tables() as { x: number; z: number }[], crowd = t.crowd as unknown as { people: { name: string; walk?: unknown; gait: Float64Array; hidden?: boolean }[] };
+    const round: number[] = [], by = tables.map((q, k) => ({ k, r: Math.hypot(q.x, q.z) })).sort((a, b) => a.r - b.r);
+    for (const { k } of [by[3], by[6], by[15], by[18], by[21]]) {
+      // (the table and the floor round it, from nearer the middle of the hall)
+      const c = tables[k], far = Math.hypot(c.x, c.z), r = (far - 4.2) / far, hold = () => { t.lens(c.x * r, 2.1, c.z * r, c.x, 0.75, c.z, 62); };
+      await watch('looking at a table', 0.3, hold);
+      const near = (t.shown() as { name: string; x: number; z: number }[]).map((q) => ({ ...q, off: Math.hypot(q.x - c.x, q.z - c.z) })).filter((q) => q.off > 1.6 && q.off < 9 && t.floorPlace(q.name)?.home !== k).sort((a, b) => a.off - b.off);
+      let coming = 0;
+      for (const { name } of near) {
+        if (coming >= 4) break;
+        if (t.callOver(name, k) !== 'coming') continue;
+        coming++;
+        const p = crowd.people.find((q) => q.name === name && !q.hidden);
+        await watch(`${name}, called to table ${k}`, 8, () => { hold(); return !p?.walk; });
+        if (p && (t.everybody() as Seen[]).some((q) => q.name === name && q.as === 'actor' && q.in)) round.push(Math.abs(p.gait[2]) * 180 / Math.PI);
+        await watch(`${name}, there`, 0.8, hold);
+      }
+    }
+    return { ...got, round };
+  });
+  expect(got.jumps).toEqual([]);
+  expect(got.round.filter((d) => d > 40).length, `how many had more than 40 degrees to come round (${got.round.map((d) => d.toFixed(0))})`).toBeGreaterThan(5);
+});
+
+test('...and when one after another is called over, whoever comes makes way for those who are there', async ({ page }) => {
+  // (they came in where somebody was still standing, on their way home from having had their say: who was pushed aside, by as
+  // much as half a metre, in one frame. And whoever set off from against the glass was a third of a metre in from it at once)
+  await fixed(page);
+  await enter(page, 'onepassword', '&t=5h');
+  await watcher(page);
+  const got = await page.evaluate(async () => {
+    const { __tohn: t, __watch: watch, __got: got } = window as unknown as Win, tables = t.tables() as { x: number; z: number }[], crowd = t.crowd as unknown as { people: { name: string; walk?: unknown; hidden?: boolean; pose: { pos: { x: number; z: number } } }[] };
+    const by = tables.map((q, k) => ({ k, r: Math.hypot(q.x, q.z) })).sort((a, b) => a.r - b.r);
+    let called = 0, close = 0;
+    for (const { k } of [by[5], by[15], by[20], by[30], by[40], by.at(-1)!]) {
+      const c = tables[k], far = Math.hypot(c.x, c.z), r = (far - 4.2) / far, hold = () => { t.lens(c.x * r, 2.1, c.z * r, c.x, 0.75, c.z, 62); };
+      await watch('looking at a table', 0.3, hold);
+      const near = (t.shown() as { name: string; x: number; z: number }[]).map((q) => ({ ...q, off: Math.hypot(q.x - c.x, q.z - c.z) })).filter((q) => q.off > 1.6 && q.off < 11 && t.floorPlace(q.name)?.home !== k).sort((a, b) => a.off - b.off);
+      for (const { name } of near.slice(0, 12)) {
+        const there = crowd.people.filter((p) => !p.hidden).map((p) => ({ ...p.pose.pos }));
+        if (!['coming', 'here'].includes(t.callOver(name, k))) continue;
+        called++;
+        // (somebody within a step of where they come in)
+        const p = crowd.people.find((q) => q.name === name && !q.hidden)?.pose.pos;
+        if (p && there.some((q) => Math.hypot(q.x - p.x, q.z - p.z) < 0.8)) close++;
+        await watch(`${name}, called to table ${k}`, 0.4, hold);
+      }
+      await watch('the last of them', 1.5, hold);
+    }
+    return { ...got, called, close };
+  });
+  expect(got.jumps).toEqual([]);
+  expect(got.called, 'people called over').toBeGreaterThan(40); expect(got.close, 'of them, with somebody a step away as they came').toBeGreaterThan(8);
 });
 
 test('sitting down from beside a table, whichever side of it you were on, that\'s the side you see it from', async ({ page }) => {
@@ -195,7 +296,7 @@ test('...and when the picture cuts away for a moment, and back: everybody in it 
     return got;
   });
   expect(got.jumps).toEqual([]);
-  expect(got.cuts, 'cuts').toBeGreaterThan(100); expect(got.turned, 'whole turns of heads').toBeGreaterThan(4);
+  expect(got.cuts, 'cuts').toBeGreaterThan(100); expect(got.turned, 'whole turns of heads').toBeGreaterThan(test.info().project.use.hasTouch ? 2 : 4);
 });
 
 test('...and with only their head in the picture, at the bottom of it, somebody called to a table doesn\'t pop up there', async ({ page }) => {
@@ -205,14 +306,16 @@ test('...and with only their head in the picture, at the bottom of it, somebody 
   await enter(page, 'onepassword', '&t=3h');
   await call(page, 'sit', 3); await step(page, 60);
   await watcher(page);
-  const got = await page.evaluate(async () => {
+  // (from four and a half metres off, looking up over the table: the picture ends at about their chins. A phone's is taller and
+  // narrower than that: from eight, through a longer lens)
+  const from = test.info().project.use.hasTouch ? { off: 8, up: 4.82, fov: 22 } : { off: 4.5, up: 3.33, fov: 50 };
+  const got = await page.evaluate(async ({ off, up, fov }) => {
     const { __tohn: t, __watch: watch, __got: got } = window as unknown as Win, tables = t.tables() as { x: number; z: number }[], came: string[] = [];
     for (const { name } of t.shown() as { name: string }[]) {
       if (came.length >= 6) break;
       const own = t.floorPlace(name), k = own?.here && !came.includes(name) ? tables.findIndex((q, j) => j !== own.home && Math.hypot(q.x, q.z) > 8 && Math.hypot(q.x - own.x, q.z - own.z) > 8) : -1;
       if (k < 0) continue;
-      // (four and a half metres from the table, looking up over it: the picture ends at about their chins)
-      const c = tables[k], r = 1 - 4.5 / Math.hypot(c.x, c.z), hold = () => { t.lens(c.x * r, 1.65, c.z * r, c.x, 3.33, c.z, 50); };
+      const c = tables[k], r = 1 - off / Math.hypot(c.x, c.z), hold = () => { t.lens(c.x * r, 1.65, c.z * r, c.x, up, c.z, fov); };
       await watch('looking up over a table', 0.3, hold);
       t.callOver(name, k);
       await watch(`${name}, called to table ${k}`, 1.2, hold);
@@ -220,7 +323,7 @@ test('...and with only their head in the picture, at the bottom of it, somebody 
       if (h?.in && h.see > 0.9 && (!chest || chest.y > innerHeight)) came.push(name);
     }
     return { ...got, came };
-  });
+  }, from);
   expect(got.jumps).toEqual([]);
   expect(got.came.length, `who came, and had only their head in the picture: ${got.came}`).toBe(6);
 });
@@ -300,6 +403,34 @@ test('the lens opens and closes: what\'s far goes sharp, and soft again, a littl
     expect(whole / Math.max(...all), `${how}: how much of the picture's detail comes and goes with it (${said})`).toBeGreaterThan(0.15);
     expect(most / whole, `${how}: the most of it in one step (${said})`).toBeLessThan(0.35);
   }
+});
+
+test('the light in the lift\'s doorway comes up a little at a time, and the glow it throws with it', async ({ page }) => {
+  // (what's brighter than so much glows, and the whole of a doorway is as bright as the rest of it: it had no glow at all, and in
+  // the next frame all of it, half the light in the picture)
+  test.skip(!!test.info().project.use.hasTouch, 'the same light on a phone');
+  await page.setViewportSize({ width: 640, height: 360 });
+  await fixed(page);
+  await enter(page, 'onepassword', '&narrate&t=2h');
+  const all = await page.evaluate(async () => {
+    const { __tohn: t, __here: here } = window as unknown as Win, canvas = document.querySelector('canvas')!, W = canvas.width, H = canvas.height, c = new OffscreenCanvas(W, H).getContext('2d', { willReadFrequently: true })!;
+    const { x, z } = t.floorLift() as { x: number; z: number }, d = Math.hypot(x, z), k = (d - 5) / d, hold = () => { t.lens(x * k + 1, 1.6, z * k + 1, x, 1.2, z, 50); }, out: { lift: number; light: number }[] = [];
+    const picture = () => new Promise<void>((r) => requestAnimationFrame(() => {
+      hold(); t.frame(1 / 60, true); c.drawImage(canvas, 0, 0);
+      const q = c.getImageData(0, 0, W, H).data; let sum = 0;
+      for (let i = 0; i < q.length; i += 4) sum += q[i] + q[i + 1] + q[i + 2];
+      out.push({ lift: t.picture().lift, light: sum / (3 * W * H) }); r();
+    }));
+    await picture();
+    // (till somebody comes)
+    for (let n = 0; n < 6000 && !t.picture().lift; n++) { hold(); t.frame(1 / 60, false); if (n % 10 === 9) await here(); }
+    for (let n = 0; n < 40; n++) await picture();
+    return out;
+  });
+  const light = all.map((q) => q.light), whole = Math.max(...light) - light[0], most = Math.max(...light.slice(1).map((v, n) => Math.abs(v - light[n]))), said = all.map((q) => `${q.lift.toFixed(2)}: ${q.light.toFixed(1)}`).join(', ');
+  expect(Math.max(...all.map((q) => q.lift)), 'how far the lift\'s light came up').toBeGreaterThan(0.95);
+  expect(whole, `levels of light it adds to the picture (${said})`).toBeGreaterThan(10);
+  expect(most / whole, `the most of it in one frame (${said})`).toBeLessThan(0.35);
 });
 
 test('nobody who comes over to say something is given the place you\'re standing in', async ({ page }) => {

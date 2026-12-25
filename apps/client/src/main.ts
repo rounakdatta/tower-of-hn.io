@@ -123,7 +123,10 @@ const uSharp = uniform(0.2), uFall = uniform(1);
  *  open, stars and lit windows above all: soft in its last frame, crisp in the next, the whole city twinkled */
 const uSoft = uniform(0);
 const offFocus = scenePass.getViewZNode().negate().sub(uFocus), softZ = uFocus.add(offFocus.sign().mul(offFocus.abs().sub(uSharp).max(0))).negate();
-const bloomed = bloom(color, 0.62, 0.45, 0.78);
+const bloomed = bloom(color, 0.62, 0.45, 0.63), glows = bloomed as unknown as Record<'threshold' | 'smoothWidth', { value: number }>;
+// (what glows, glows more the brighter it is, from the threshold to this far above it. With no such width, as it comes, the lift's
+// light went from no glow at all, half way up, to all of it in the next frame)
+glows.smoothWidth.value = 0.3;
 const plainOut = color.add(bloomed).mul(vignette).mul(warm).add(grain);
 const dofOut = mix(color, dof(color, softZ, uFocus, uFall, uBokeh), uSoft).add(bloomed).mul(vignette).mul(warm).add(grain);
 /** lite: no bloom, no shallow focus (a phone whose GPU can't keep up even at 1x gets these back as frame rate) */
@@ -341,7 +344,7 @@ function floorShow(t: number, force = false) {
   // chime; seated, the table's voices come first, so one every few seconds at most). Never for a drag or a jump: a seek
   // moves the room, nobody took the lift
   if (floorMode.arrived && floorPlaying() && !scrubber.scrubbing && !scrubber.holding && !floorBefore && clock - floorJumpAt > 1 && clock - chimeAt > (mode === 'table' ? 6 : 2.5)) {
-    chimeAt = clock; liftTill = clock + 0.2; chimes++;
+    chimeAt = clock; liftTill = clock + 0.6; chimes++;
     if (!recording) audio.sfx('ding');
   }
   const c = floorMode.clock;
@@ -762,7 +765,7 @@ room.spawn = (name, at, facing) => {
   const a = facing + ((hash32(name, 17) % 628) / 628 - 0.5) * Math.PI, r = 0.12 + (hash32(name, 19) % 100) / 400;
   at.x += Math.sin(a) * r; at.z += Math.cos(a) * r;
   const i = crowd.add(name, { pos: at, facing, seated: false });
-  if (i >= 0) { liftTill = clock + 0.2; audio.sfx('ding'); }
+  if (i >= 0) { liftTill = clock + 0.6; audio.sfx('ding'); }
   return i;
 };
 
@@ -1726,7 +1729,7 @@ function pictureOf(name: string) {
   const at = new THREE.Vector3(), i = crowd.index(name), p = crowd.people[i], a = room.stage ? stage.ix.get(name) ?? -1 : -1;
   let yaw = 0;
   if (mode === 'tower') return null;
-  if (p && !p.hidden) { crowd.headPos(i, at); yaw = p.pose.facing + p.expr.turn + Math.max(-1.1, Math.min(1.1, p.expr.yaw)); }
+  if (p && !p.hidden) { crowd.headPos(i, at); yaw = crowd.headWay(i).way; }
   else if (a >= 0 && audience.present(a)) { audience.headAt(a, at); at.y += roomY; yaw = audience.places[a].facing + audience.headTurn(a, clock).yaw; }
   else return null;
   // (who is drawn, and how finely, is worked out for the lens that's looking: this one, and then ours again)
@@ -1944,8 +1947,7 @@ function frame(dt: number, draw = true) {
   uGrain.value = (clock * 60) % 1000;
   uTension.value += ((mode === 'table' ? director.tension : 0) - uTension.value) * Math.min(1, dt * 1.2);
   // at a table, skin never blooms (a face under a lamp was glowing white); the lamps, windows and the city still do
-  const th = (bloomed as unknown as { threshold: { value: number } }).threshold;
-  th.value += ((mode === 'table' ? 1.3 : mode === 'tower' ? 0.92 : 0.78) - th.value) * Math.min(1, dt * 3);
+  glows.threshold.value += ((mode === 'table' ? 1.2 : mode === 'tower' ? 0.77 : 0.63) - glows.threshold.value) * Math.min(1, dt * 3);
   const ev = 1.08 * (mode === 'table' ? director.exposure : 1);
   renderer.toneMappingExposure += (ev - renderer.toneMappingExposure) * Math.min(1, dt * 8);
   if (recording) audio.vclock = clock;
@@ -1955,7 +1957,7 @@ function frame(dt: number, draw = true) {
   else rig.update(clock, dt);
   rig.tally();
   if (activeFloor || doorSlot >= 0) { camera.getWorldDirection(fwd); mixer.update(camera.position, fwd, dt); }
-  uLift.value = clock < liftTill ? Math.min(1, uLift.value + dt * 5) : Math.max(0, uLift.value - dt * 0.45);
+  uLift.value = clock < liftTill ? Math.min(1, uLift.value + dt / 0.6) : Math.max(0, uLift.value - dt * 0.45);
   // the floor we fly into (or out of): its glass clears as we come close; inside, there is no slab at all; well
   // out again, behind closed glass, the room goes
   if (doorSlot >= 0) {
@@ -2235,12 +2237,16 @@ if (recording) {
     /** everybody there is to see, and how much of them (0..1): the crowd's people, and the audience's copies of them */
     shown: () => [...crowd.people.map((p, i) => ({ name: p.name, x: p.pose.pos.x, z: p.pose.pos.z, see: crowd.visible(i) })), ...audience.places.map((p, i) => ({ name: audience.names[i], x: p.x, z: p.z, see: audience.visible(i, clock) }))].filter((p) => p.see > 0),
     /** ...by their heads: where each is, which way it's turned, whether it's in the picture, and who draws it (an actor, or
-     *  the crowd's copy of them) */
+     *  the crowd's copy of them); and of those in it, where their arms and legs are */
     everybody: () => {
-      const out: { name: string; as: string; x: number; y: number; z: number; way: number; see: number; in: boolean }[] = [], h = new THREE.Vector3(), q = { x: 0, y: 0, r: 0 };
-      const add = (name: string, as: string, way: number, see: number, within: number) => { const { x, y, z } = h; if (see <= 0 || Math.hypot(x, z) > within) return; out.push({ name, as, x, y, z, way, see, in: onScreen(h, q) && Math.abs(q.x - innerWidth / 2) < innerWidth / 2 + q.r && Math.abs(q.y - innerHeight / 2) < innerHeight / 2 + q.r }); };
-      crowd.people.forEach((p, i) => { crowd.headPos(i, h); add(p.name, 'actor', crowd.headWay(i).way, crowd.visible(i), crowd.within); });
-      audience.places.forEach((p, i) => { audience.headAt(i, h); h.y += roomY; add(audience.names[i], 'crowd', p.facing + audience.headDrawn(i), audience.visible(i, clock), building ? hallView.uClip.value : Infinity); });
+      const out: { name: string; as: string; x: number; y: number; z: number; way: number; see: number; in: boolean; limbs?: number[][] }[] = [], h = new THREE.Vector3(), q = { x: 0, y: 0, r: 0 };
+      const add = (name: string, as: string, way: number, see: number, within: number, limbs: () => number[][]) => {
+        const { x, y, z } = h; if (see <= 0 || Math.hypot(x, z) > within) return;
+        const on = onScreen(h, q) && Math.abs(q.x - innerWidth / 2) < innerWidth / 2 + q.r && Math.abs(q.y - innerHeight / 2) < innerHeight / 2 + q.r;
+        out.push({ name, as, x, y, z, way, see, in: on, limbs: on ? limbs() : undefined });
+      };
+      crowd.people.forEach((p, i) => { crowd.headPos(i, h); add(p.name, 'actor', crowd.headWay(i).way, crowd.visible(i), crowd.within, () => crowd.limbs(i)); });
+      audience.places.forEach((p, i) => { audience.headAt(i, h); h.y += roomY; add(audience.names[i], 'crowd', p.facing + audience.headDrawn(i), audience.visible(i, clock), building ? hallView.uClip.value : Infinity, () => audience.limbs(i, clock)); });
       return out;
     },
     /** whose voice is heard now, in which comment, whose mouth is saying it (nobody's, if they aren't there), and how much of the line is left (s) */
@@ -2286,7 +2292,7 @@ if (recording) {
     /** debug: put the lens straight in front of someone's face (angle off their nose, metres away) */
     look: (name: string, off = 0, dist = 1.2) => {
       const i = crowd.index(name); if (i < 0) return null;
-      const p = crowd.people[i], h = crowd.headPos(i), a = p.pose.facing + p.expr.turn + Math.max(-1.1, Math.min(1.1, p.expr.yaw)) + off;
+      const p = crowd.people[i], h = crowd.headPos(i), a = crowd.headWay(i).way + off;
       rig.fovTarget = 31; rig.cut(new THREE.Vector3(h.x + Math.sin(a) * dist, h.y, h.z + Math.cos(a) * dist), h, 0);
       return { look: p.look.style, glasses: p.look.glasses, hood: p.look.hood, expr: p.expr };
     },
