@@ -3,6 +3,9 @@ import * as THREE from 'three/webgpu';
 import { easeCalm } from './util.ts';
 import { DIVE, ride, turned, WHIP, type Way } from './gaze.ts';
 
+/** how long the screen takes to go dark (index.html, #fade), s */
+export const DARK = 0.315;
+
 export class Rig {
   pos = new THREE.Vector3();
   target = new THREE.Vector3();
@@ -24,13 +27,16 @@ export class Rig {
   /** (every frame, once whoever has the camera has moved it) A cut asked for is in the picture by now: counted as it was
    *  asked for, a frame earlier, the caption found its new place in the old picture. */
   tally() { if (this.uncounted) { this.uncounted = false; this.cuts++; } }
+  /** A cut asked for since the camera was moved is made now, in the picture it's asked for in: made in the next one, the old
+   *  shot's last picture was already lit, focused and captioned for the new shot, a flicker at every cut. */
+  settle(now: number) { if (this.uncounted) { this.update(now, 0); this.tally(); } }
   constructor(public camera: THREE.PerspectiveCamera) {}
 
   // (a cut or a glide takes the camera from whatever flight it was on. It used not to: sit down while the camera was still
   // crossing the hall, and it finished that flight while your table's first shots went by unseen)
-  cut(p: THREE.Vector3, t: THREE.Vector3, drift = 0.18, at = 0) {
+  cut(p: THREE.Vector3, t: THREE.Vector3, drift = 0.18, at = 0, done?: () => void) {
     this.drop();
-    if (at) { this.coming = { p: p.clone(), t: t.clone(), drift, at }; return; }
+    if (at) { this.coming = { p: p.clone(), t: t.clone(), drift, at, done }; return; }
     this.uncounted = true;
     this.pos.copy(p); this.target.copy(t);
     this.fov = this.fovTarget;                           // (the lens with it: a close-up used to begin as a wide, and zoom in)
@@ -42,7 +48,8 @@ export class Rig {
    *  rig had the camera, minutes later, in one frame, and told whoever had asked for it that you'd landed. */
   drop() { this.route = null; this.dur = 0; this.coming = null; }
   /** a cut to make at `at` (as the screen dips dark): the camera, and its lens, stay as they are till then */
-  private coming: { p: THREE.Vector3; t: THREE.Vector3; drift: number; at: number } | null = null;
+  private coming: { p: THREE.Vector3; t: THREE.Vector3; drift: number; at: number; done?: () => void } | null = null;
+  get waiting() { return !!this.coming; }
 
   glide(p: THREE.Vector3, t: THREE.Vector3, dur: number, now: number, drift = 0, arc = 1) {
     this.drop();
@@ -66,13 +73,24 @@ export class Rig {
    * One continuous flight through several points (a centripetal Catmull-Rom spline: no stop and no kink at any
    * of them), the gaze moving through its own points alongside. Speed eases in and out over the whole flight.
    * `steer` is asked every frame on the way: it may move the points it gave (a little, and smoothly: where you come down).
+   * `evenly`: the camera turns from what it looks at first to what it looks at last at an even pace, whatever it flies past.
    */
   private route: { pos: THREE.CatmullRomCurve3; look: THREE.CatmullRomCurve3; t0: number; dur: number; done?: () => void; steer?: (dt: number) => void } | null = null;
-  fly(points: THREE.Vector3[], looks: THREE.Vector3[], dur: number, now: number, done?: () => void, steer?: (dt: number) => void) {
+  /** Whoever asked for as little motion as may be isn't flown anywhere: they're there, as the screen dips dark. */
+  still = false;
+  fly(points: THREE.Vector3[], looks: THREE.Vector3[], dur: number, now: number, done?: () => void, steer?: (dt: number) => void, evenly = false) {
     this.drop();
+    if (this.still) { this.cut(points.at(-1)!, looks.at(-1)!, 0, now + DARK, done); return; }
     this.route = { pos: new THREE.CatmullRomCurve3(points, false, 'centripetal'), look: new THREE.CatmullRomCurve3(looks, false, 'centripetal'), t0: now, dur, done, steer };
     this.drift.set(0, 0, 0); this.driftT = 0;
-    this.aim(dur);
+    if (evenly) { this.gaze = 'turn'; this.way = {}; } else this.aim(dur);
+  }
+  /** how long the flight just begun takes to be `there` for good (s) */
+  until(there: (p: THREE.Vector3) => boolean) {
+    const r = this.route, p = new THREE.Vector3();
+    let k = r ? 60 : 0;
+    while (k && there(r!.pos.getPointAt(easeCalm(k / 60), p))) k--;
+    return r ? (r.dur * k) / 60 : 0;
   }
   /** How the move just begun takes the camera's gaze from its first thing to its last (gaze.ts): it slides there, unless that
    *  would whip the picture round or dive at the floor. Then it turns: on to it, if that's as smooth, or to where it will be. */
@@ -104,7 +122,7 @@ export class Rig {
 
   update(now: number, dt: number) {
     const c = this.coming;
-    if (c && now >= c.at) this.cut(c.p, c.t, c.drift);
+    if (c && now >= c.at) { this.cut(c.p, c.t, c.drift); c.done?.(); }
     if (this.route) {
       const r = this.route, k = Math.min(1, (now - r.t0) / r.dur);
       r.steer?.(dt);

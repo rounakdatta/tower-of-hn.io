@@ -11,7 +11,7 @@ import type { Interior, TableSpot } from './interior.ts';
 import type { Room } from './room.ts';
 import type { Floor } from './sync.ts';
 import { Hall, HALL, frontPlaces, type Keep, type HallTable, type Place } from './hall.ts';
-import { R } from './world.ts';
+import { R } from './city.ts';
 import { PLAN, frontOf, type Plan } from './building.ts';
 
 /** people standing at a table's front when the room is laid (the rest of its crowd is in the audience) */
@@ -34,8 +34,10 @@ export class Stage {
   private tables: HallTable[] = [];
   /** people walking home (crowd index -> audience index) */
   private homing = new Map<number, number>();
-  /** is a point (world) in view now? (main.ts: the camera's frustum) */
+  /** is any of somebody standing there (world) in the picture now? (main.ts: the camera's frustum) */
   seen: (p: THREE.Vector3, within?: number) => boolean = () => true;
+  /** is that where you are? (nobody is given a place there) */
+  yours: (x: number, z: number) => boolean = () => false;
   /** everyone on the floor (the honest count) */
   people = 0;
 
@@ -154,8 +156,10 @@ export class Stage {
       const t = spot.pos, d = Math.hypot(home.x - t.x, home.z - t.z), lane = spot.radius + PLAN.FRONT + PLAN.LANE;
       // (one of this table's own crowd: they step forward from where they stand)
       if (!home.sit && d < lane + 0.9) return new THREE.Vector3(home.x, 0, home.z);
-      const a0 = Math.atan2(home.z - t.z, home.x - t.x), e = lane - 0.15;
-      return new THREE.Vector3(t.x + Math.cos(a0) * e, 0, t.z + Math.sin(a0) * e);
+      // (or a step or two along it, if somebody is there)
+      const a0 = Math.atan2(home.z - t.z, home.x - t.x), e = lane - 0.15, at = (s: number) => { const a = a0 + ((s % 2 ? 1 : -1) * Math.ceil(s / 2) * 0.55) / e; return new THREE.Vector3(t.x + Math.cos(a) * e, 0, t.z + Math.sin(a) * e); };
+      for (let s = 0; s < 7; s++) { const p = at(s); if (!this.crowd.someone(p.x, p.z)) return p; }
+      return at(0);
     }
     // never among a table's chairs or the people standing at its front (whichever table: they're packed close)
     const clear = (x: number, z: number) => this.tables.every((t) => Math.hypot(x - t.x, z - t.z) > t.r + HALL.FRONT + 0.4) && Math.hypot(x, z) < R - 0.65;
@@ -188,13 +192,15 @@ export class Stage {
     const home = this.audience.places[a], t = spot.pos, y = this.crowd.group.position.y;
     const from = this.door(a, spot);
     const quiet = far || this.clock() < this.instantUntil
-      || (!this.seen(new THREE.Vector3(home.x, y + home.y + 1.5, home.z)) && !this.seen(new THREE.Vector3(from.x, y + 1.4, from.z)));
-    const facing = Math.atan2(t.x - from.x, t.z - from.z), turn = this.audience.placed(a) ? this.audience.headTurn(a, this.clock()) : { yaw: 0, down: 0 }, d = home.facing - facing;
-    const i = this.crowd.show(name, { pos: from, facing, seated: false }, { yaw: Math.atan2(Math.sin(turn.yaw + d), Math.cos(turn.yaw + d)), down: turn.down });
+      || (!this.seen(new THREE.Vector3(home.x, y + home.y, home.z)) && !this.seen(new THREE.Vector3(from.x, y, from.z)));
+    // (from their own place they set off as they stood there. Turned to the table at once, over a shoulder further than a neck
+    // goes, their head was somewhere else than on the copy of them they take over from)
+    const facing = from.x === home.x && from.z === home.z ? home.facing : Math.atan2(t.x - from.x, t.z - from.z), turn = this.audience.placed(a) ? this.audience.headTurn(a, this.clock()) : { yaw: 0, down: 0, busy: undefined }, d = home.facing - facing;
+    const i = this.crowd.show(name, { pos: from, facing, seated: false }, { ...turn, yaw: Math.atan2(Math.sin(turn.yaw + d), Math.cos(turn.yaw + d)) });
     if (i < 0) return null;
     if (!quiet) this.crowd.fadeIn(i);
     this.room.forget(i);                                      // (a slot someone else had: nothing of theirs carries over)
-    this.audience.away(a, true, this.clock(), this.clock() >= this.cutUntil);   // (in the crowd they fade, however far off: only a cut doesn't)
+    this.audience.away(a, true, this.clock());                // (in the crowd they fade, however far off)
     this.homing.delete(i);
     void now;
     return { i, from, quiet };
@@ -207,25 +213,28 @@ export class Stage {
   }
 
   /** Person i, who came with no walk, is here now: if you can see that, however far off, they fade in (from as much of
-   *  them as was there), but not into the first picture after a cut: they're in it */
+   *  them as was there) */
   appear(i: number, at: { x: number; z: number }, from = 0) {
-    if (this.clock() >= this.cutUntil && this.seen(new THREE.Vector3(at.x, this.crowd.group.position.y + 1.4, at.z), Infinity)) this.crowd.fadeIn(i, from);
+    if (this.seen(new THREE.Vector3(at.x, this.crowd.group.position.y, at.z), Infinity)) this.crowd.fadeIn(i, from);
   }
 
   /** A place at the front of `spot` for crowd person i, nearest `from`: a free one, or one made free (whoever there has
-   *  been quiet longest goes back to their place). Null: the front is full of people who all have the floor. */
-  place(spot: TableSpot, from: THREE.Vector3, i: number, now: number): THREE.Vector3 | null {
+   *  been quiet longest goes back to their place: a moment later, for somebody who's to be there `already`). Null: the front
+   *  is full of people who all have the floor. */
+  place(spot: TableSpot, from: THREE.Vector3, i: number, now: number, already = false): THREE.Vector3 | null {
     const fr = this.fronts.get(spot);
+    this.homing.delete(i);
     if (!fr) return null;
     for (const f of fr) if (f.who === i) f.who = -1;
     // a full front (or a crowded one) makes room: whoever there has been quiet longest goes back to their place
     const standing = fr.reduce((n, g) => n + (g.who >= 0 ? 1 : 0), 0);
-    let f = standing < FRONT_MAX ? nearestFree(fr, from.x, from.z, 0) : null;
+    const ours = fr.filter((g) => !this.yours(g.x, g.z)), free = already ? ours.filter((g) => !this.crowd.someone(g.x, g.z, i)) : ours;
+    let f = standing < FRONT_MAX ? nearestFree(free, from.x, from.z, 0) : null;
     if (!f) {
       const worst = this.quietest(fr, now);
-      if (worst) { this.sendHome(worst.who, now); if (worst.who === -1) f = worst; }
+      if (worst) { this.sendHome(worst.who, now); if (worst.who === -1 && !already) f = worst; }
     }
-    f ??= nearestFree(fr, from.x, from.z, 0) ?? nearestFree(fr, from.x, from.z, 1);
+    for (const g of [free, ours, fr]) f ??= nearestFree(g, from.x, from.z, 0) ?? nearestFree(g, from.x, from.z, 1);
     if (!f) return null;
     f.who = i;
     return new THREE.Vector3(f.x, 0, f.z);
@@ -242,10 +251,18 @@ export class Stage {
     return worst;
   }
 
-  /** Every few seconds: anyone at a front who said their piece a while ago (and isn't due again) goes back to their
-   *  place, one at a time, so a front stays the few people the conversation is about right now. */
+  /** Every frame: whoever has walked back to their place and turned round is one of the audience again. And every few
+   *  seconds, anyone at a front who said their piece a while ago (and isn't due again) goes back to their place, one at a
+   *  time, so a front stays the few people the conversation is about right now. */
   private tidyAt = 0;
   tidy(now: number) {
+    for (const [i, a] of this.homing) {
+      const p = this.crowd.people[i];
+      if (p.hidden) this.homing.delete(i);
+      if (p.hidden || p.walk || Math.abs(p.gait[2] + p.expr.turn) > 0.04) continue;
+      this.homing.delete(i);
+      this.rejoin(i, a);
+    }
     if (now < this.tidyAt) return;
     this.tidyAt = now + 3;
     for (const fr of this.fronts.values()) {
@@ -257,15 +274,13 @@ export class Stage {
     }
   }
 
-  /** until this moment (scene clock) whoever steps forward is simply there: you've just landed, or a seek cuts to them
+  /** until this moment (scene clock) whoever steps forward is simply there: you've just landed, or a seek goes to them
    *  (TIMELINE) */
   instantUntil = -1;
-  private cutUntil = -1;
-  cutting() { this.instantUntil = this.cutUntil = this.clock() + 1.2; }
 
   /**
    * A table's front as of a moment (TIMELINE: a seek): everyone standing there who isn't in `keep` (who says this
-   * comment, the next two, the one answered) goes straight back to their place, with no walk: the camera is cutting.
+   * comment, the next two, the one answered) is back in their place, with no walk.
    */
   reset(spot: TableSpot, keep: Set<string>) {
     const fr = this.fronts.get(spot);
@@ -279,10 +294,30 @@ export class Stage {
       this.room.leave(i);
       f.who = -1;
       this.homing.delete(i);
-      this.crowd.hide(i);
-      if (a !== undefined && this.ensurePlace(a)) this.audience.away(a, false, this.clock(), false);
+      if (a !== undefined && this.ensurePlace(a)) this.rejoin(i, a); else this.crowd.hide(i);
     }
   }
+
+  /** Crowd person i is one of the audience again (a: their place there takes over), their head turned as they had it. If
+   *  that isn't just as they are (they've been kept from it, or stepped aside for you, or the hands of either are up), one
+   *  fades into the other; and whose hour is up has nobody to take over from them: they fade. */
+  rejoin(i: number, a: number) {
+    const { way, down } = this.crowd.headWay(i), now = this.clock(), off = this.elsewhere(i, a, now);
+    this.audience.turnedFrom(a, way, down, now);
+    this.audience.away(a, false, now, off);
+    this.crowd.hide(i, off || !this.audience.present(a));
+  }
+  /** Is anything of crowd person i somewhere else than on the audience's copy of them (a)? Their head by 3 cm, or an elbow, a
+   *  hand, a knee or a foot by 6. (With both at rest it's 5 at the most. But people change how they stand now and then: the
+   *  crowd's arms are mixed from the two ways, and an actor's worked out from where the hand has got to. On its way from under
+   *  their chin, the elbow of one is 20 cm from the other's, and was there from one frame to the next) */
+  private elsewhere(i: number, a: number, now: number) {
+    const there = this.audience.headAt(a, this.head2), to = this.audience.limbs(a, now);
+    there.y += this.audience.group.position.y;
+    return this.crowd.headPos(i, this.head1).distanceTo(there) > 0.03 || this.crowd.limbs(i).some((p, k) => Math.hypot(p[0] - to[k][0], p[1] - to[k][1], p[2] - to[k][2]) > 0.06);
+  }
+  private head1 = new THREE.Vector3();
+  private head2 = new THREE.Vector3();
 
   /** Person i (crowd) leaves wherever they stand at a front (they're going somewhere else). */
   free(i: number) { for (const fr of this.fronts.values()) for (const f of fr) if (f.who === i) f.who = -1; }
@@ -326,8 +361,9 @@ export class Stage {
     if (i < 0) return null;
     this.room.forget(i);
     this.homing.delete(i);
-    if (here < 1) this.appear(i, p, here);
-    this.audience.away(a, true, now, false);
+    const off = this.elsewhere(i, a, now);
+    if (off || here < 1) this.appear(i, p, off ? 0 : here);
+    this.audience.away(a, true, now, off);
     spot.seats.push({ name, pos: this.crowd.people[i].pose.pos, facing: p.facing, seated: p.seated });
     return i;
   }
@@ -346,8 +382,7 @@ export class Stage {
     this.room.forget(i);
     if (this.plan?.people[a]?.own && Math.hypot(at.x - p.pose.pos.x, at.z - p.pose.pos.z) < 0.35) {
       this.room.leave(i); this.free(i); this.homing.delete(i);
-      this.audience.away(a, false, this.clock(), false);
-      this.crowd.hide(i, !this.audience.present(a));     // (their hour may be up: there's nobody to take their place)
+      this.rejoin(i, a);
       return;
     }
     const pos = p.pose.pos.clone();
@@ -355,13 +390,14 @@ export class Stage {
     this.free(i);
     const home = this.audience.places[a];
     const sp = this.spots.find((s) => !s.bar && Math.hypot(s.pos.x - pos.x, s.pos.z - pos.z) < s.radius + HALL.FRONT + HALL.LANE);
-    const to = this.door(a, sp);
+    const to = this.door(a, sp), back = Math.hypot(home.x - to.x, home.z - to.z) < 0.05;
     this.homing.set(i, a);
-    this.crowd.walkTo(i, this.room.route(pos, to), Math.atan2(home.x - to.x, home.z - to.z), () => {
-      if (this.homing.get(i) !== a) return;
+    this.crowd.walkTo(i, this.room.route(pos, to), back ? home.facing : Math.atan2(home.x - to.x, home.z - to.z), () => {
+      // (all the way back: they turn round to the table first (tidy()), as people do. Gone as they got there, still with
+      // their back to it, they dissolved into themselves facing the other way)
+      if (back || this.homing.get(i) !== a) return;
       this.homing.delete(i);
-      this.crowd.hide(i, true);
-      this.audience.away(a, false, this.clock());
+      this.rejoin(i, a);
     }, 1.1);
     void now;
   }

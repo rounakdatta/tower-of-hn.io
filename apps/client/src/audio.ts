@@ -1,6 +1,7 @@
 // Audio: half of the premium feel. Spatial voices in a real-sounding room, a city
 // underneath, and synthesized sound effects. (A hall's own sound, its murmur and its people, is hallsound.ts's.)
 import { echo } from './roomtone.ts';
+import { get } from './util.ts';
 
 type V3 = { x: number; y: number; z: number };
 
@@ -152,7 +153,7 @@ export class AudioEngine {
     if (this.virtual) return Promise.resolve(null as unknown as AudioBuffer);
     let p = this.cache.get(url);
     if (!p) {
-      p = fetch(url).then((r) => { if (!r.ok) throw new Error(`${r.status} ${url}`); return r.arrayBuffer(); }).then((b) => this.decode(b));
+      p = get(url, 30).then((r) => { if (!r.ok) throw new Error(`${r.status} ${url}`); return r.arrayBuffer(); }).then((b) => this.decode(b));
       p.then((b) => { if (b && b.duration > 1.2) { this.heard.push(b); if (this.heard.length > 14) this.heard.shift(); } }, () => this.cache.delete(url));
       this.cache.set(url, p);
       this.order.push(url);

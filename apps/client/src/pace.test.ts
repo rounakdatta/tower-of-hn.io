@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { BEAT, BREATH, goOn, HUSH, lineEnd, pause, startAt, tail, talking, type Feel } from './pace.ts';
+import { BEAT, BREATH, floorLeft, goOn, HUSH, lineEnd, pause, startAt, tail, talking, type Feel } from './pace.ts';
 
 const feel = (o: Partial<Feel> = {}): Feel => ({ E: 'mundane', I: 0.4, ST: 'inform', C: [], ...o });
 /** two seconds of voice, then `quiet` seconds of nothing, four words */
@@ -83,4 +83,16 @@ test('nobody is waited for long while somebody close by can be heard, nor for ev
   assert.deepEqual(from([]), { to: 20, quiet: 0 }, 'nothing further on has a voice either: nobody to go on to (the caller waits for this one)');
   // (close by is counted in what will be heard: the fifth and the ninth comment are one person's next two)
   assert.equal(goOn(0, 20, BEAT + 0.1, true, (i) => (i < 5 ? 5 : i < 9 ? 9 : 20), (i) => i === 9), 9);
+});
+
+test('whoever is speaking has the floor till their last line is over, or somebody else comes in, or everybody turns to who is about to', () => {
+  const line = (who: number, start: number, end: number) => ({ who, start, end }), none = () => 0;
+  const a = line(1, 0, 3), b = line(1, 3, 5), c = line(2, 4.7, 9), d = line(2, 9.5, 12);
+  assert.equal(floorLeft([a], a, 1, none), 2, 'one line, and nothing lined up behind it');
+  assert.equal(floorLeft([a, b], a, 1, none), 4, 'their next line is still theirs');
+  assert.ok(Math.abs(floorLeft([a, b, c, d], a, 1, none) - 3.7) < 1e-9, 'somebody comes in over the last word of it');
+  assert.ok(Math.abs(floorLeft([a, b, c, d], b, 4, none) - 0.7) < 1e-9);
+  assert.equal(floorLeft([a, b, c, d], c, 5, none), 7, 'a pause between two comments of the same person isn\'t the end of it');
+  assert.ok(Math.abs(floorLeft([a, b, c, d], a, 1, (x) => (x === c ? 1.05 : 0)) - 2.65) < 1e-9, 'they get up to say it: the picture is on them before the first word');
+  assert.ok(floorLeft([a, b, c, d], b, 4.9, none) < 0, 'talked over, they don\'t have it any more');
 });

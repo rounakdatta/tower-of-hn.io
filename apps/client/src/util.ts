@@ -21,6 +21,8 @@ export const easeInOut = (k: number) => (k < 0.5 ? 4 * k * k * k : 1 - Math.pow(
  *  (Never past 1, by however little: rounding took it there, and off the end of the camera's path.) */
 export const easeCalm = (k: number) => Math.min(1, k * k * k * (k * (k * 6 - 15) + 10));
 export const easeOut = (k: number) => 1 - Math.pow(1 - k, 3);
+/** 0 up to 0, 1 from 1 on, and smoothly from the one to the other */
+export const smooth01 = (x: number) => { const c = clamp(x); return c * c * (3 - 2 * c); };
 /** Frame-rate independent exponential approach. */
 export const damp = (a: number, b: number, rate: number, dt: number) => lerp(a, b, 1 - Math.exp(-rate * dt));
 
@@ -47,6 +49,8 @@ export const HAIR = ['#1b1714', '#2c211b', '#4a3122', '#6b4528', '#8c5a2e', '#b7
 export function esc(s: string) {
   return s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 }
+/** How many of something there are, as it's said: "1 comment", "1,204 comments" */
+export const count = (n: number, one: string, more = `${one}s`) => `${n.toLocaleString('en-US')} ${n === 1 ? one : more}`;
 export function domainOf(url: string) {
   try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return ''; }
 }
@@ -83,3 +87,7 @@ export function dedent(code: string): string {
   const lines = code.replace(/\s+$/, '').split('\n'), by = Math.min(...lines.filter((l) => l.trim()).map((l) => l.search(/\S/)));
   return lines.map((l) => l.slice(by)).join('\n').replace(/^\n+/, '');
 }
+
+/** Asked for, and given up on after a while: a signal that goes just after the asking leaves a request hanging for minutes, and
+ *  whatever waits for it with it. */
+export const get = (url: string, secs: number, how: RequestInit = {}) => fetch(url, { ...how, signal: AbortSignal.timeout?.(secs * 1000) });

@@ -368,6 +368,8 @@ export interface Person {
   face: N[];
   /** how far the jaw has dropped */
   jaw: N;
+  /** how much of the mug is left, if any of it goes as their hands do something else */
+  mug?: N;
 }
 
 /** The light a lit table throws back up: what fills in under a nose, a brow and a chin when the lamp is overhead (they were
@@ -411,7 +413,7 @@ export function bodyMaterial(person: () => Person): THREE.MeshStandardNodeMateri
     // sleeves: short ones end above the elbow, and an arm out of its sleeve is thinner
     const ends = select(kind.lessThan(0.5).or(kind.greaterThan(5.5)), float(0.4), select(abs(kind.sub(3)).lessThan(0.5).and(L0.w.greaterThan(0.45)), float(0.66), float(2)));
     const bare = is(ZONE.arm).mul(step(ends, paint.x)), thin_ = mix(vec3(1), vec3(0.8, 1, 0.8), bare), worn = float(1).sub(is(ZONE.hood).mul(step(0.5, abs(kind.sub(2)))));
-    const a = p.bone(int(sk.x)), b = p.bone(int(sk.y)), size = mix(worn, a.w, is(ZONE.mug));
+    const a = p.bone(int(sk.x)), b = p.bone(int(sk.y)), size = mix(worn, p.mug ? a.w.mul(p.mug) : a.w, is(ZONE.mug));
     const w = sk.z, v = mix(turn(a.q, positionGeometry.mul(thin_).mul(size)).add(a.p), turn(b.q, (attribute('second', 'vec3') as N).mul(thin_).mul(size)).add(b.p), w);
     const n = normalize(mix(turn(a.q, normalGeometry), turn(b.q, normalGeometry), w));
     normalLocal.assign(p.way(n));

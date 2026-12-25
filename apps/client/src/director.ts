@@ -5,12 +5,13 @@ import type { LiveSync, Floor, Sidecar, Clip, Turn } from './sync.ts';
 import { emoGain, type AudioEngine } from './audio.ts';
 import type { Crowd } from './people.ts';
 import { FACE, Stirs, tone, RISE_LEAD, Performer, type Plan, type Stir } from './performer.ts';
-import { BEAT, BREATH, HUSH, MORE, goOn, lineEnd, pause, talking } from './pace.ts';
+import { BEAT, BREATH, HUSH, LOOK, MORE, floorLeft, goOn, lineEnd, pause, rises, talking } from './pace.ts';
 import { sayer } from './caption.ts';
 export { FACE };
 import type { TableSpot } from './interior.ts';
-import type { Rig } from './rig.ts';
-import { ROOM, FLOOR_H } from './world.ts';
+import { DARK, type Rig } from './rig.ts';
+import { FLOOR_H } from './city.ts';
+import { ROOM } from './world.ts';
 import type { UI } from './ui.ts';
 import type { Room } from './room.ts';
 import type { Audience } from './audience.ts';
@@ -18,9 +19,8 @@ import { HALL } from './hall.ts';
 
 /** a table's clear lane ends this far from its edge: past it, the audience (hall.ts) */
 const HALL_LANE_EDGE = HALL.FRONT + HALL.LANE - 0.1;
-/** how the camera gets to a shot; and how long after you sit down the screen is at its darkest (index.html, #fade), s */
+/** how the camera gets to a shot */
 type How = 'cut' | 'glide' | 'dip';
-const DARK = 0.315;
 
 /** How a speaker's face sits for each delivery (the voice moves it from there, syllable by syllable). */
 
@@ -44,6 +44,12 @@ function segSeg(a: THREE.Vector3, b: THREE.Vector3, cx: number, cy: number, cz: 
 }
 
 const NO_PLANS = new Map<number, Plan>();
+/** how long the camera takes to glide round to a table from beside it (s) */
+const GLIDE = 2.2;
+/** how long before the first word of somebody who gets up to say it the picture is on them (s) */
+const BEFORE_RISE = 1.05;
+/** the camera and what it looks at have to go this far for a cut (m): any less, and the picture only twitches */
+const TWITCH = 0.3;
 interface Scheduled { clip: Clip; side: Sidecar; turn: Turn; start: number; end: number; who: number; src: AudioScheduledSourceNode }
 
 export class Director {
@@ -69,6 +75,7 @@ export class Director {
   private heroWho = -1;
   private heroA = -1;
   private staged = new Set<number>();
+  /** when the present shot began */
   private cutAt = 0;
   private clockNow = 0;
   private flip = 0;
@@ -122,12 +129,14 @@ export class Director {
   live: ((spot: TableSpot, turn: Turn) => [number, number]) | null = null;
   /** a turn is about to be said here (its words are ready): FLOOR_TIMELINE moves the room to its moment */
   onTurnAhead: (turn: Turn) => void = () => {};
+  /** (FLOOR_TIMELINE) who isn't in the room yet and will be when these are said (by their place in the audience) */
+  due: (turns: Turn[]) => ((i: number) => boolean) | undefined = () => undefined;
 
   constructor(private sync: LiveSync, private audio: AudioEngine, private crowd: Crowd, private rig: Rig, private ui: UI) {}
 
-  /** Play a table from turn `from` (where the room had got to while we stood there). */
-  start(floor: Floor, spot: TableSpot, roomY: number, now: number, from = 0) {
-    this.stop();
+  /** Play a table from turn `from` (where the room had got to while we stood there). `easing`: as for stop(). */
+  start(floor: Floor, spot: TableSpot, roomY: number, now: number, from = 0, easing: number[] = []) {
+    this.stop(easing);
     this.floor = floor; this.spot = spot; this.roomY = roomY;
     // a table starts unpaused: if a pause had suspended the sound (Space, then N), it comes back with it
     if (this.paused) this.audio.wake();
@@ -135,7 +144,8 @@ export class Director {
     this.turnIdx = Math.max(0, Math.min(from, spot.table.turns.length)); this.playing = true; this.paused = false; this.clipsDone = 0; this.waitSince = 0; this.callingSince = 0; this.breaking = [];
     this.perf?.reset();
     this.perf = new Performer(this.crowd, spot, (n) => this.ix(n), (c, k) => this.pushChair(c, k), (n, v) => this.where(n, v));
-    this.heroAt = 0; this.staged.clear(); this.stirs.again();
+    // (a look at a listener that was due at the last table came up here, on top of the view of this one)
+    this.heroAt = 0; this.reactionAt = 0; this.staged.clear(); this.stirs.again();
     // let the establishing shot breathe (quick: the first voice comes in under the shot, so sitting down is answered at once)
     this.cursor = this.audio.now() + (this.sync.play('quick') ? 0.6 : 1.6);
     for (const s of spot.seats) { const i = this.ix(s.name); if (i >= 0) this.crowd.active.add(i); }
@@ -147,6 +157,7 @@ export class Director {
     this.prefetch();
   }
 
+  /** `easing`: people somebody else looks after from here, who aren't to be calm at once */
   stop(easing: number[] = []) {
     for (const s of this.sched) { try { s.src.stop(); } catch { /* already done */ } }
     this.sched = []; this.current = null; this.playing = false;
@@ -444,9 +455,15 @@ export class Director {
     this.perf!.animate(this.sched, cur, at, dt, { upcoming, onCamera: this.onCamera, cam: this.rig.pos });
     this.perf!.chairs();
     this.glancing(now);
+    // how long the picture can stay with whoever is speaking: gone to for their last word, somebody was a face that flashed by
+    const left = cur ? this.left(cur, at) : 0;
     if (this.heroAt && now > this.heroAt) {
       this.heroAt = 0;
-      this.hero(this.heroWho, this.heroA);
+      // (a "No!" is over by now, and what somebody else says to it has begun. But whoever begins by quoting somebody at the table
+      // has them say it, and is on their feet all the same: the one to look at)
+      const quoted = !!cur && cur.who !== this.heroWho && this.ix(cur.turn.by) === this.heroWho;
+      if (cur && cur.who !== this.heroWho && !quoted) { if (left > LOOK) this.speakerShot(cur.who); return; }
+      if (left > LOOK || quoted) this.hero(this.heroWho, this.heroA);
       // after a few seconds of the speaker on their feet, the one on the receiving end
       this.reactionAt = cur && cur.end - at > 5 ? now + 2.8 : 0;
       return;
@@ -463,7 +480,7 @@ export class Director {
         else this.single(li);
         this.shotUntil = now + 2.2;
       }
-    } else if (cur && this.shotUntil && now > this.shotUntil) {
+    } else if (cur && this.shotUntil && now > this.shotUntil && left > LOOK) {
       this.shotUntil = 0;
       const p = this.plans.get(cur.turn.id);
       this.speakerShot(cur.who, !!p?.gesture && at - p.start < p.gestureLen);
@@ -472,8 +489,8 @@ export class Director {
       // whoever was speaking behind it. Another angle (once: a shot that was never clear is the best there is), but not two
       // cuts on top of each other: the next one may be due any moment
       this.behind = this.covered(cur.who, this.rig.pos) ? this.behind + dt : 0;
-      const due = Math.min(cur.end - at, (this.heroAt || Infinity) - now, (this.reactionAt || Infinity) - now);
-      if (this.behind > 0.3 && due > 1) this.speakerShot(cur.who);
+      const due = Math.min(left, cur.end - at, (this.heroAt || Infinity) - now, (this.reactionAt || Infinity) - now);
+      if (this.behind > 0.3 && due > LOOK) this.speakerShot(cur.who);
     }
   }
   private clear = false;
@@ -504,15 +521,20 @@ export class Director {
     return pause(tone(side), tone(before.side), { base: turn.gapMs / 1000, answers: turn.replyTo === before.turn.id, same: turn.by === before.turn.by, last: before.clip, mine: side.clips[0]?.d, id: turn.id });
   }
 
+  /** How long whoever is speaking has the picture for, at most (s) */
+  private left(cur: Scheduled, at: number) { return floorLeft(this.sched, cur, at, (x) => (x.side.clips[0] === x.clip && rises(tone(x.side)) ? BEFORE_RISE : 0)); }
+
   /** A heated reply is coming: be on a two-shot before they rise, so the stand-up is seen; then the hero angle. */
   private stage(at: number, now: number) {
-    const up = this.sched.find((x) => x.start > at && x.start - at < 1.05 && x.side.clips[0] === x.clip && !this.staged.has(x.turn.id));
+    const up = this.sched.find((x) => x.start > at && x.start - at < BEFORE_RISE && x.side.clips[0] === x.clip && !this.staged.has(x.turn.id));
     if (!up) return;
     this.staged.add(up.turn.id);
     const plan = this.perf!.plan(up, this.sched);
     if (!plan.stand) return;
-    this.riseShot(plan.S, plan.A);
-    this.heroAt = now + (up.start - at) + 1.25; this.heroWho = plan.S; this.heroA = plan.A;
+    // (not on top of another cut: the whole table, just sat down at, shows them get up as well)
+    const early = now - this.cutAt < LOOK;
+    if (!early) this.riseShot(plan.S, plan.A);
+    this.heroAt = Math.max(now + (up.start - at) + 1.25, early ? this.shotUntil : 0); this.heroWho = plan.S; this.heroA = plan.A;
     this.shotUntil = 0; this.reactionAt = 0;
     const seat = this.spot!.seats.find((x) => x.name === this.crowd.people[plan.S].name);
     if (seat) this.audio.sfxAt('chair', { x: seat.pos.x, y: this.roomY + 0.4, z: seat.pos.z }, up.start - RISE_LEAD + 0.05);
@@ -562,7 +584,7 @@ export class Director {
     const plan = this.perf!.plan(s, this.sched);
     if (this.audience) this.crowdHears(s, now);
     if (first && plan.stand) {
-      if (!this.heroAt) {                       // staged too late (audio arrived just in time): stage it now
+      if (!this.heroAt || (this.onCamera >= 0 && this.onCamera !== plan.S)) {   // staged too late (audio arrived just in time), or the picture couldn't leave whoever it was on
         this.riseShot(plan.S, plan.A);
         this.heroAt = now + 1.25; this.heroWho = plan.S; this.heroA = plan.A;
       }
@@ -583,9 +605,9 @@ export class Director {
     else {
       const prev = this.sched[this.sched.indexOf(s) - 1];
       if (first || !prev || prev.who !== s.who) { this.speakerShot(s.who, first && !!plan.gesture); this.shotUntil = 0; }
-      else if (now - this.cutAt > 6) {
+      else if (now - this.cutAt > 6 && this.left(s, this.audio.now()) > LOOK) {
         // a long monologue: a fresh angle on them, or a look at whoever they're talking to
-        if (++this.flip % 2) { this.flipSide = !this.flipSide; this.speakerShot(s.who, this.flip % 4 === 1); }
+        if (++this.flip % 2) this.speakerShot(s.who);
         else { this.reactionAt = now + 0.01; return; }
       }
     }
@@ -739,7 +761,10 @@ export class Director {
       this.crowd.headPos(j, hp);
       if (Math.hypot(hp.x - target.x, hp.z - target.z) < reach || subjects.some((s) => s.i === j)) this.nearby.push(j);
     }
-    if (this.audience) this.audience.near(target.x, target.z, reach, this.audNear); else this.audNear.length = 0;
+    // (and whoever comes in with the next two comments: a lens behind an empty chair had the back of a head all over the
+    // picture as soon as the chair was taken, and whoever was speaking behind it)
+    if (this.audience) this.audience.near(target.x, target.z, reach, this.audNear, this.spot ? this.due(this.spot.table.turns.slice(this.turnIdx, this.turnIdx + 2)) : undefined);
+    else this.audNear.length = 0;
     for (const a of [0, 0.3, -0.3, 0.6, -0.6, 0.95, -0.95, 1.3, -1.3]) {
       for (const m of [1, 0.85, 1.2, 0.7, 1.45]) {
         for (const h of [lift, lift + 0.22, lift - 0.12]) {
@@ -766,12 +791,15 @@ export class Director {
     }
     if (o.dry) return bestScore;
     if (!best) best = target.clone().add(dir.clone().multiplyScalar(dist)).setY(target.y + lift);
+    // (another angle on the same face, and the best there is comes out where the camera is. Round a head in the way, a hand's
+    // breadth will do)
+    const same = this.behind <= 0.3 && (o.how ?? 'cut') === 'cut' && !this.rig.waiting && this.rig.fovTarget === fov && this.rig.pos.distanceTo(best) < TWITCH && this.rig.target.distanceTo(target) < TWITCH;
     this.rig.fovTarget = fov;
     this.exposure = o.exposure ?? 1;
     this.onCamera = subjects[0]?.i ?? -1;
-    if (o.how === 'glide') this.rig.glide(best, target, 2.2, o.now ?? 0, 0.2, 0);
-    else this.rig.cut(best, target, 0.12, o.how === 'dip' ? (o.now ?? 0) + DARK : 0);
-    this.cutAt = this.clockNow;
+    if (o.how === 'glide') this.rig.glide(best, target, GLIDE, o.now ?? 0, 0.2, 0);
+    else if (!same) this.rig.cut(best, target, 0.12, o.how === 'dip' ? (o.now ?? 0) + DARK : 0);
+    this.cutAt = (o.now ?? this.clockNow) + (o.how === 'glide' ? GLIDE : o.how === 'dip' ? DARK : 0);
     this.clear = this.onCamera >= 0 && !this.covered(this.onCamera, best); this.behind = 0;
     this.shot = `${o.name ?? 'shot'} ${bestScore.toFixed(1)}`;
     return bestScore;
@@ -784,8 +812,9 @@ export class Director {
   private wide(now: number, how: How = 'cut') {
     if (!this.spot) return;
     const c = this.center();
-    // stand between the table and the middle of the room, looking out: the city glows behind them
-    const inward = new THREE.Vector3(-c.x, 0, -c.z);
+    // stand between the table and the middle of the room, looking out: the city glows behind them. Gliding there, on the
+    // side the camera is already: to the far one it went over the table, through everybody's heads
+    const inward = how === 'glide' ? this.rig.pos.clone().sub(c).setY(0) : new THREE.Vector3(-c.x, 0, -c.z);
     if (inward.lengthSq() < 0.04) inward.set(0, 0, 1);
     inward.normalize();
     const target = c.clone().setY(this.roomY + 0.95);
@@ -810,6 +839,7 @@ export class Director {
   /** A close single on someone's face, from the open side of the table. */
   private single(i: number, medium = false) {
     if (!this.spot || i < 0) return;
+    this.medium = medium;
     const s = this.subject(i), target = s.head.clone().add(new THREE.Vector3(0, medium ? -0.05 : -0.02, 0));
     // from the open middle of the table, a little toward where they look: a 3/4 face, never between them and
     // whoever they're talking to (that's where their hands go)
@@ -901,8 +931,10 @@ export class Director {
     this.variant = turn === this.variantTurn ? this.variant + 1 : 0;
     this.variantTurn = turn;
     if (this.variant) this.flipSide = !this.flipSide;
-    this.single(i, medium || this.variant % 2 === 1);
+    // (from one shot of them to the next, the other size too: there may be only one side to have them from)
+    this.single(i, medium || (this.onCamera === i ? !this.medium : this.variant % 2 === 1));
   }
+  private medium = false;
   private variant = 0;
   private variantTurn = -1;
 

@@ -8,6 +8,7 @@
 import * as THREE from 'three/webgpu';
 import { floorClock, tableAt, latest, presentAt, uOf, RoomAt, type FloorClock, type TableNow } from './floortime.ts';
 import { planFloor, type Plan } from './building.ts';
+import { R, windows } from './city.ts';
 import type { HallView, TableLook } from './hallview.ts';
 import type { Audience } from './audience.ts';
 import type { Floor } from './sync.ts';
@@ -87,20 +88,20 @@ export class FloorMode {
     return this.spots;
   }
 
-  /**
-   * Where you stand when you come in: just inside the tower's glass where you came through (dx, dz: that way, from the
-   * middle), in an aisle (clear of every table's people), a little either side if that's taken.
-   */
-  landing(dx: number, dz: number): { x: number; z: number } {
-    const plan = this.plan, base = Math.atan2(dx, dz);
-    if (!plan) return { x: dx * 5.3, z: dz * 5.3 };
-    const clear = (x: number, z: number) => plan.tables.reduce((m, t) => Math.min(m, Math.hypot(x - t.x, z - t.z) - t.foot), Infinity);
-    let best = { x: Math.sin(base) * 5.3, z: Math.cos(base) * 5.3 }, room = -Infinity;
-    for (let k = 0; k < 120; k++) {
-      const a = base + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 0.05, r = 5.6 - (Math.floor(k / 40)) * 0.6;
-      const x = Math.sin(a) * r, z = Math.cos(a) * r, c = clear(x, z);
-      if (c >= 0.45) return { x, z };
-      if (c > room) { room = c; best = { x, z }; }
+  /** Where you stand when you come in, and with that the window you come in by: just inside the tower's glass the way you came
+   *  (`yaw`), or a little either side; in an aisle, clear of every table's people, if there is one, and past nobody who's there
+   *  now. (Only the tables were asked about, and all the way round: into one busy floor in ten it was through somebody's head,
+   *  and into one in five right across the middle of the room.) */
+  landing(yaw: number): { x: number; z: number } {
+    const there = this.plan?.people.filter((_, i) => this.here(i)) ?? [];
+    let best = { x: 0, z: 0 }, most = -Infinity;
+    for (const way of windows(yaw).slice(0, 20)) for (const r of [5.6, 5, 4.4]) {
+      const sx = Math.sin(way), sz = Math.cos(way), x = sx * r, z = sz * r;
+      const aisle = (this.plan?.tables ?? []).reduce((m, t) => Math.min(m, Math.hypot(x - t.x, z - t.z) - t.foot), 0.45);
+      const past = there.reduce((m, p) => { const k = Math.max(r, Math.min(R, p.x * sx + p.z * sz)); return Math.min(m, Math.hypot(p.x - sx * k, p.z - sz * k)); }, Infinity);
+      const room = Math.min(aisle, (past - 0.6) * 10);
+      if (room > most) { most = room; best = { x, z }; }
+      if (room >= 0.45) return best;
     }
     return best;
   }
@@ -138,13 +139,13 @@ export class FloorMode {
   /** the tables there's talk at: the one being heard first, then the liveliest others */
   get liveliest(): readonly number[] { return this.lit; }
   /** `heard`: the table being heard: yours, or the one whoever is speaking is at, to their last word (the floor's clock
-   *  has moved on to the next comment by then). -1, nobody speaking: the one the clock is at. `cut`: the camera is
-   *  cutting, so the lights do too. `mine`: the table you're on your feet beside (-1: none) */
+   *  has moved on to the next comment by then). -1, nobody speaking: the one the clock is at. `cut`: the picture has cut,
+   *  so the lights do too. `mine`: the table you're on your feet beside (-1: none) */
   frame(now: number, dt: number, heard = -1, cut = false, mine = -1) {
     const c = this.clock, plan = this.plan;
     if (!c || !plan) return;
     this.hall.update(now);
-    const fast = 1 - Math.exp(-dt * 5), slow = 1 - Math.exp(-dt * 3);
+    const fast = cut ? 1 : 1 - Math.exp(-dt * 5), slow = cut ? 1 : 1 - Math.exp(-dt * 3);
     const first = heard >= 0 ? heard : this.said >= 0 ? c.comments[this.said].table : -1;
     for (let k = 0; k < this.looks.length; k++) {
       const l = this.looks[k], n = this.now[k];

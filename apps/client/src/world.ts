@@ -7,15 +7,13 @@ import {
   screenCoordinate,
 } from 'three/tsl';
 import { clamp as clampN, easeInOut } from './util.ts';
+import { blocks, FLOORS, FLOOR_H, floorY, LOBBY_H, PANES, R, TOWER_TOP } from './city.ts';
 
-export const FLOORS = 30, FLOOR_H = 2.4, R = 7, LOBBY_H = 4.2;
 /** the room you're in, inside the tower: its glass. The tower's own (R), or a FLOOR_TIMELINE hall's, wider (hallview.ts):
  *  whatever walks, stands or films in a room stays inside this */
 export const ROOM = { R: R as number };
 /** the title sign along the top of each floor: its height, and its centre above the floor's centre */
 const BAND_H = 0.56, BAND_Y = 0.84;
-export const floorY = (rank: number) => LOBBY_H + (FLOORS - 1 - rank) * FLOOR_H + FLOOR_H / 2;
-export const TOWER_TOP = LOBBY_H + FLOORS * FLOOR_H;
 
 export const uTime = uniform(0);
 export const uBeacon = uniform(0);     // 0..1, decays: a comment just landed
@@ -73,7 +71,7 @@ export function buildCity(scene: THREE.Scene) {
   ground.rotation.x = -Math.PI / 2;
   scene.add(ground);
 
-  const N = 640;
+  const all = blocks();
   const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.75, metalness: 0.25 });
   const r = randCell(tfloor(positionWorld.mul(vec3(1.9, 1.35, 1.9))));
   const bld = hash(float(instanceIndex).mul(3.7));
@@ -86,25 +84,9 @@ export function buildCity(scene: THREE.Scene) {
   const roofBlink = step(0.5, normalLocal.y).mul(step(length(positionLocal.xz), 0.06)).mul(step(0.97, bld)).mul(step(0.5, fract(uTime.mul(0.5).add(bld.mul(3)))));
   mat.colorNode = mix(vec3(0.05, 0.055, 0.07), vec3(0.08, 0.075, 0.08), bld);
   mat.emissiveNode = winCol.mul(step(float(1).sub(litFrac), r)).mul(bands).mul(walls).mul(0.95).add(vec3(1, 0.1, 0.05).mul(roofBlink).mul(3));
-  const city = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), mat, N);
+  const city = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), mat, all.length);
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
-  let seed = 11;
-  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-  for (let i = 0; i < N; i++) {
-    let x = 0, z = 0;
-    for (let tries = 0; tries < 20; tries++) {
-      // snap to blocks between streets so buildings never sit on a road
-      x = (Math.round((rnd() - 0.5) * 34) + 0.5) * 14 + (rnd() - 0.5) * 6;
-      z = (Math.round((rnd() - 0.5) * 34) + 0.5) * 14 + (rnd() - 0.5) * 6;
-      if (Math.hypot(x, z) > 30) break;
-    }
-    const d = Math.hypot(x, z);
-    const w = 5 + rnd() * 6, dd = 5 + rnd() * 6;
-    const h = 5 + Math.pow(rnd(), 2.3) * (d < 90 ? 30 : 46) + (d > 160 ? rnd() * 20 : 0);
-    q.setFromAxisAngle(up, (rnd() < 0.85 ? 0 : rnd() * 0.5));
-    m.compose(new THREE.Vector3(x, h / 2, z), q, new THREE.Vector3(w, h, dd));
-    city.setMatrixAt(i, m);
-  }
+  all.forEach((b, i) => { m.compose(new THREE.Vector3(b.x, b.h / 2, b.z), q.setFromAxisAngle(up, b.turn), new THREE.Vector3(b.w, b.h, b.d)); city.setMatrixAt(i, m); });
   scene.add(city);
 }
 
@@ -139,7 +121,7 @@ function floorMaterial(i: { glow: N; crowd: N; sel: N; pulse: N; seed: N; heat?:
   const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.22, metalness: 0.85 });
   const { glow, crowd, sel, pulse, seed } = i;
   const u = uv().x, v = uv().y;
-  const cols = 132.0;
+  const cols = PANES;
   const wu = fract(u.mul(cols)), wv = v;
   const pane = step(0.2, wu).mul(step(wu, 0.8)).mul(step(0.14, wv)).mul(step(wv, 0.72));   // mullions; the top band is the title's
   const id = tfloor(u.mul(cols)).add(seed.mul(173.0));
@@ -206,8 +188,8 @@ export class Tower {
     this.u.glow.value = light[slot * 2]; this.u.crowd.value = light[slot * 2 + 1];
     this.u.sel.value = st[slot * 3]; this.u.pulse.value = st[slot * 3 + 1]; this.u.heat.value = st[slot * 3 + 2]; this.u.seed.value = slot;
   }
-  /** which way the title signs face (the camera's bearing): a copy of each title is always square to the viewer */
-  faceYaw = 0.64;
+  /** which way the title signs face: a copy of each title is always square to whoever is looking at the tower */
+  private faceYaw = 0.64;
   private sign!: THREE.Group;
   private qFace = new THREE.Quaternion();
   private yAxis = new THREE.Vector3(0, 1, 0);
@@ -216,12 +198,11 @@ export class Tower {
   constructor(scene: THREE.Scene) {
     // lobby and crown
     const stone = new THREE.MeshStandardNodeMaterial({ color: 0x1a1c24, roughness: 0.6, metalness: 0.3 });
-    const lobby = new THREE.Mesh(new THREE.CylinderGeometry(R + 1.6, R + 2.2, LOBBY_H, 72), stone);
+    // (its light is the wall's own: on a drum of its own it stood inside the lobby's slanting wall, and nobody ever saw it)
+    const lit = new THREE.MeshStandardNodeMaterial({ color: 0x1a1c24, roughness: 0.6, metalness: 0.3 });
+    lit.emissiveNode = vec3(1.0, 0.68, 0.38).mul(smoothstep(0.15, 0.0, abs(uv().y.sub(0.35))).mul(0.9)).mul(step(abs(normalLocal.y), 0.5));
+    const lobby = new THREE.Mesh(new THREE.CylinderGeometry(R + 1.6, R + 2.2, LOBBY_H, 72), lit);
     lobby.position.y = LOBBY_H / 2;
-    const lobbyGlow = new THREE.MeshStandardNodeMaterial({ color: 0x120c08, roughness: 0.4 });
-    lobbyGlow.emissiveNode = vec3(1.0, 0.68, 0.38).mul(smoothstep(0.15, 0.0, abs(uv().y.sub(0.35))).mul(0.9));
-    const entrance = new THREE.Mesh(new THREE.CylinderGeometry(R + 1.62, R + 1.62, LOBBY_H * 0.9, 72, 1, true), lobbyGlow);
-    entrance.position.y = LOBBY_H / 2;
     const crown = new THREE.Mesh(new THREE.CylinderGeometry(R - 1.2, R + 0.2, 1.2, 72), stone);
     crown.position.y = TOWER_TOP + 0.6;
     const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.32, 9, 12), new THREE.MeshStandardNodeMaterial({ color: 0x2a2d38, metalness: 0.9, roughness: 0.25 }));
@@ -232,8 +213,8 @@ export class Tower {
     beacon.position.y = TOWER_TOP + 1.2 + 9.2;
     this.sign = neonSign();
     const y = yBlock();
-    scene.add(lobby, entrance, crown, spire, beacon, this.sign, y);
-    this.shell = [lobby, entrance, crown, spire, beacon, this.sign, y];
+    scene.add(lobby, crown, spire, beacon, this.sign, y);
+    this.shell = [lobby, crown, spire, beacon, this.sign, y];
 
     // floors: one instanced draw for all thirty
     const geo = new THREE.CylinderGeometry(R, R, FLOOR_H * 0.94, 96, 1);
@@ -330,6 +311,9 @@ export class Tower {
     if (moved) this.onMove();
   }
 
+  /** every floor in its place, now: nobody saw them move */
+  settle() { for (const s of this.slots) { s.anim = null; s.r = 0; s.y = s.yTarget; s.scale = s.scaleTarget; } }
+
   /** what each slot's sign says now: a row is redrawn (and the 16 MB atlas re-uploaded) only when that changes */
   private drawn: string[] = [];
   private label(slot: number, rank: number, t: [string, number, number, string, string]) {
@@ -372,7 +356,11 @@ export class Tower {
     this.aState.needsUpdate = true;
   }
 
-  update(now: number, dt: number) {
+  /** `eye`: where it's seen from */
+  update(now: number, dt: number, eye: THREE.Vector3) {
+    // (in it, you see none of them. They turned only while the tower's own camera had the picture: ride out on another side
+    // than you came in by, and the name on the roof, and every title, spun round in one frame as you landed)
+    if (this.hidden < 0) this.faceYaw = Math.atan2(eye.x, eye.z);
     for (const o of this.shell) o.visible = !this.inside;
     this.searchlights.visible = !this.inside;
     const v = new THREE.Vector3(), s3 = new THREE.Vector3();

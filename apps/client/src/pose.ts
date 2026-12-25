@@ -8,6 +8,8 @@ export const BONE = { pelvis: 0, chest: 1, head: 2, upperL: 3, foreL: 4, handL: 
 export const BONES = 15;
 /** numbers a pose takes: per bone, a position and a spare, and a quaternion */
 export const POSE = BONES * 8;
+/** where their elbows, hands, knees and feet are in it */
+export const LIMBS = [BONE.foreL, BONE.handL, BONE.foreR, BONE.handR, BONE.shinL, BONE.footL, BONE.shinR, BONE.footR] as const;
 
 /** Someone 1 m "tall" in look terms (1.72 m with their hair on), at rest */
 export const BODY = {
@@ -275,6 +277,34 @@ export function restInto(s: Stance, ids: ArrayLike<number>, k: number): number {
     s.hip += w * (p.hip ?? 0); s.apart += w * (p.apart ?? 1); s.step += w * (p.step ?? 0); mug += w * (p.holds ?? 0);
   }
   return mug;
+}
+
+/** One hand (n 1: the right) `w` of the way from how it rests, in `s`, to where it's asked to be: `v` from `k` on, the wrist
+ *  from the middle of the head, the way the shoulders face, then the palm. What's up by the face goes with the head, the rest
+ *  with the chest. And wherever it's coming from, it goes by in front of its own shoulder, not through it: straight up from
+ *  behind their back, or down from over their head to their side, the elbow whipped round from one side of the arm to the other
+ *  in two frames. */
+export function ask(s: Stance, n: number, v: ArrayLike<number>, k: number, w: number) {
+  const h = n ? s.r : s.l, ct = Math.cos(s.turn), sn = Math.sin(s.turn), f = 0.55 + 0.45 * Math.max(0, Math.min(1, (v[k + 1] + 0.38) / 0.2)), out = (n ? 1 : -1) * BODY.SHOULDER * s.width;
+  h[0] += (s.hx * f + v[k] * ct + v[k + 2] * sn - h[0]) * w; h[1] += (s.hy + v[k + 1] - h[1]) * w; h[2] += (s.hz * f + v[k + 2] * ct - v[k] * sn - h[2]) * w;
+  h[3] += (v[k + 3] * ct + v[k + 5] * sn - h[3]) * w; h[4] += (v[k + 4] - h[4]) * w; h[5] += (v[k + 5] * ct - v[k + 3] * sn - h[5]) * w;
+  // (from the shoulder: to the side, up, ahead. 1 level with it, 0 from half a metre off)
+  const x = h[0] - s.hx * 0.5 - out * ct, y = h[1] - s.hy + 0.34, z = h[2] - s.hz * 0.5 + out * sn, side = x * ct - z * sn, ahead = x * sn + z * ct;
+  const level = Math.max(0, 1 - (side * side + y * y) / 0.2) ** 2, by = Math.max(0, CLEAR * level - ahead * Math.min(1, level * 2)) * Math.min(1, w * 4);
+  h[0] += by * sn; h[2] += by * ct;
+}
+/** how far ahead of its shoulder a wrist goes by (m) */
+const CLEAR = 0.18;
+/** Somebody in the crowd has the word at their table: how far into it they are (0..1), and how far up their hands are, in which
+ *  of TALKING's gestures. (audience.ts: busy()) */
+export interface Busy { talk: number; up: number; how: number }
+/** Where a hand is in TALKING's gesture `how`, as ask() is told it (`v` from `k` on): somebody this tall and this wide, out of
+ *  the crowd with their hands up, whose hands are an actor's from here on. */
+export function gesturing(how: number, n: number, height: number, width: number, v: Float64Array, k: number) {
+  const h = n ? TALKING[how].r : TALKING[how].l, stand = how < TALKS ? 1 : 0, rise = Math.max(0, Math.min(1, (h[1] - 0.8) / 0.35));
+  // (the crowd's shader stretches the pose: all of it standing, in a chair what's above the table: audience.ts)
+  const y = stand ? (h[1] * headY(height, 1)) / BODY.HEAD : h[1] + (headY(height, 0) - BODY.SEATED_HEAD) * rise * rise * (3 - 2 * rise);
+  v[k] = h[0] * width; v[k + 1] = y - headY(height, stand); v[k + 2] = h[2] * width; v[k + 3] = h[3]; v[k + 4] = h[4]; v[k + 5] = h[5];
 }
 
 /** The resting poses, solved for someone of average build: STANDING, SITTING, then TALKING, a row each (the audience's shader

@@ -113,9 +113,8 @@ test('the front of a table has places for whoever speaks, clear of the glass and
 });
 
 test('3,000 people are placed in well under a frame budget\'s worth of a second', () => {
-  const t0 = performance.now();
-  fill(ROOMS.eight, 3000);
-  const ms = performance.now() - t0;
+  // (the best of three, as in building.test.ts)
+  const took = () => { const t0 = performance.now(); fill(ROOMS.eight, 3000); return performance.now() - t0; }, ms = Math.min(took(), took(), took());
   assert.ok(ms < 400, `${ms.toFixed(0)} ms`);   // (CI and a starved VPS: generous; ~15 ms on a laptop)
 });
 

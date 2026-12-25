@@ -4,7 +4,7 @@
 // one frame, laughter over somebody else), and none of it shows in a test that does one thing at a time. Stepped by hand
 // on the 1Password floor (356 people).
 import { test, expect, type Page } from '@playwright/test';
-import { PLAY, step, until, call, enter, floor, drag, onMap, type W } from './room/drive.ts';
+import { PLAY, step, until, call, enter, fixed, floor, drag, onMap, type W } from './room/drive.ts';
 
 type T = Record<string, (...a: any[]) => any>;
 interface View { cam: [number, number]; busy: boolean; following: boolean }
@@ -275,4 +275,63 @@ test('with the screen off, a floor that\'s talking still hears of new voices as 
   await page.keyboard.press(' '); await step(page, 3);
   asked = 0; await page.waitForTimeout(7000);
   expect(asked, 'paused').toBeLessThanOrEqual(1);
+});
+
+test('Next, pressed just as a finished table takes you on, is that one move; pressed again a moment later, it\'s another', async ({ page }) => {
+  // (the two together took you past a table you never got to see: dark, two pictures of it, and dark again)
+  await fixed(page);
+  await enter(page, 'n50', '&narrate&t=9000');
+  const { least, count } = await page.evaluate(() => {
+    const t = (window as unknown as { __tohn: T }).__tohn, said = new Map<number, number>();
+    for (const c of t.floorComments() as { table: number }[]) said.set(c.table, (said.get(c.table) ?? 0) + 1);
+    return { least: [...said].sort((a, b) => a[1] - b[1])[0][0], count: t.tables().length as number };
+  });
+  /** which table you're at */
+  const at = () => page.evaluate(() => { const t = (window as unknown as { __tohn: T }).__tohn, p = t.scene().table.pos; return t.tables().findIndex((q: { x: number; z: number }) => Math.hypot(q.x - p[0], q.z - p[2]) < 0.05); });
+  await call(page, 'sit', least); await step(page, 60);
+  expect(await at()).toBe(least);
+  await until(page, 'the table is finished, and takes you on', (t, k) => { const p = t.scene().table.pos, q = t.tables()[k]; return Math.hypot(q.x - p[0], q.z - p[2]) > 0.05; }, least);
+  await page.locator('#next').click(); await step(page, 6);
+  expect(await at(), 'on by itself, and Next pressed').toBe((least + 1) % count);
+  await step(page, 45);
+  await page.keyboard.press('n'); await step(page, 6);
+  expect(await at(), 'and Next again, a second and a half later').toBe((least + 2) % count);
+});
+
+test('somebody on their way to a table\'s front as you sit down there comes on, and says it', async ({ page }) => {
+  // (whoever was acting on the floor is let go as you sit down, and whoever was walking was sent home, those called to your
+  // own table too: round they went, and then back again when their turn came)
+  await fixed(page);
+  await enter(page, 'onepassword', '&narrate&t=2h');
+  await call(page, 'goTo', 0); await step(page, 120);          // (the biggest table: its own crowd stands round it, and steps forward to speak)
+  const seen: string[] = [];
+  for (let n = 0; n < 2; n++) {
+    const them = await until(page, 'somebody on their way to a table\'s front', (t, seen) => {
+      const tables = t.plan().tables as [number, number, number][], far = (a: { x: number; z: number }, [x, z]: number[]) => Math.hypot(a.x - x, a.z - z);
+      for (const p of t.people() as { i: number; name: string; x: number; z: number; walking: boolean }[]) {
+        const to = p.walking && !seen.includes(p.name) ? (t.crowd as unknown as { people: { walk?: { path: { x: number; z: number }[] } }[] }).people[p.i].walk?.path.at(-1) : undefined;
+        const k = to ? tables.findIndex((q) => far(to, q) < q[2] + 1.5) : -1, own = t.floorPlace(p.name);
+        // (nearer the table than their own place is, or another table than theirs: called there, not on their way back; and with some way to go)
+        if (k >= 0 && own && (own.home !== k || far(to!, tables[k]) < far(own, tables[k]) - 0.2) && Math.hypot(p.x - to!.x, p.z - to!.z) > 0.5) return { name: p.name, k, x: to!.x, z: to!.z };
+      }
+      return null;
+    }, seen, 900, 1 / 30);
+    seen.push(them.name);
+    await call(page, 'sit', them.k);
+    const got = await page.evaluate(async ({ name, x, z }) => {
+      const w = window as unknown as { __tohn: T; __here: () => Promise<void> }, t = w.__tohn; let near = 99, back = 0, gone = 0, said = -1;
+      for (let n = 0; n < 30 * 45 && said < 0; n++) {
+        t.frame(1 / 30, false); if (n % 10 === 9) await w.__here();
+        const p = (t.people() as { name: string; x: number; z: number }[]).find((p) => p.name === name);
+        if (p) { const d = Math.hypot(p.x - x, p.z - z); near = Math.min(near, d); back = Math.max(back, d - near); } else gone++;
+        if (t.saying()?.mouth === name) said = n / 30;
+      }
+      return { near, back, gone, said };
+    }, them);
+    const what = `${them.name}, on the way to table ${them.k}: `;
+    expect(got.gone, `${what}frames they weren't there`).toBe(0);
+    expect(got.back, `${what}metres they went back`).toBeLessThan(0.4);
+    expect(got.said, `${what}seconds till they said it`).toBeGreaterThanOrEqual(0);
+    await call(page, 'standUp'); await step(page, 120);
+  }
 });

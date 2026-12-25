@@ -2,7 +2,7 @@
 // ever sees or hears one move. And how the camera gets about.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { easeCalm, Shared, dedent } from './util.ts';
+import { count, easeCalm, Shared, dedent } from './util.ts';
 import { rng } from './floorgen.ts';
 
 test('whatever is wanted, a light is only ever moved while it\'s out, and ends up over the tables that want it most', () => {
@@ -52,4 +52,9 @@ test('code loses the step in that Hacker News asks for, and keeps its own', () =
   assert.equal(dedent('    $ python2.7\n    python2.7: deprecated - try python3\n'), '$ python2.7\npython2.7: deprecated - try python3');
   assert.equal(dedent('  for x in y:\n\n      print(x)\n  done'), 'for x in y:\n\n    print(x)\ndone');
   assert.equal(dedent('no step at all'), 'no step at all');
+});
+
+test('one of a thing is one, and none or many are several, however many', () => {
+  assert.deepEqual([0, 1, 2, 1234].map((n) => count(n, 'comment')), ['0 comments', '1 comment', '2 comments', '1,234 comments']);
+  assert.deepEqual([count(1, 'person', 'people'), count(3, 'person', 'people')], ['1 person', '3 people']);
 });

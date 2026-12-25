@@ -7,6 +7,8 @@ import { speech, loud, type Said } from './say.ts';
 /** how something is said: the feeling, how strong it is (0..1), what it does to what it answers, what else is in it */
 export interface Feel { E: string; I: number; ST: string; C: readonly string[] }
 export const heated = (f: Feel) => (f.E === 'angry' && f.I >= 0.45) || (f.I >= 0.82 && (f.ST === 'disagree' || f.ST === 'correct'));
+/** ...and so that whoever says it gets out of their chair for it: heated, or a comeback that really stings */
+export const rises = (f: Feel) => heated(f) || (f.ST === 'retort' && f.I >= 0.62);
 
 /** The longest silence (s) in the middle of a comment that is still being voiced. Its pieces land every few seconds: this
  *  long without one and whoever was voicing it is gone. It used to be thirty. As long is waited for somebody you asked to
@@ -67,15 +69,26 @@ export function pause(me: Feel, before: Feel | null, o: { base: number; answers:
 /** When a comment starts: that long after the last one ended (or before its end), never sooner than right away */
 export const startAt = (end: number, gap: number, now: number) => Math.max(end + gap, now + 0.05 + Math.max(0, gap));
 
-/** Of the lines scheduled, the one being said: when two overlap, whoever came in last has the floor. */
 /** between two lines of one comment (s). A line lasts through it, to the start of the next: a breath isn't the end of what
  *  someone is saying (their name went out over the table in every one, and whoever's hour was up went with it) */
 export const BREATH = 0.06;
 /** when line k of a comment's `n` is over: with the words themselves only if it's the last there'll be */
 export const lineEnd = (start: number, d: number, k: number, n: number, more: boolean) => start + d + (k < n - 1 || more ? BREATH : 0);
 
+/** Of the lines scheduled, the one being said: when two overlap, whoever came in last has the floor. */
 export function talking<T extends { start: number; end: number }>(lines: readonly T[], at: number): T | null {
   let cur: T | null = null;
   for (const x of lines) if (x.start <= at && x.end > at && (!cur || x.start >= cur.start)) cur = x;
   return cur;
+}
+
+/** The shortest look at anybody (s). With less than this left to say they were a face that flashed by, and then the next one. */
+export const LOOK = 1;
+/** How long whoever says line `cur` still has the floor (s), as far as it's lined up: till the last of their lines is over, or
+ *  somebody else comes in. `lead`: how long before a line's first word all eyes are on whoever is going to say it. */
+export function floorLeft<T extends { who: number; start: number; end: number }>(lines: readonly T[], cur: T, at: number, lead: (next: T) => number): number {
+  let k = lines.indexOf(cur), end = cur.end;
+  while (lines[k + 1]?.who === cur.who) end = lines[++k].end;
+  const next = lines[k + 1];
+  return Math.min(end, next ? next.start - lead(next) : Infinity) - at;
 }

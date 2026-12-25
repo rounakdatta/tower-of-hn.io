@@ -3,6 +3,7 @@
 //   e/<n>.json      -> what changed (new turns pulse the beacon, voiced turns become playable)
 //   f/<id>/<rev>    -> a floor's tables, play order, seats, voices, voiced clips
 //   c/<id>.<rev>    -> a comment's sidecar: text, emotion, clips with loudness and mouth tracks
+import { get } from './util.ts';
 
 /** ?play=a,b: playing behaviours for this page, over the server's (see LiveSync.play) */
 const PLAY = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('play')?.split(',').map((x) => x.trim()).filter(Boolean) ?? null;
@@ -42,6 +43,8 @@ export class LiveSync {
   private watchers = new Map<number, (f: Floor) => void>();
   onHead: (h: Head, prev: Head | null) => void = () => {};
   onDelta: (d: Delta) => void = () => {};
+  /** it has stopped answering, or it's back */
+  onLink: (up: boolean) => void = () => {};
   /** on the tower, not in a room: polling can be half as often */
   relaxed = false;
   /** seated at a table: its conversation plays on with the screen off, so it keeps the quick pace */
@@ -49,8 +52,9 @@ export class LiveSync {
   /** voices land on the floor you're on when they're asked for. False once one was waited for in vain (nobody's voicing, or
    *  too many are asking), until any lands there, or you sit down somewhere: nobody sits through that wait twice (pace.ts: goOn) */
   coming = true;
+  base: string;
 
-  constructor(public base: string) {}
+  constructor(base: string) { this.base = base; }
 
   async start() {
     await this.poll();
@@ -69,32 +73,50 @@ export class LiveSync {
     document.addEventListener('visibilitychange', () => { quiet = 0; if (!document.hidden) this.poll().catch(() => {}); });
   }
 
+  /** watched floors whose newest version didn't come: asked for again with the next thing that changes anywhere */
+  private behind = new Set<number>();
+  /** how often a floor has been asked for; and, for each watched, which of those asks the one it has now came from */
+  private asks = 0;
+  private had = new Map<number, number>();
   private polling = false;
+  /** since when it hasn't answered (ms, the page's clock; 0: it did, last time), and whether that's been said */
+  private silent = 0;
+  private down = false;
   private async poll() {
     if (this.polling) return;                              // a slow network: never two polls racing over one head
     this.polling = true;
-    try { await this.step(); } finally { this.polling = false; }
+    try {
+      await this.step();
+      this.silent = 0; if (this.down) this.onLink(!(this.down = false));
+    } catch (e) {
+      // (not at the first miss: a train goes under a bridge, and the server is gone for a moment at every release)
+      this.silent ||= performance.now(); if (!this.down && performance.now() - this.silent > 7000) this.onLink(!(this.down = true));
+      throw e;
+    } finally { this.polling = false; }
   }
   private async step() {
-    const h: Head = await (await fetch(this.base + 'head.json', { cache: 'no-cache' })).json();
+    const h: Head = await (await get(this.base + 'head.json', 12, { cache: 'no-cache' })).json();
     const prev = this.head;
     if (prev && h.epoch === prev.epoch) return;
     // what changed, in order. A floor is ~17 KB even compressed and revises every few seconds while its comments
     // are being voiced; most of those revisions are audio only, and arrive here as a few bytes of patch
     const gap = prev ? h.epoch - prev.epoch : 0;
     const deltas: (Delta | null)[] = prev && gap > 0 && gap <= 20
-      ? await Promise.all(Array.from({ length: gap }, (_, k) => fetch(this.base + `e/${prev.epoch + 1 + k}.json`)
+      ? await Promise.all(Array.from({ length: gap }, (_, k) => get(this.base + `e/${prev.epoch + 1 + k}.json`, 12)
         .then((r) => (r.ok ? r.json().catch(() => null) : null), () => null)))
       : [];
     this.head = h;
     for (const d of deltas) if (d) { if (d.patches?.some((p) => this.watchers.has(p.s))) this.coming = true; this.onDelta(d); }
     this.onHead(h, prev);
     for (const [sid, cb] of this.watchers) {
-      const rev = h.floors[sid];
-      if (!rev || (prev && prev.floors[sid] === rev)) continue;
-      const patched = prev && gap > 0 && gap <= 20 ? this.patched(sid, prev.floors[sid], rev, deltas, h) : null;
-      if (patched) cb(patched);
-      else this.floor(sid).then((f) => f && cb(f));
+      const rev = h.floors[sid], again = this.behind.delete(sid);
+      if (!rev || (prev && prev.floors[sid] === rev && !again)) continue;
+      const patched = prev && gap > 0 && gap <= 20 ? this.patched(sid, prev.floors[sid], rev, deltas, h) : null, ask = ++this.asks;
+      // (asked for before the one you have, and slower to come: the room went back to how it was. Or you've gone since: it was
+      // taken for the floor you had gone to)
+      const has = (f: Floor) => { if (this.watchers.get(sid) !== cb || ask < (this.had.get(sid) ?? 0)) return; this.had.set(sid, ask); cb(f); };
+      if (patched) has(patched);
+      else this.floor(sid).then((f) => { if (f) has(f); else this.behind.add(sid); });
     }
   }
 
@@ -120,15 +142,14 @@ export class LiveSync {
     return f;
   }
 
+  /** a floor as it is now (null: it doesn't come) */
   async floor(sid: number): Promise<Floor | null> {
     const rev = this.head?.floors[sid];
     if (!rev) return null;
     const key = `${sid}/${rev}`;
     const hit = this.floorCache.get(key);
     if (hit) return hit;
-    const r = await fetch(this.base + `f/${key}.json`);
-    if (!r.ok) return null;
-    const f: Floor | null = await r.json().catch(() => null);
+    const f: Floor | null = await get(this.base + `f/${key}.json`, 20).then((r) => (r.ok ? r.json() : null)).catch(() => null);
     if (f) this.keep(key, f);
     return f;
   }
@@ -137,13 +158,15 @@ export class LiveSync {
     if (this.floorCache.size > 40) this.floorCache.delete(this.floorCache.keys().next().value!);   // old revisions
   }
 
-  watch(sid: number, cb: (f: Floor) => void) { this.watchers.set(sid, cb); this.coming = true; }
-  unwatch(sid: number) { this.watchers.delete(sid); }
+  /** Be told of floor `sid` as it changes, from the version you have (`rev`) on: it may have changed while that was on its way,
+   *  and nobody was told till it changed again */
+  watch(sid: number, cb: (f: Floor) => void, rev: number) { this.watchers.set(sid, cb); this.coming = true; if (this.head?.floors[sid] !== rev) this.behind.add(sid); }
+  unwatch(sid: number) { this.watchers.delete(sid); this.had.delete(sid); }
 
   sidecar(path: string): Promise<Sidecar> {
     let p = this.sideCache.get(path);
     if (!p) {
-      p = fetch(this.base + path).then((r) => { if (!r.ok) throw new Error(path); return r.json(); });
+      p = get(this.base + path, 12).then((r) => { if (!r.ok) throw new Error(path); return r.json(); });
       p.catch(() => this.sideCache.delete(path));
       this.sideCache.set(path, p);
       if (this.sideCache.size > 800) this.sideCache.delete(this.sideCache.keys().next().value!);   // an evening's listening stays small

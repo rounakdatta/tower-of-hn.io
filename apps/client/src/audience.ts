@@ -1,21 +1,23 @@
 // The audience: everyone in a room who isn't acting right now, seated at their tables or standing round them, alive
-// however many there are. Nobody here costs the CPU a thing per frame: each person is a few numbers in a texture (what
-// they look like, where they are, the two poses they rest in), and the vertex shader does the living: they shift from one
-// pose to the other in their own time, blink, turn their heads to whoever is speaking (a ripple, nearest first, never in
-// step), talk among themselves at the tables nobody is listening to (chatter.ts), and react as one room (a laugh, a gasp,
-// nods, travelling out from the table). They're drawn by the same shaders
-// as the people who act (figure.ts), at four levels of detail by distance, and only those in view: every few frames the
-// CPU sorts the room into lists of indices (a few thousand numbers), and that is all.
+// however many there are. Each person is a few numbers in a texture (what they look like, where they are, the two poses
+// they rest in), and the vertex shader does the living: they shift from one pose to the other in their own time, blink,
+// talk among themselves at the tables nobody is listening to (chatter.ts), and react as one room (a laugh, a gasp, nods,
+// travelling out from the table). They're drawn by the same shaders as the people who act (figure.ts), at four levels of
+// detail by distance, and only those in view: every few frames the CPU sorts the room into lists of indices (a few thousand
+// numbers), and every frame turns the heads of those in them to whoever is speaking (a ripple, nearest first, never in step:
+// heads.ts). That is all it does.
 import * as THREE from 'three/webgpu';
 import {
-  If, uniform, textureLoad, ivec2, int, float, vec2, vec3, vec4, sin, atan, clamp, smoothstep, mix, step, abs, max, select, attribute, length, texture, normalize, fract, floor,
+  If, uniform, textureLoad, ivec2, int, float, vec2, vec3, vec4, sin, clamp, smoothstep, mix, step, abs, max, select, attribute, length, texture, normalize, fract, floor,
 } from 'three/tsl';
 import { bodyGeo, headGeo, hairGeo, shadeGeo, bodyMaterial, headMaterial, hairMaterial, shadeMaterial, euler, lookOf, writeLook, LOOK, type Lod, type N, type Person } from './figure.ts';
-import { BONES, SEAT_LIFT, TALKS, TALK_ROW, headY, restPoses, restsOf } from './pose.ts';
+import { BONES, LIMBS, POSE, SEAT_LIFT, TALKS, TALK_ROW, headY, restPoses, restsOf, shifted, type Busy } from './pose.ts';
 import { SHADE_ORDER } from './people.ts';
 import { uTime } from './world.ts';
 import type { Place } from './hall.ts';
 import { TRAIL, silence, type Chat } from './chatter.ts';
+import { Heads } from './heads.ts';
+import { smooth01 } from './util.ts';
 
 /** people per texture row; texels per person: their look, [x y z facing], [seated, usual pose, other pose, level (the
  *  building, all on one floor: their table)] */
@@ -26,6 +28,8 @@ const NEAR = [4.5, 13, 30];
 const BUDGET = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches ? 130_000 : 260_000;
 /** how often the lists are rebuilt (seconds), unless the camera jumps */
 const SORT_EVERY = 0.2;
+/** (cos) as far as the camera turns, 3 degrees, before they're sorted again: the picture's edges are sorted a little wider than that */
+const TURNED = 0.9986;
 
 export const REACT = { none: 0, nod: 1, laugh: 2, gasp: 3, lean: 4 } as const;
 /** which ripple wins when two meet (by REACT index): a gasp over a laugh over leaning in over nods */
@@ -42,8 +46,6 @@ const NOWHERE: Place = { x: 0, z: 0, y: -100, level: -1, facing: 0 };
 export interface BuildingOpts { clip: ReturnType<typeof uniform<number>> }
 /** a person's fade in or out of the room (s) */
 const FADE = 0.45;
-/** how far a head turns before the eyes go the rest of the way (radians) */
-const TURN = 1.05;
 
 export class Audience {
   group = new THREE.Group();
@@ -58,12 +60,14 @@ export class Audience {
   /** per person, changing: [when they join (narration turn; -1 always here), away at a table (0/1), since (s), -] */
   private live = new Float32Array(0);
   private liveTex = new THREE.DataTexture(new Float32Array(4), 1, 1, THREE.RGBAFormat, THREE.FloatType);
+  /** ...and where their heads are */
+  private heads = new Heads();
+  private headTex = new THREE.DataTexture(new Float32Array(4), 1, 1, THREE.RGBAFormat, THREE.FloatType);
   /** a body, a head, hair (near enough to have its own mesh) and a shadow per level of detail, and who they're for */
   private lods: { meshes: THREE.Mesh[]; pid: THREE.InstancedBufferAttribute; tris: number }[] = [];
   /** the shaders' inputs */
   readonly u = {
-    data: texture(this.tex), live: texture(this.liveTex), poses: texture(restTexture()), talk: texture(new THREE.DataTexture(new Float32Array(4), 1, 1, THREE.RGBAFormat, THREE.FloatType)),
-    focusA: uniform(new THREE.Vector3()), focusB: uniform(new THREE.Vector3()), focusT: uniform(-100),
+    data: texture(this.tex), live: texture(this.liveTex), heads: texture(this.headTex), poses: texture(restTexture()), talk: texture(new THREE.DataTexture(new Float32Array(4), 1, 1, THREE.RGBAFormat, THREE.FloatType)),
     react: uniform(new THREE.Vector4(0, 0, -100, 0)), reactAmp: uniform(0),
     /** the playhead (in narration turns, eased): who has joined by now */
     at: uniform(1e9),
@@ -77,7 +81,8 @@ export class Audience {
   private lastSort = -1;
   /** 1, or less when the room is so full that everyone has to be drawn a little more simply (BUDGET) */
   private ease = 1;
-  private camAt = new THREE.Vector3(1e9, 0, 0);
+  /** the view they were last sorted for: from where, which way, how wide */
+  private view = { at: new THREE.Vector3(1e9, 0, 0), dir: new THREE.Vector3(), fov: 0 };
   private camDir = new THREE.Vector3();
   private frustum = new THREE.Frustum();
   private m = new THREE.Matrix4();
@@ -88,25 +93,29 @@ export class Audience {
   /** everyone on the ground (the standing room): what walkers and you, on foot, keep clear of */
   ground: number[] = [];
 
-  /** (the building) every table's own conversation, three texels each: [the head of whoever has the word, since when], [the
-   *  head of whoever had it before, when this one is done], [who, 1: listening to the floor's voice, since when, who before] */
-  private talk = new Float32Array(12);
-  private talkTex = new THREE.DataTexture(this.talk, 3, 1, THREE.RGBAFormat, THREE.FloatType);
+  /** (the building) every table's own conversation, as the shader has it: who has the word, since when, when they're done,
+   *  1: listening to the floor's voice instead */
+  private talk = new Float32Array(4);
+  private talkTex = new THREE.DataTexture(this.talk, 1, 1, THREE.RGBAFormat, THREE.FloatType);
+  /** ...and as heads turn to it: the head of whoever has the word, and of whoever had it before */
+  private chats: { c: Chat; who: THREE.Vector3; before: THREE.Vector3 }[] = [];
   /** So many tables, all quiet. */
   tables(n: number) {
+    n = Math.max(1, n);
     this.talkTex.dispose();
-    this.talk = new Float32Array(Math.max(1, n) * 12);
-    this.talkTex = new THREE.DataTexture(this.talk, Math.max(1, n) * 3, 1, THREE.RGBAFormat, THREE.FloatType);
+    this.talk = new Float32Array(n * 4);
+    this.talkTex = new THREE.DataTexture(this.talk, n, 1, THREE.RGBAFormat, THREE.FloatType);
     this.u.talk.value = this.talkTex;
-    for (let k = 0, c = silence(); k < Math.max(1, n); k++) this.chat(k, c);
+    this.chats = Array.from({ length: n }, () => ({ c: silence(), who: new THREE.Vector3(), before: new THREE.Vector3() }));
+    for (let k = 0; k < n; k++) this.chat(k, this.chats[k].c);
   }
   /** Table k's conversation, as it is now. */
   chat(k: number, c: Chat) {
-    const o = k * 12, t = this.talk, h = this.pc;
-    if (c.who >= 0) { this.headAt(c.who, h); t[o] = h.x; t[o + 1] = h.y; t[o + 2] = h.z; }
-    if (c.before >= 0) { this.headAt(c.before, h); t[o + 4] = h.x; t[o + 5] = h.y; t[o + 6] = h.z; }
-    t[o + 3] = c.since; t[o + 7] = c.until;
-    t[o + 8] = c.who; t[o + 9] = c.listen ? 1 : 0; t[o + 10] = c.turned; t[o + 11] = c.before;
+    const t = this.chats[k];
+    t.c = c;
+    if (c.who >= 0) this.headAt(c.who, t.who);
+    if (c.before >= 0) this.headAt(c.before, t.before);
+    this.talk.set([c.who, c.since, c.until, c.listen ? 1 : 0], k * 4);
     this.talkTex.needsUpdate = true;
   }
 
@@ -168,30 +177,19 @@ export class Audience {
     const bone = (k: N) => {
       const at = (o: number, r: N): N => textureLoad(this.u.poses, ivec2(k.mul(2).add(o), int(r)));
       const p = mix(at(0, seat.y), at(0, seat.z), other).toVar() as N, q = mix(at(1, seat.y), at(1, seat.z), other).toVar() as N;
-      // (what's in their hand stays in it)
       if (hands) If(hands.greaterThan(0.002), () => { p.xyz.assign(mix(p.xyz, at(0, how!).xyz, hands)); q.assign(mix(q, at(1, how!), hands)); });
       return { p: bent(vec3(p.x, mix(p.y.mul(tall), p.y.add(up.mul(smoothstep(0.8, 1.15, p.y))), sit), p.z)), w: p.w, q: normalize(q) };
     };
-    // where they look: whoever is speaking (from A to B, a beat later the further they are, each in their own time);
-    // one in eight are elsewhere, as people in a crowd are (headTurn() says the same, for whoever takes over from them)
-    const headAt = vec3(0, mix(headTall(height, float(1)), headTall(height, float(0)), sit), 0) as N, eyes = pos.add(headAt);
-    const lag = length(pos.sub(this.u.focusB)).mul(0.05).add(phase.mul(0.45)).add(0.12), F = mix(this.u.focusA, this.u.focusB, smoothstep(0, 0.9, uTime.sub(this.u.focusT).sub(lag)));
-    const aim = (at: N) => { const to = at.sub(eyes) as N, raw = atan(to.x, to.z).sub(facing); return vec2(atan(sin(raw), raw.cos()), atan(to.y.negate(), length(vec2(to.x, to.z))).clamp(-0.45, 0.75)) as N; };
-    const idle = sin(uTime.mul(0.2).add(phase.mul(40))), elsewhere = step(phase, float(0.125)).mul(float(1).sub(mine));
-    let look2 = aim(F) as N, nods = sin(tl.mul(8)).mul(0.12).mul(nod) as N;
+    // where they look (turnHeads()): how far round, how far down, and the eyes
+    const headAt = vec3(0, mix(headTall(height, float(1)), headTall(height, float(0)), sit), 0) as N, turn = textureLoad(this.u.heads, ivec2(col, row)) as N;
+    let nods = sin(tl.mul(8)).mul(0.12).mul(nod) as N;
     if (said) {
-      // (the building) a hall doesn't all turn to one voice: a table listens to it, or keeps to its own talk, turned to
-      // whoever has the word there (they look back at whoever had it before, and round the table); a gasp turns everyone
-      const rest = vec2(idle.mul(0.35), 0.1), s = uTime.sub(said.since).sub(phase.mul(0.45)), was = mix(rest, aim(said.last), step(0, said.before)) as N;
-      const now = mix(mix(rest, aim(said.head), step(0, said.who)), was.add(vec2(sin(uTime.mul(0.8).add(phase.mul(12))).mul(0.32), 0)), mine) as N;
-      const turned = smoothstep(0, 0.9, uTime.sub(said.turned).sub(phase.mul(0.6)));
-      look2 = mix(mix(was, now, smoothstep(0, 0.55, s)), look2, max(mix(float(1).sub(turned), turned, said.listen), gasp.min(1))) as N;
-      // some of them nod along
+      // some of them nod along to whoever has the word at their table
+      const s = uTime.sub(said.since).sub(phase.mul(0.45));
       nods = nods.add(sin(s.mul(8)).mul(0.09).mul(smoothstep(1, 1.2, s)).mul(float(1).sub(smoothstep(1.8, 2.1, s))).mul(step(0.6, fract(phase.mul(17).add(said.since.mul(3.1))))).mul(step(0, said.who)).mul(float(1).sub(mine)).mul(float(1).sub(said.listen)));
     }
-    const yawTo = look2.x, pitchTo = look2.y, yaw = mix(clamp(yawTo, -TURN, TURN), idle.mul(0.6), elsewhere);
     const tip = sin(uTime.mul(0.9).add(phase.mul(10.7))).mul(0.01).add(nods).add(talk ? beat.mul(0.05).mul(talk) : float(0)).sub(laugh.mul(0.14)).sub(gasp.mul(0.08)).mul(motion);
-    const headQ = euler(mix(pitchTo, float(0.05), elsewhere).add(tip), yaw, sin(uTime.mul(0.7).add(phase.mul(9))).mul(0.03).mul(motion));
+    const headQ = euler(turn.y.add(tip), turn.x, sin(uTime.mul(0.7).add(phase.mul(9))).mul(0.03).mul(motion));
     // arriving or leaving: they grow from a little smaller as they fade in (the building, under reduced motion: only the fade)
     const g = mix(float(0.8), float(1), here), size = (this.building ? mix(float(1), g, motion) : g).mul(step(0.002, here));
     const ca = facing.cos(), sa = facing.sin(), way = (v: N): N => vec3(v.x.mul(ca).add(v.z.mul(sa)), v.y, v.z.mul(ca).sub(v.x.mul(sa)));
@@ -200,25 +198,25 @@ export class Audience {
     // (a mouth going, for whoever is talking at a table you can't make out)
     const chatty = talk ? talk.mul(abs(sin(uTime.mul(8.7).add(phase.mul(23))))).mul(abs(sin(uTime.mul(2.9).add(phase.mul(11)))).mul(0.34).add(0.16)) : float(0);
     const open = laugh.mul(0.34).add(gasp.mul(0.28)).add(chatty), z = float(0), brow = gasp.mul(0.8).add(lean.mul(0.15)).add(hands ? hands.mul(0.35) : float(0));
-    const gaze = clamp(yawTo.sub(clamp(yawTo, -TURN, TURN)).mul(1.6).add(yaw.mul(0.3)), -1, 1).mul(float(1).sub(elsewhere));
     const face = [vec4(open, laugh.mul(0.4).sub(gasp.mul(0.7)), z, z), vec4(gasp.mul(0.25).add(1), laugh.mul(0.35), z, laugh), vec4(brow, brow, gasp.mul(0.25), phase.mul(0.22).add(0.08).add(laugh.mul(0.85)).sub(gasp.mul(0.1))),
-      vec4(z, laugh.mul(0.8), laugh.mul(0.4), z), vec4(gaze, clamp(pitchTo.negate().mul(0.5), -1, 1), open.mul(0.8), z)];
-    return { look, bone, head: { p: bent(headAt), q: headQ }, at: (p, wide = true) => way(wide ? p.mul(vec3(width, 1, width)) : p).mul(size).add(pos), way, see: here, face, jaw: open.mul(0.8) };
+      vec4(z, laugh.mul(0.8), laugh.mul(0.4), z), vec4(turn.z, clamp(turn.y.mul(-0.5), -1, 1), open.mul(0.8), z)];
+    return { look, bone, head: { p: bent(headAt), q: headQ }, at: (p, wide = true) => way(wide ? p.mul(vec3(width, 1, width)) : p).mul(size).add(pos), way, see: here, face, jaw: open.mul(0.8), mug: hands ? float(1).sub(hands.mul(1.5)).max(0) : undefined };
   }
 
   /** (the building) a table's own conversation, in the shader (chat()) */
   private table(k: N) {
-    const at = (n: number): N => textureLoad(this.u.talk, ivec2(k.mul(3).add(n), 0)).toVar() as N, a = at(0), b = at(1), c = at(2);
-    return { head: a.xyz as N, since: a.w as N, last: b.xyz as N, until: b.w as N, who: c.x as N, listen: c.y as N, turned: c.z as N, before: c.w as N };
+    const t = textureLoad(this.u.talk, ivec2(k, 0)).toVar() as N;
+    return { who: t.x as N, since: t.y as N, until: t.z as N, listen: t.w as N };
   }
 
   /** Everyone in the hall, in the order they were placed. Their looks come from their names (as at the tables). */
   /** A new floor: everyone on it, with their places (null: none yet, see place()). Nobody joined later, nobody
    *  looking anywhere yet. */
   set(names: string[], places: (Place | null)[]) {
+    this.heads = new Heads();
     this.layout(names, places.map((p) => p ?? NOWHERE));
     this.atTarget = 1e9; this.u.at.value = 1e9;
-    this.focusWho = -1; this.u.focusA.value.set(0, 0, 0); this.u.focusB.value.set(0, 0, 0); this.u.focusT.value = -100;
+    this.voice.who = -1; this.voice.was.set(0, 0, 0); this.voice.at.set(0, 0, 0); this.voice.since = -100;
     this.lastSort = -1;
   }
 
@@ -230,13 +228,15 @@ export class Audience {
     const rows = Math.max(1, Math.ceil(n / ROW));
     this.data = new Float32Array(ROW * TX * rows * 4);
     this.live = new Float32Array(ROW * rows * 4);
+    this.heads.grow(ROW * rows);
     this.grid.clear(); this.ground = [];
     for (let i = 0; i < n; i++) this.write(i, names[i], this.places[i]);
-    this.tex.dispose(); this.liveTex.dispose();
+    this.tex.dispose(); this.liveTex.dispose(); this.headTex.dispose();
     this.tex = new THREE.DataTexture(this.data, ROW * TX, rows, THREE.RGBAFormat, THREE.FloatType);
     this.liveTex = new THREE.DataTexture(this.live, ROW, rows, THREE.RGBAFormat, THREE.FloatType);
-    this.tex.needsUpdate = this.liveTex.needsUpdate = true;
-    this.u.data.value = this.tex; this.u.live.value = this.liveTex;
+    this.headTex = new THREE.DataTexture(this.heads.at, ROW, rows, THREE.RGBAFormat, THREE.FloatType);
+    this.tex.needsUpdate = this.liveTex.needsUpdate = this.headTex.needsUpdate = true;
+    this.u.data.value = this.tex; this.u.live.value = this.liveTex; this.u.heads.value = this.headTex;
     this.lists(Math.max(1, n), true);
     this.lastSort = -1;
   }
@@ -330,32 +330,31 @@ export class Audience {
   }
   /** someone came in: sort again soon (not every frame of a drag: their fade takes longer than the wait) */
   private soon = false;
-  /** (the building) Person i, an actor until now (away at a table), isn't in the room at the floor's moment: their
-   *  instance takes over where the actor stood and fades out from there (no pop). */
-  vanish(i: number, now: number, fade = true) {
+  /** (the building) Person i, an actor until now (away at a table), isn't in the room at the floor's moment: their place is
+   *  empty. */
+  vanish(i: number) {
     if (i < 0 || i >= this.n) return;
-    const o = i * 4;
-    this.live[o] = 0; this.live[o + 1] = 0; this.live[o + 2] = -100; this.live[o + 3] = fade ? now : now - 10;
+    this.live.set([0, 0, -100, -100], i * 4);
     this.liveTex.needsUpdate = true;
+    this.lastSort = -1;
+  }
+  /** Nobody is half way: whoever was coming is here, and whoever was going has gone (the picture cuts). */
+  whole(now: number) {
+    let some = false;
+    for (let o = 2; o < this.n * 4; o += 4) for (const k of [o, o + 1]) if (now - this.live[k] < FADE) { this.live[k] = -100; some = true; }
+    if (some) { this.liveTex.needsUpdate = true; this.lastSort = -1; }
   }
 
-
+  /** the voice the floor is hearing: whose (a crowd index), where their head is, since when, and where the one before was */
+  readonly voice = { who: -1, at: new THREE.Vector3(), since: -100, was: new THREE.Vector3() };
   /** Heads turn to whoever is speaking now (a world point), a ripple from those nearest. `now`: the scene clock. */
   focus(at: THREE.Vector3, now: number, who = -1) {
-    const u = this.u, y = at.y - this.group.position.y;
-    // the same speaker, moving (walking up to the table): heads follow them, the turn already under way carries on
-    if (who >= 0 && who === this.focusWho) {
-      u.focusB.value.set(at.x, y, at.z);
-      if (now - u.focusT.value > 2.5) u.focusA.value.copy(u.focusB.value);   // (long since turned: nothing to blend from)
-      return;
-    }
-    if (who < 0 && Math.abs(u.focusB.value.x - at.x) + Math.abs(u.focusB.value.y - y) + Math.abs(u.focusB.value.z - at.z) < 0.15) return;
-    this.focusWho = who;
-    const k = smooth01((now - u.focusT.value - 0.12) / 1.2);
-    u.focusA.value.lerpVectors(u.focusA.value, u.focusB.value, k);           // from wherever heads had got to
-    u.focusB.value.set(at.x, y, at.z); u.focusT.value = now;
+    const v = this.voice, y = at.y - this.group.position.y;
+    // (the same speaker, moving (walking up to the table): heads follow them)
+    const same = who >= 0 ? who === v.who : Math.abs(v.at.x - at.x) + Math.abs(v.at.y - y) + Math.abs(v.at.z - at.z) < 0.15;
+    if (!same) { v.was.copy(v.at); v.who = who; v.since = now; }
+    v.at.set(at.x, y, at.z);
   }
-  private focusWho = -1;
   /** A reaction ripples out from (x, z) through everyone here: a laugh, a gasp, nods, leaning in. */
   react(kind: Reaction, x: number, z: number, now: number, amp = 1) {
     // one ripple at a time: a smaller one (nods for points) never cuts off a bigger one still going through the room
@@ -364,21 +363,68 @@ export class Audience {
     r.set(x, z, now, k); this.u.reactAmp.value = amp;
   }
 
-  /** Once a frame: ease the playhead; every SORT_EVERY seconds (or when the camera jumps) sort who is drawn how. Nobody
-   *  nearer the camera than `clear` is drawn. */
-  update(camera: THREE.PerspectiveCamera, now: number, dt: number, clear = 0) {
+  /** Once a frame: ease the playhead; every SORT_EVERY seconds sort who is drawn how, and at once when the camera has moved,
+   *  turned or widened past what they were sorted for (a cut to a lens close by, turned another way, left out whoever was
+   *  behind the new face, and then there they all were); and turn their heads. */
+  update(camera: THREE.PerspectiveCamera, now: number, dt: number) {
     if (!this.n) return;
     const at = this.u.at.value, to = this.atTarget;
     if (at !== to) this.u.at.value = Math.abs(to - at) < 0.02 ? to : at + (to - at) * Math.min(1, dt * 6);
     camera.getWorldDirection(this.camDir);
-    const jumped = camera.position.distanceToSquared(this.camAt) > 0.36;
-    if (!jumped && now - this.lastSort < (this.soon ? 0.05 : SORT_EVERY) && this.lastSort >= 0) return;
-    this.soon = false;
-    this.lastSort = now; this.camAt.copy(camera.position);
-    this.sort(camera, now, clear);
+    const v = this.view, jumped = camera.position.distanceToSquared(v.at) > 0.36 || this.camDir.dot(v.dir) < TURNED || camera.fov > v.fov * 1.1;
+    if (jumped || this.lastSort < 0 || now - this.lastSort >= (this.soon ? 0.05 : SORT_EVERY)) {
+      this.soon = false;
+      this.lastSort = now; v.at.copy(camera.position); v.dir.copy(this.camDir); v.fov = camera.fov;
+      this.sort(camera, now);
+    }
+    this.turnHeads(now);
   }
 
-  private sort(camera: THREE.PerspectiveCamera, now: number, clear: number) {
+  /** Every head that's drawn comes round a little further to what it's looking at: those far off, a third of them a frame. */
+  private turnHeads(now: number) {
+    if (now !== this.turned) { this.turned = now; this.frame++; }
+    this.lods.forEach((d, l) => {
+      const ids = d.pid.array, n = (d.meshes[0].geometry as THREE.InstancedBufferGeometry).instanceCount;
+      for (let k = 0; k < n; k++) { const due = this.heads.due(ids[k], this.frame); if (due || l < 2) this.turnHead(ids[k], now); }
+    });
+    this.headTex.needsUpdate = true;
+  }
+  private frame = 0;
+  private turned = -1;
+  private turnHead(i: number, now: number) {
+    const to = this.lookingAt(i, now), phase = this.data[this.off(i) + 3];
+    this.heads.look(i, to.yaw, to.down, now, 0.85 + ((phase * 3.7) % 1) * 0.4);
+  }
+
+  /** What person i has to look at now: how far round it is from the way they face, and how far down. */
+  private lookingAt(i: number, now: number) {
+    const o = this.off(i), d = o + AT, D = this.data, phase = D[o + 3], out = this.to, idle = Math.sin(now * 0.2 + phase * 40);
+    const t = this.building && D[d + 7] >= 0 ? this.chats[D[d + 7]] : null, mine = t?.c.who === i;
+    // one in eight are elsewhere, as people in a crowd are
+    if (phase <= 0.125 && !mine) { out.yaw = idle * 0.6; out.down = 0.05; return out; }
+    // whoever is speaking: those nearest the voice first, each in their own time (nobody turns to where they've just been
+    // heard from themselves)
+    const h = this.headAt(i, this.pc), v = this.voice;
+    let at: THREE.Vector3 | null = now - v.since > h.distanceTo(v.at) * 0.05 + phase * 0.45 + 0.12 || beside(h, v.was) ? v.at : v.was;
+    // (the building) a hall doesn't all turn to one voice: a table listens to it, or keeps to its own talk, turned to whoever
+    // has the word there (they look back at whoever had it before, and round the table); a gasp turns everyone
+    if (t && t.c.listen !== now - t.c.turned > phase * 0.6 && this.gasping(d, phase, now) < 0.5) {
+      const c = t.c, before = c.before >= 0 ? t.before : null;
+      at = mine || (c.before !== i && now - c.since < phase * 0.45) ? before : c.who >= 0 ? t.who : null;
+    }
+    if (!at || beside(h, at)) { out.yaw = idle * 0.35; out.down = 0.1; }
+    else {
+      const x = at.x - h.x, z = at.z - h.z, yaw = Math.atan2(x, z) - D[d + 3];
+      out.yaw = yaw - Math.round(yaw / (2 * Math.PI)) * 2 * Math.PI;
+      out.down = Math.max(-0.45, Math.min(0.75, Math.atan2(h.y - at.y, Math.hypot(x, z))));
+    }
+    if (mine) out.yaw += Math.sin(now * 0.8 + phase * 12) * 0.32;
+    return out;
+  }
+  private to = { yaw: 0, down: 0 };
+
+  /** (nobody nearer the camera than `clear` is drawn) */
+  private sort(camera: THREE.PerspectiveCamera, now: number, clear = 0) {
     // a slightly wider frustum than the lens, so a glide between sorts never shows anyone missing at the edges
     const fov = camera.fov;
     camera.updateMatrixWorld();                           // (the rig has just moved it: this frame's view, not the last one's)
@@ -411,11 +457,29 @@ export class Audience {
 
   /** sort again at the next update (what's drawn just changed: the galleries came into view) */
   resort() { this.lastSort = -1; }
+  /** Who is drawn, and how finely, in one picture through another lens: somebody's photo. The room's is worked out afresh
+   *  after it, and nobody in it is any different for it. (Every head the lens saw was turned a frame or two further round) */
+  forPhoto(lens: THREE.PerspectiveCamera, now: number, clear: number) {
+    const { ease } = this;
+    this.sort(lens, now, clear);
+    this.ease = ease; this.headTex.needsUpdate = true;
+    this.resort();
+  }
 
   /** how much of person i is drawn (0..1), as the shader has it: person() (for checks) */
   visible(i: number, now: number) {
     const o = i * 4, since = (t: number, d: number) => Math.min(1, Math.max(0, (now - t) / d)), flip = since(this.live[o + 3], FADE), away = since(this.live[o + 2], 0.35);
     return (this.live[o] > 0.5 ? flip : 1 - flip) * (this.isAway(i) ? 1 - away : away);
+  }
+  /** who's in the picture and isn't drawn: here, or enough of them to see (for checks) */
+  missing(camera: THREE.PerspectiveCamera, now: number) {
+    const drawn = new Set(this.lods.flatMap((d, l) => [...(d.pid.array as Float32Array).subarray(0, this.drawn()[l])])), out: number[] = [];
+    this.frustum.setFromProjectionMatrix(this.m.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    for (let i = 0; i < this.n; i++) {
+      this.headAt(i, this.pc).y += this.group.position.y;
+      if (!drawn.has(i) && this.visible(i, now) > 0.15 && this.frustum.containsPoint(this.pc)) out.push(i);
+    }
+    return out;
   }
   /** how many are drawn at each level of detail (for checks) */
   drawn() { return this.lods.map((d) => (d.meshes[0].geometry as THREE.InstancedBufferGeometry).instanceCount); }
@@ -441,38 +505,51 @@ export class Audience {
     const o = this.off(i), d = o + AT;
     return out.set(this.data[d], this.data[d + 1] + headY(this.data[o + 7], this.data[d + 4] > 0.5 ? 0 : 1), this.data[d + 2]);
   }
-  /** Which way person i's head is turned right now (yaw from the way they face, and how far down), as person() has it in
-   *  the shader: whoever takes over from them, or hands back to them, does it there. */
-  headTurn(i: number, now: number): { yaw: number; down: number } {
-    const o = this.off(i), d = o + AT, D = this.data, phase = D[o + 3], u = this.u, h = this.headAt(i, this.pc), A = u.focusA.value, B = u.focusB.value;
-    const c = this.building && D[d + 7] >= 0 ? D[d + 7] * 12 : -1, T = this.talk, mine = c >= 0 && T[c + 8] === i;
-    if (phase <= 0.125 && !mine) return { yaw: Math.sin(now * 0.2 + phase * 40) * 0.6, down: 0.05 };
-    const aim = (x: number, y: number, z: number): [number, number] => {
-      const raw = Math.atan2(x - h.x, z - h.z) - D[d + 3];
-      return [Math.atan2(Math.sin(raw), Math.cos(raw)), Math.max(-0.45, Math.min(0.75, Math.atan2(h.y - y, Math.hypot(x - h.x, z - h.z))))];
-    };
-    const mixed = (p: [number, number], q: [number, number], k: number): [number, number] => [p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k];
-    const lag = Math.hypot(D[d] - B.x, D[d + 1] - B.y, D[d + 2] - B.z) * 0.05 + phase * 0.45 + 0.12, w = smooth01((now - u.focusT.value - lag) / 0.9);
-    let look = aim(A.x + (B.x - A.x) * w, A.y + (B.y - A.y) * w, A.z + (B.z - A.z) * w);
-    if (c >= 0) {                                          // (the building: their own table's talk, unless it's listening)
-      const rest: [number, number] = [Math.sin(now * 0.2 + phase * 40) * 0.35, 0.1], was = T[c + 11] >= 0 ? aim(T[c + 4], T[c + 5], T[c + 6]) : rest;
-      const to = mine ? [was[0] + Math.sin(now * 0.8 + phase * 12) * 0.32, was[1]] as [number, number] : T[c + 8] >= 0 ? aim(T[c], T[c + 1], T[c + 2]) : rest;
-      const t = smooth01((now - T[c + 10] - phase * 0.6) / 0.9);
-      look = mixed(mixed(was, to, smooth01((now - T[c + 3] - phase * 0.45) / 0.55)), look, Math.max(T[c + 9] > 0.5 ? t : 1 - t, this.gasping(d, phase, now)));
-    }
-    return { yaw: Math.max(-TURN, Math.min(TURN, look[0])), down: look[1] };
+  /** Which way person i's head is turned (yaw from the way they face, and how far down), as it was last drawn, and what their
+   *  hands are doing: whoever takes over from them does it there. (Out of the picture, nobody has looked after their head:
+   *  where it has got to since) */
+  headTurn(i: number, now: number): { yaw: number; down: number; busy?: Busy } {
+    if (this.heads.behind(i, now)) this.turnHead(i, now);
+    return { yaw: this.heads.at[i * 4], down: this.heads.at[i * 4 + 1], busy: this.busy(i, now) };
+  }
+  /** What person i is doing with their hands, if they have the word at their table: as person() has the shader draw it. */
+  busy(i: number, now: number): Busy | undefined {
+    const o = this.off(i), d = this.data, phase = d[o + 3], c = this.building && this.chats[d[o + SEAT + 3]]?.c;
+    if (!c || c.who !== i || !this.u.motion.value) return undefined;
+    const talk = smooth01((now - c.since) / 0.25) * (1 - smooth01((now - c.until) / TRAIL + 1)), sway = Math.sin(now * 1.7 + phase * 17) + Math.sin(now * 0.93 + phase * 5);
+    return { talk, up: talk * smooth01((sway + 0.35) / 0.75) * (Math.sin(now * 5.3 + phase * 31) * 0.1 + 0.86), how: d[o + SEAT] * TALKS + (Math.floor((c.since * 7.13 + phase * 3) * TALKS) % TALKS) };
+  }
+  /** ...and which way it's drawn (for checks: asked where it is now, it goes there) */
+  headDrawn(i: number) { return this.heads.at[i * 4]; }
+  /** ...and where their elbows, hands, knees and feet are (the room's space): what person() has the shader do, in numbers, all
+   *  but the leaning */
+  limbs(i: number, now: number) {
+    const d = this.data, o = this.off(i), a = o + AT, height = d[o + 7], w = d[o + 11], s = Math.sin(d[a + 3]), c = Math.cos(d[a + 3]), sit = d[a + 4] > 0.5;
+    const rows = (this.u.poses.value.image as { data: Float32Array }).data, busy = this.busy(i, now), other = this.u.motion.value ? shifted(d[o + 3], now) : 0;
+    return LIMBS.map((k) => {
+      const at = (row: number, q: number) => rows[row * POSE + k * 8 + q];
+      const [x, y, z] = [0, 1, 2].map((q) => { const rest = at(d[a + 5], q) * (1 - other) + at(d[a + 6], q) * other; return busy ? rest + (at(TALK_ROW + busy.how, q) - rest) * busy.up : rest; });
+      const up = sit ? y + (headY(height, 0) - headY(1, 0)) * smooth01((y - 0.8) / 0.35) : (y * headY(height, 1)) / headY(1, 1);
+      return [d[a] + (x * c + z * s) * w, d[a + 1] + up, d[a + 2] + (z * c - x * s) * w];
+    });
+  }
+  /** ...and person i takes over from whoever has been acting for them, whose head is turned like this (`way`: in the world) */
+  turnedFrom(i: number, way: number, down: number, now: number) {
+    const yaw = way - this.places[i].facing;
+    this.heads.set(i, yaw - Math.round(yaw / (2 * Math.PI)) * 2 * Math.PI, down, now);
   }
   /** how far into a gasp someone is, if one is going through the room (it turns everyone to the floor's speaker) */
   private gasping(d: number, phase: number, now: number) {
     const r = this.u.react.value, far = Math.hypot(this.data[d] - r.x, this.data[d + 2] - r.y), t = now - r.z - far / 4 - phase * 0.3;
     return r.w === REACT.gasp ? Math.min(1, smooth01(t / 0.25) * (1 - smooth01(t - 1.1)) * this.u.reactAmp.value * (1 - smooth01((far - 8) / 8))) : 0;
   }
-  /** everyone here on the ground within r of (x, z): their indices (for the director: who could block a shot) */
-  near(x: number, z: number, r: number, out: number[]) {
+  /** everyone here on the ground within r of (x, z), and those not here yet who are `due`: their indices (for the
+   *  director: who could block a shot) */
+  near(x: number, z: number, r: number, out: number[], due?: (i: number) => boolean) {
     out.length = 0;
     const k0 = Math.floor(x - r), k1 = Math.floor(x + r), j0 = Math.floor(z - r), j1 = Math.floor(z + r);
     for (let a = k0; a <= k1; a++) for (let b = j0; b <= j1; b++) for (const i of this.grid.get(cellKey(a + 0.5, b + 0.5)) ?? []) {
-      if (!this.present(i)) continue;
+      if (!this.present(i) && !due?.(i)) continue;
       const p = this.places[i];
       if (Math.hypot(p.x - x, p.z - z) <= r) out.push(i);
     }
@@ -489,4 +566,5 @@ function restTexture() {
   return t;
 }
 const cellKey = (x: number, z: number) => (Math.floor(x) + 64) * 256 + (Math.floor(z) + 64);
-const smooth01 = (x: number) => { const c = Math.max(0, Math.min(1, x)); return c * c * (3 - 2 * c); };
+/** is this their own head, or as good as? */
+const beside = (a: THREE.Vector3, b: THREE.Vector3) => Math.abs(a.x - b.x) + Math.abs(a.z - b.z) < 0.3;

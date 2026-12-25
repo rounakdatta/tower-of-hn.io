@@ -9,8 +9,9 @@ import type { Sidecar, Clip, Turn } from './sync.ts';
 import { relax, type Crowd, type Expr } from './people.ts';
 import type { TableSpot } from './interior.ts';
 import { speech, mouth, pulse, shut, phraseAt, type Speech } from './say.ts';
-import { heated } from './pace.ts';
+import { rises } from './pace.ts';
 import { BODY } from './pose.ts';
+import { smooth01 } from './util.ts';
 import { reach, turnsTo, COMPANY } from './view.ts';
 
 export const FACE: Record<string, Partial<Expr>> = {
@@ -45,7 +46,6 @@ export function tone(side: Sidecar) {
 }
 /** a heated speaker starts getting up this long before their first word */
 export const RISE_LEAD = 0.6;
-export const smooth01 = (x: number) => { const c = Math.max(0, Math.min(1, x)); return c * c * (3 - 2 * c); };
 const clamp = (x: number, a: number, b: number) => Math.max(a, Math.min(b, x));
 /** the same number for the same thing, 0..1 */
 const dice = (n: number) => { const x = Math.sin(n * 12.9898) * 43758.5453; return x - Math.floor(x); };
@@ -80,7 +80,7 @@ function hand(t: Expr, side: number, r: Reach, w: number, k = 0) {
   if (side > 0) { t.holdR = w; t.rx = x; t.ry = y; t.rz = z; t.rpx = r[3]; t.rpy = r[4]; t.rpz = r[5]; }
   else { t.holdL = w; t.lx = x; t.ly = y; t.lz = z; t.lpx = -r[3]; t.lpy = r[4]; t.lpz = r[5]; }
 }
-const SHRUG: Reach = [0.27, -0.31, 0.18, 0.1, 1, 0.1], CHIN: Reach = [0.045, -0.255, 0.155, -0.2, 0.3, -1], UP: Reach = [0.25, 0.14, 0.08, 0, 0.2, 1], COVER: Reach = [0.03, -0.115, 0.2, 0, 0, -1], LIPS: Reach = [0.02, -0.19, 0.185, 0, 0, -1];
+const SHRUG: Reach = [0.27, -0.31, 0.18, 0.1, 1, 0.1], CHIN: Reach = [0.045, -0.255, 0.155, -0.2, 0.3, -1], UP: Reach = [0.26, 0.06, 0.1, 0, 0.2, 1], COVER: Reach = [0.03, -0.115, 0.2, 0, 0, -1], LIPS: Reach = [0.02, -0.19, 0.185, 0, 0, -1];
 const pointing: number[] = [0, 0, 0, -1, 0, 0];
 /** A signature gesture at phase k (0..1): it comes in, holds, and goes again. `aim`: where they're looking, from the
  *  shoulders; `side`: the hand they lead with; `beat`: how far into a stroke. */
@@ -178,8 +178,7 @@ export class Performer {
       A = prev?.who ?? -1; to = A >= 0 ? this.crowd.people[A].name : '';
     }
     const { E, I, ST, C } = tone(s.side);
-    // a comeback that really stings gets them out of their chair, as a heated line does
-    const hot = heated({ E, I, ST, C }) || (ST === 'retort' && I >= 0.62);
+    const hot = rises({ E, I, ST, C });
     let gesture: Gesture | null = null, len = 2.4;
     if (hot || ST === 'retort' || ((ST === 'disagree' || ST === 'correct') && I >= 0.5)) gesture = 'point';
     else if (C.includes('uncertain')) gesture = 'shrug';

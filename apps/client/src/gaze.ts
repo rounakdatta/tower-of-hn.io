@@ -8,7 +8,7 @@ export interface P3 { x: number; y: number; z: number }
 /** faster than this (radians a second) and the picture whips round; further down than this below both what it was looking at
  *  and what it will be (radians), and it dives at the floor: a move like that turns instead */
 export const WHIP = 2.1, DIVE = 0.4;
-/** how far ahead of it a camera passing over the room looks, m */
+/** how far ahead of it a camera passing over the room looks, m (or as far as what it's looking at, if that's further) */
 const AHEAD = 7;
 
 const gaze = (p: P3, t: P3) => { const x = t.x - p.x, y = t.y - p.y, z = t.z - p.z, h = Math.hypot(x, z); return { yaw: Math.atan2(x, z), pitch: Math.atan2(y, h), far: Math.hypot(h, y) }; };
@@ -37,9 +37,9 @@ export interface Way { by?: number }
  *  turn to the left is then just under half a turn to the right, which was the picture round in one frame. */
 export function turned<T extends P3>(e: number, p0: P3, t0: P3, p1: P3, t1: P3, at: P3, on: boolean, out: T, way: Way = {}): T {
   const a = gaze(p0, t0), z = gaze(p1, t1), b = on ? gaze(at, t1) : z, level = a.pitch + (b.pitch - a.pitch) * e;
-  const over = at.y - (t0.y + (t1.y - t0.y) * e), down = Math.min(level, -Math.atan2(over, AHEAD)), k = Math.sin(Math.PI * e) ** 2;
+  const far = a.far + (b.far - a.far) * e, over = at.y - (t0.y + (t1.y - t0.y) * e), down = Math.min(level, -Math.atan2(over, Math.max(AHEAD, far))), k = Math.sin(Math.PI * e) ** 2;
   const round = short(z.yaw - a.yaw) + short(b.yaw - z.yaw), by = way.by = way.by === undefined ? round : way.by + short(round - way.by);
-  const pitch = level + (down - level) * k, yaw = a.yaw + by * e, far = a.far + (b.far - a.far) * e, h = Math.cos(pitch) * far;
+  const pitch = level + (down - level) * k, yaw = a.yaw + by * e, h = Math.cos(pitch) * far;
   out.x = at.x + Math.sin(yaw) * h; out.y = at.y + Math.sin(pitch) * far; out.z = at.z + Math.cos(yaw) * h;
   return out;
 }

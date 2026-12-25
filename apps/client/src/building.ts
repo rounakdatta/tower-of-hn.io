@@ -10,6 +10,8 @@
 // The plan is a pure function of the floor's structure (who spoke first where, in what order the tables opened):
 // the same floor always gets the same building, and nothing in it depends on the moment being shown. People and tables
 // that arrive while you're there are added (add*) without moving anyone already placed. Pure numbers, no three.js.
+import { POSTS } from './city.ts';
+import { smooth01 } from './util.ts';
 
 /** room space: metres, y up, the floor at 0, the middle of the hall at x = z = 0 */
 export const PLAN = {
@@ -39,6 +41,8 @@ export const PLAN = {
   APART: 2.1,
   /** candidates for a table's spot: rings this far apart, points this far apart on each */
   STEP: 0.3,
+  /** between two posts of a hall's glass, about */
+  POST: 1.6,
 } as const;
 
 export interface PlanIn {
@@ -189,6 +193,22 @@ class Packer {
       }
     }
   }
+}
+
+/** the most posts there are in the glass at once */
+export const MOST_POSTS = 420;
+/**
+ * The posts in the glass, for walls `w` from the middle, on their way between the tower's own and this hall's (`R`): which way
+ * out from the middle each stands (in turns), and how thick it is (0..1). The tower's at one end, the hall's at the other. None
+ * ever leaves its line; those that are only there at one end grow, or go, on the way. (There were as many as the walls had
+ * room for, and each time that was one more, every one of them stood somewhere else, by up to half a gap: coming into a big
+ * hall that was forty times in two seconds, and the glass flickered from end to end.)
+ */
+export function posts(w: number, R: number, put: (turn: number, thick: number) => void) {
+  const half = POSTS / 2, m = Math.min(MOST_POSTS / half - 1, Math.max(2, Math.round((TAU * R) / PLAN.POST / half)));
+  const grown = smooth01(((w - PLAN.MIN_R) / (R - PLAN.MIN_R) - 0.25) / 0.6);
+  for (let i = 0; i < half * m; i++) put(i / (half * m), (2 * i) % m ? grown : 1);
+  if (m % 2) for (let i = 1; i < POSTS; i += 2) put(i / POSTS, 1 - grown);      // (every other one of the tower's has no place in this hall)
 }
 
 /** The places along the glass for high tables, an aisle from the conversations, clear of the lift (at -x) and, in a small
