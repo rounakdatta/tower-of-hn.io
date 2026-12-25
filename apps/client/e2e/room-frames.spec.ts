@@ -147,7 +147,7 @@ test('...and sitting down with somebody in the middle of a gesture, their hands 
   await enter(page, 'onepassword', '&t=3h');
   await watcher(page);
   const got = await page.evaluate(async () => {
-    const { __tohn: t, __watch: watch, __got: got } = window as unknown as Win, up: string[] = [], been = new Set<number>();
+    const { __tohn: t, __watch: watch, __got: got } = window as unknown as Win, crowd = t.crowd as unknown as T, up: string[] = [], dropped: string[] = [], been = new Set<number>();
     /** whoever has the word at table k, if they're one of the crowd in the picture, with a hand up off it */
     const raised = (k: number) => {
       const at = (t.chatter() as { at: { x: number; z: number } | null }[])[k].at, q = at && (t.everybody() as Seen[]).find((q) => q.as === 'crowd' && q.in && q.see > 0.98 && Math.hypot(q.x - at.x, q.z - at.z) < 0.4);
@@ -159,14 +159,16 @@ test('...and sitting down with somebody in the middle of a gesture, their hands 
       been.add(k); t.goTo(k); await watch('over to a table', 3);
       const who = await watch('beside it', 9, () => raised(k)) as Seen | null;
       if (!who) continue;
-      t.sit(k); await watch(`sitting down with ${who.name}, a hand up`, 1.2);
+      t.sit(k); await watch(`sitting down with ${who.name}, a hand up`, 1 / 60);
       // (some of them had come over to say something, and have no chair here: they're one of the crowd still)
-      if ((t.everybody() as Seen[]).some((q) => q.name === who.name && q.as === 'actor')) up.push(who.name);
+      const i = crowd.index(who.name) as number;
+      if (i >= 0) { up.push(who.name); const now = crowd.limbs(i) as number[][]; for (const h of [1, 3]) { const far = Math.hypot(...now[h].map((v, q) => v - who.limbs![h][q])); if (far > 0.1) dropped.push(`${who.name}'s ${h > 1 ? 'right' : 'left'} hand, by ${(far * 100).toFixed(0)} cm`); } }
+      await watch(`sitting down with ${who.name}, a hand up`, 1.2);
       t.standUp(); await watch('up again', 1.5);
     }
-    return { ...got, up };
+    return { ...got, up, dropped };
   });
-  expect(got.jumps).toEqual([]);
+  expect(got.jumps).toEqual([]); expect(got.dropped).toEqual([]);
   expect(got.up.length, `who had a hand up as you sat down with them: ${got.up}`).toBeGreaterThan(2);
 });
 
