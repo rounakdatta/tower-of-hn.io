@@ -448,28 +448,34 @@ function aside(to: THREE.Vector3, k: number, y: number) {
   const from = camera.position, mid = from.clone().lerp(to, k).setY(y), side = new THREE.Vector3(to.z - from.z, 0, from.x - to.x).normalize();
   return [0, 0.5, -0.5, 1, -1, 1.5, -1.5, 2, -2, 2.5, -2.5, 3, -3].map((s) => mid.clone().addScaledVector(side, s)).filter((p, i) => !i || Math.hypot(p.x, p.z) < ROOM.R - 0.5).map((p) => [p, to]);
 }
-/** The first of these ways (from where the camera is) with a berth to everybody's head and every lamp, or the one with the most.
- *  (Straight to where it was going, one flight in four in a hall of a few dozen went through a lampshade.) */
+/** The first of these ways (from where the camera is) that leaves the most room (`berth`). (Straight to where it was going, one
+ *  flight in four in a hall of a few dozen went through a lampshade.) */
 function clearWay(ways: THREE.Vector3[][]) {
   let best = ways[0], most = -Infinity;
-  for (const way of ways) { const b = berth([camera.position.clone(), ...way]); if (b > most) { most = b; best = way; } if (b >= 0) break; }
+  // (they all end in the same place: with somebody there they differ by a rounding error, and that chose one 3 m aside)
+  for (const way of ways) { const b = berth([camera.position.clone(), ...way]); if (b > most + 0.01) { most = b; best = way; } if (b === LAMP_BERTHS.length) break; }
   return best;
 }
-/** How much more room a flight along these leaves than it takes not to go through somebody, into their hair, or through the lamp
- *  over a table (m; under 0: it does). Whoever, or whatever, the camera is that close to already doesn't count. */
+/** How near to the middle of a lampshade the camera goes at worst, and better if it can (m): half a metre from one, as every
+ *  third flight in a low hall was, it's most of the picture's height, and white. */
+const LAMP_BERTHS = [0.55, 0.8, 1, 1.2];
+/** How much room a flight along these leaves. Under 0, that many metres too little: it goes through somebody, into their hair, or
+ *  through the lamp over a table. Else, how many of LAMP_BERTHS it's away from every lamp. Whoever, or whatever, the camera is
+ *  that close to already doesn't count. */
 function berth(points: THREE.Vector3[]) {
   const way = new THREE.CatmullRomCurve3(points, false, 'centripetal'), from = points[0], q = new THREE.Vector3(), h = new THREE.Vector3(), near: number[] = [];
   const heads = crowd.shown().map((i) => crowd.headPos(i, new THREE.Vector3())), off = (a: THREE.Vector3, b: THREE.Vector3) => Math.hypot(a.x - b.x, a.z - b.z);
   const lamps = building ? floorMode.plan!.tables.filter((t, k) => !t.tall && floorMode.table(k)?.open).map((t) => new THREE.Vector3(t.x, roomY + LAMP_Y, t.z)) : [];
-  let least = Infinity;
+  let least = Infinity, lamp = Infinity;
   const past = (h: THREE.Vector3) => { if (h.y + 0.3 > q.y) least = Math.min(least, off(h, q) - Math.min(0.45, off(h, from) - 0.02)); };
   for (let k = 1; k <= 60; k++) {
     way.getPoint(k / 60, q);
     heads.forEach(past);
     for (const i of audience.near(q.x, q.z, 0.45, near)) { audience.headAt(i, h); h.y += roomY; past(h); }
-    for (const l of lamps) least = Math.min(least, l.distanceTo(q) - Math.min(0.55, l.distanceTo(from) - 0.02));
+    for (const l of lamps) { const d = l.distanceTo(q); if (d < lamp && d < l.distanceTo(from) - 0.02) lamp = d; }
   }
-  return least;
+  least = Math.min(least, lamp - LAMP_BERTHS[0]);
+  return least < 0 ? least : LAMP_BERTHS.filter((m) => lamp >= m).length;
 }
 function followFrame() {
   if (!follow || mode !== 'floor' || !building || scrubber.scrubbing || floorBefore) return;

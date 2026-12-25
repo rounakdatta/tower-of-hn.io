@@ -203,7 +203,8 @@ test('in a low room the camera goes from table to table, up to where you see all
   const past = (f: { head: number; lamp: number }, what: string) => { expect(f.head, `${what}: metres to the nearest head`).toBeGreaterThan(0.25); expect(f.lamp, `${what}: metres to the middle of a lampshade`).toBeGreaterThan(0.45); };
   const hops = (await flights(1700)).filter((h) => h.far > 2.5);
   expect(hops.length, 'flights across the room').toBeGreaterThan(5);
-  for (const h of hops) { past(h, `${h.far.toFixed(1)} m across`); expect(h.up, `metres up, half way (of ${h.far.toFixed(1)} m)`).toBeGreaterThan(1.95); expect(h.up, 'and under the ceiling').toBeLessThan(height - 0.25); }
+  // (as close as `past` has it, a lampshade is most of the picture's height; in this room there's a way well clear of them all)
+  for (const h of hops) { past(h, `${h.far.toFixed(1)} m across`); expect(h.lamp, `${h.far.toFixed(1)} m across: metres to the nearest lamp, with room to go round it`).toBeGreaterThan(1); expect(h.up, `metres up, half way (of ${h.far.toFixed(1)} m)`).toBeGreaterThan(1.95); expect(h.up, 'and under the ceiling').toBeLessThan(height - 0.25); }
   expect(hops.filter((h) => h.aside > 0.3).length, 'that went round one').toBeGreaterThan(0);
   // (from beside each table: a hand on the line, and off it; over to the other side of the room, by the map; and, with the table
   // between you and where you see all of it from, up there again)
