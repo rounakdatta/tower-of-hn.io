@@ -299,15 +299,22 @@ export class Stage {
   }
 
   /** Crowd person i is one of the audience again (a: their place there takes over), their head turned as they had it. If
-   *  that isn't just where they are (they've been kept from it, or stepped aside for you), or the hands of either aren't at
-   *  rest, one fades into the other; and whose hour is up has nobody to take over from them: they fade. */
+   *  that isn't just as they are (they've been kept from it, or stepped aside for you, or the hands of either are up), one
+   *  fades into the other; and whose hour is up has nobody to take over from them: they fade. */
   rejoin(i: number, a: number) {
-    const { way, down } = this.crowd.headWay(i), now = this.clock(), there = this.audience.headAt(a, this.head2);
-    there.y += this.audience.group.position.y;
-    const { holdL, holdR } = this.crowd.people[i].expr, off = Math.max(holdL, holdR, this.audience.busy(a, now)?.up ?? 0) > 0.06 || this.crowd.headPos(i, this.head1).distanceTo(there) > 0.03;
+    const { way, down } = this.crowd.headWay(i), now = this.clock(), off = this.elsewhere(i, a, now);
     this.audience.turnedFrom(a, way, down, now);
     this.audience.away(a, false, now, off);
     this.crowd.hide(i, off || !this.audience.present(a));
+  }
+  /** Is anything of crowd person i somewhere else than on the audience's copy of them (a)? Their head by 3 cm, or an elbow, a
+   *  hand, a knee or a foot by 6. (With both at rest it's 5 at the most. But people change how they stand now and then: the
+   *  crowd's arms are mixed from the two ways, and an actor's worked out from where the hand has got to. On its way from under
+   *  their chin, the elbow of one is 20 cm from the other's, and was there from one frame to the next) */
+  private elsewhere(i: number, a: number, now: number) {
+    const there = this.audience.headAt(a, this.head2), to = this.audience.limbs(a, now);
+    there.y += this.audience.group.position.y;
+    return this.crowd.headPos(i, this.head1).distanceTo(there) > 0.03 || this.crowd.limbs(i).some((p, k) => Math.hypot(p[0] - to[k][0], p[1] - to[k][1], p[2] - to[k][2]) > 0.06);
   }
   private head1 = new THREE.Vector3();
   private head2 = new THREE.Vector3();
@@ -354,8 +361,9 @@ export class Stage {
     if (i < 0) return null;
     this.room.forget(i);
     this.homing.delete(i);
-    if (here < 1) this.appear(i, p, here);
-    this.audience.away(a, true, now, false);
+    const off = this.elsewhere(i, a, now);
+    if (off || here < 1) this.appear(i, p, off ? 0 : here);
+    this.audience.away(a, true, now, off);
     spot.seats.push({ name, pos: this.crowd.people[i].pose.pos, facing: p.facing, seated: p.seated });
     return i;
   }

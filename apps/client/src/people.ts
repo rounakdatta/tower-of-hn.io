@@ -386,7 +386,7 @@ export class Crowd {
   /** Which way person i's head is turned (in the world), and how far down. */
   headWay(i: number) { const { pose, gait, expr: e } = this.people[i]; return { way: pose.facing + gait[2] + e.turn + clampYaw(e.yaw), down: e.nod * NOD + e.lean * 0.1 }; }
 
-  /** ...and where their elbows, hands, knees and feet are, as they're drawn (the room's space; for checks) */
+  /** ...and where their elbows, hands, knees and feet are, as they're drawn (the room's space) */
   limbs(i: number) {
     const a = this.act, o = i * TEXELS * 4, q = o + T_PLACE * 4, s = Math.sin(a[q + 3]), c = Math.cos(a[q + 3]), w = this.people[i].look.width;
     return LIMBS.map((k) => { const x = a[o + k * 8] * w, z = a[o + k * 8 + 2] * w; return [a[q] + x * c + z * s, a[q + 1] + a[o + k * 8 + 1], a[q + 2] + z * c - x * s]; });

@@ -521,8 +521,8 @@ export class Audience {
   }
   /** ...and which way it's drawn (for checks: asked where it is now, it goes there) */
   headDrawn(i: number) { return this.heads.at[i * 4]; }
-  /** ...and where their elbows, hands, knees and feet are (the room's space; for checks): what person() has the shader do, in
-   *  numbers, all but the leaning */
+  /** ...and where their elbows, hands, knees and feet are (the room's space): what person() has the shader do, in numbers, all
+   *  but the leaning */
   limbs(i: number, now: number) {
     const d = this.data, o = this.off(i), a = o + AT, height = d[o + 7], w = d[o + 11], s = Math.sin(d[a + 3]), c = Math.cos(d[a + 3]), sit = d[a + 4] > 0.5;
     const rows = (this.u.poses.value.image as { data: Float32Array }).data, busy = this.busy(i, now), other = this.u.motion.value ? shifted(d[o + 3], now) : 0;

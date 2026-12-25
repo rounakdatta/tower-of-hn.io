@@ -5,6 +5,7 @@
 // down beside them, the next table's people on this one's picture.)
 import { test, expect, type Page } from '@playwright/test';
 import { call, drag, enter, fixed, step } from './room/drive.ts';
+import { restsOf, shifted, STANDING } from '../src/pose.ts';
 
 type T = Record<string, (...a: any[]) => any>;
 interface Seen { name: string; as: 'actor' | 'crowd'; x: number; y: number; z: number; way: number; see: number; in: boolean; limbs?: number[][] }
@@ -167,6 +168,42 @@ test('...and sitting down with somebody in the middle of a gesture, their hands 
   });
   expect(got.jumps).toEqual([]);
   expect(got.up.length, `who had a hand up as you sat down with them: ${got.up}`).toBeGreaterThan(2);
+});
+
+test('...and an actor taking over from somebody on their way from one way of standing to the other, or handing them back, doesn\'t throw out an elbow', async ({ page }) => {
+  // (now and then people stand another way for a while, and get there in a second. The crowd's arms are mixed from the two ways,
+  // an actor's worked out from where the hand has got to: from under their chin, half way, one's elbow is 20 cm from the
+  // other's. In one visit of twenty somebody in the picture was handed back just then)
+  await fixed(page);
+  await enter(page, 'onepassword');
+  await watcher(page);
+  // whoever stands at a table of their own, their chin in their hand or else that hand down; and when they do (nobody's there for good)
+  const chin = STANDING.findIndex((p) => p.r[1] > 1.2), all = await page.evaluate(() => {
+    const st = (window as unknown as Win).__tohn.stage(), au = st.audience;
+    return (au.names as string[]).map((name, a) => ({ name, a, phase: au.data[au.off(a) + 3] as number })).filter((w) => st.plan.people[w.a].own && !st.plan.people[w.a].seated);
+  }), who = await page.evaluate((who) => {
+    const { __tohn: t } = window as unknown as Win, { end } = t.floor(), here = new Map<number, number>();
+    for (let k = 1; k <= 48 && here.size < who.length; k++) { t.floorAt((end * k) / 48); t.frame(1 / 30, false); for (const w of who) if (!here.has(w.a) && t.stage().audience.present(w.a)) here.set(w.a, (end * k) / 48); }
+    return who.flatMap((w) => (here.has(w.a) ? [{ ...w, here: here.get(w.a)! }] : []));
+  }, all.filter((w) => { const two = restsOf(w.phase).slice(2); return two.includes(chin) && two.every((k) => k === chin || STANDING[k].r[1] < 0.9); }));
+  const apart: number[] = [];
+  for (const w of who.slice(0, 2)) for (const way of ['taken over', 'handed back'] as const) {
+    if (way === 'taken over') { await call(page, 'floorAt', w.here); await step(page, 60); }
+    // (half way from the one to the other, the next time they go)
+    let at = (await call<number>(page, 'clock')) + 1; while (Math.abs(shifted(w.phase, at) - 0.5) > 0.03) at += 1 / 200;
+    apart.push(await page.evaluate(async ({ name, a, at, way }) => {
+      const { __tohn: t, __watch: watch, __here: here } = window as unknown as Win, st = t.stage(), crowd = t.crowd as unknown as T, p = st.plan.people[a], lens = () => t.lens(p.x + Math.sin(p.facing) * 2.4, 1.6, p.z + Math.cos(p.facing) * 2.4, p.x, 1.2, p.z, 45);
+      // (looking elsewhere till then: what's held up against the picture before begins with a cut)
+      for (let n = 1; t.clock() < at - 0.4; n++) { t.lens(p.x, 9, p.z, p.x + 0.1, 0, p.z, 45); t.frame(1 / 30, false); if (n % 10 === 0) await here(); }
+      await watch(`${name}, before`, at - t.clock(), lens);
+      const i = way === 'taken over' ? st.seat(name, st.spots[p.home]) : crowd.index(name), one = crowd.limbs(i) as number[][], other = st.audience.limbs(a, t.clock()) as number[][];
+      if (way === 'handed back') st.sendHome(i, t.clock());
+      await watch(`${name} ${way}`, 0.6, lens);
+      return Math.max(...one.map((q, k) => Math.hypot(q[0] - other[k][0], q[1] - other[k][1], q[2] - other[k][2])));
+    }, { ...w, at, way }));
+  }
+  expect((await page.evaluate(() => (window as unknown as Win).__got)).jumps).toEqual([]);
+  expect(apart.filter((d) => d > 0.1).length, `how far apart the two were, m: ${apart.map((d) => d.toFixed(2))}`).toBe(4);
 });
 
 test('...and whoever walks up to a table comes round to it when they get there, feet and all', async ({ page }) => {

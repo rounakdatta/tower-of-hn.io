@@ -3,7 +3,7 @@
 // Run with: node --test apps/client/src/pose.test.ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ask, solve, stance, footfall, paceOf, restInto, restPoses, restsOf, shifted, headY, BODY, BONE, BONES, POSE, RESTS, STANDING, SITTING, TALKING, TALK_ROW, TALKS, type Stance } from './pose.ts';
+import { ask, solve, stance, footfall, paceOf, restInto, restPoses, restsOf, shifted, headY, BODY, BONE, BONES, LIMBS, POSE, RESTS, STANDING, SITTING, TALKING, TALK_ROW, TALKS, type Stance } from './pose.ts';
 import { rng } from './floorgen.ts';
 
 const out = new Float32Array(POSE);
@@ -151,4 +151,23 @@ test('everyone has two ways of their own to sit and to stand, and shifts between
   // at rest in one pose, the hands are that pose's
   const s = stance(); s.stand = 0; s.hy = headY(1, 0);
   for (let i = 0; i < SITTING.length; i++) { restInto(s, [STANDING.length + i, STANDING.length, 0, 1], 0); assert.ok(dist(Array.from(s.l), [...SITTING[i].l]) < 1e-9 && dist(Array.from(s.r), [...SITTING[i].r]) < 1e-9); }
+});
+
+test('an actor and the crowd\'s copy of them hold their arms and legs the same way, so one can take over from the other in one frame: but on their feet, going over from one way of standing to the other, they don\'t', () => {
+  // (the crowd's bones are the two poses' mixed, stretched to somebody's height in the shader: audience.ts, limbs(). An actor's
+  // hands are mixed, and the arms worked out from there)
+  const rows = restPoses(), smooth = (x: number) => { const t = Math.max(0, Math.min(1, x)); return t * t * (3 - 2 * t); }, far = { still: 0, chair: 0, between: 0 };
+  for (let i = 0; i < 200; i++) for (let t = 0; t < 60; t += 0.25) for (const stand of [0, 1]) {
+    const phase = i / 200, k = shifted(phase, t), ids = restsOf(phase), a = ids[stand * 2], b = ids[stand * 2 + 1], s = stance();
+    s.stand = stand; s.height = 0.92 + (i % 5) * 0.04; s.width = 0.92 + (i % 4) * 0.06; s.hy = headY(s.height, stand);
+    restInto(s, ids, k); solve(out, 0, s);
+    const apart = Math.max(...LIMBS.map((l) => {
+      const [x, y, z] = [0, 1, 2].map((q) => rows[a * POSE + l * 8 + q] * (1 - k) + rows[b * POSE + l * 8 + q] * k);
+      return dist(at(l).map((v, q) => (q === 1 ? v : v * s.width)), [x * s.width, stand ? (y * headY(s.height, 1)) / headY(1, 1) : y + (headY(s.height, 0) - headY(1, 0)) * smooth((y - 0.8) / 0.35), z * s.width]);
+    })), when = !stand ? 'chair' : k > 0.04 && k < 0.96 ? 'between' : 'still';
+    far[when] = Math.max(far[when], apart);
+  }
+  assert.ok(far.still < 0.055 && far.chair < 0.09, `${(far.still * 100).toFixed(1)} cm, ${(far.chair * 100).toFixed(1)} in a chair`);
+  // (what stage.ts's elsewhere() is there for)
+  assert.ok(far.between > 0.15, `${(far.between * 100).toFixed(1)} cm half way`);
 });

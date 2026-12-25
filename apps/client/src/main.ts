@@ -2227,8 +2227,8 @@ if (recording) {
     /** hearing one person: whom, which of their comments the narration is at, and what's left to say */
     hearing: () => (only ? { name: only.name, said: Array.from(only.said), marks: Number(document.querySelector<SVGElement>('.tl-mark')?.dataset.marks ?? 0) } : null),
     people: () => crowd.people.map((p, i) => { const e = crowd.extent(i)!; return { i, name: p.name, x: p.pose.pos.x + e.shoveX, z: p.pose.pos.z + e.shoveZ, walking: crowd.isWalking(i), body: e.body, head: e.head, hidden: !!p.hidden }; }).filter((p) => !p.hidden),
-    /** for timing the crowd's own work (record mode only) */
-    crowd,
+    /** for timing the crowd's own work (record mode only), and for having somebody handed over at a moment of the test's own */
+    crowd, stage: () => room.stage,
     /** every head in the room now (world): at the tables (not hidden) and the audience on the ground and in the
      *  galleries (present), with who they are; and who is speaking at the table you're at */
     heads: () => {
