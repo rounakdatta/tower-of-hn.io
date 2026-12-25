@@ -191,7 +191,7 @@ for (const still of [false, true]) test(`the front page moves on while you're in
     const t = (window as unknown as { __tohn: T }).__tohn, here = (window as unknown as { __here: () => Promise<void> }).__here, off: number[] = []; let turn = 0, was: number[] | null = null;
     for (let n = 0; n < 60 * 4; n++) {
       t.frame(1 / 60, false); if (n % 10 === 9) await here();
-      const d = t.towerDebug(), r = Math.hypot(d.cam[0], d.cam[2]), { cam, target } = t.scene(), to = target.map((v: number, i: number) => v - cam[i]), far = Math.hypot(...to), is = to.map((v: number) => v / far) as number[];
+      const d = t.towerDebug(), r = Math.hypot(d.cam[0], d.cam[2]), is = t.floorView().dir as number[];
       if (d.doorSlot >= 0 && r > 6.9) off.push(Math.abs(d.slots.find((s: { sid: number }) => s.sid === sid).y - d.roomY - 1.128));
       if (was && r > 40) turn = Math.max(turn, Math.hypot(...is.map((v, i) => v - was![i])) * 180 / Math.PI);
       was = r > 40 ? is : null;
