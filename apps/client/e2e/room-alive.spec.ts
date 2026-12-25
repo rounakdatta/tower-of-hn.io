@@ -1030,6 +1030,33 @@ test('...and sit down at their own table before they\'ve gone, and they\'re in t
   for (const g of guests) { expect(g.actors, `${g.name} is there, once`).toBe(1); expect(g.off, 'metres from their chair').toBeLessThan(0.05); }
 });
 
+test('...and so is whoever was on their way back to it, from the next table, to say something', async ({ page }) => {
+  // (whoever is on their way to your table as you sit down comes: those with a chair at it came to stand beside it)
+  await enter(page, 'onepassword', '&t=1h');
+  const back = await page.evaluate(async () => {
+    const t = (window as unknown as { __tohn: T }).__tohn, step = async (n: number) => { for (let i = 0; i < n; i++) { t.frame(1 / 30, false); if (i % 10 === 9) await new Promise((r) => setTimeout(r, 4)); } };
+    type P = { name: string; x: number; z: number }; const tables = t.tables() as P[], out: { name: string; off: number; actors: number; bodies: number }[] = [];
+    const next = tables.flatMap((a, k) => tables.map((b, j) => ({ k, j, d: Math.hypot(a.x - b.x, a.z - b.z) }))).filter((q) => q.k !== q.j && q.d < 5.2).sort((p, q) => p.d - q.d);
+    for (const { k, j } of next) {
+      if (!t.chatter().some((c: { k: number; talking: boolean }) => c.k === k && c.talking)) continue;
+      for (const { name } of (t.shown() as P[]).filter((p) => { const own = t.floorPlace(p.name); return own?.here && own.seated && own.home === k; })) {
+        if (out.length >= 4) return out;
+        t.goTo(j); await step(60);
+        t.callOver(name, j); await step(150);
+        if (t.callOver(name, k) !== 'coming') continue;
+        await step(12);
+        t.sit(k); await step(30);
+        const own = t.floorPlace(name), now = (t.people() as P[]).filter((p) => p.name === name);
+        out.push({ name, off: now[0] ? Math.hypot(now[0].x - own.x, now[0].z - own.z) : 99, actors: now.length, bodies: (t.everybody() as (P & { see: number })[]).filter((p) => p.name === name && p.see > 0.02).length });
+        t.standUp(); await step(40);
+      }
+    }
+    return out;
+  });
+  expect(back.length, 'people on their way back to their own table as you sat down at it').toBeGreaterThan(2);
+  for (const g of back) { expect(g.actors, `${g.name} is there, once`).toBe(1); expect(g.bodies, `${g.name} is nowhere else`).toBe(1); expect(g.off, `metres from ${g.name}'s chair`).toBeLessThan(0.05); }
+});
+
 test('...and sit down again where you are: whoever had come over to that table says what they were saying', async ({ page }) => {
   await enter(page, 'onepassword', '&narrate&t=3h');
   const again = await page.evaluate(async () => {

@@ -16,9 +16,10 @@ interface Got {
    *  over by an actor or handed back, cuts, frames that weren't drawn, how far the lens, the lift's light and the tables'
    *  lamps went, and how many people came or went */
   turned: number; handed: number; cuts: number; waits: number; soft: number; lift: number; lamps: number; came: number;
-  /** how many were there twice for a moment, an actor fading into the crowd's copy of them or out of it; and how many went
-   *  home like that, in the picture or not */
-  twice: number; home: number;
+  /** how many were there twice for a moment, an actor fading into the crowd's copy of them or out of it */
+  twice: number;
+  /** whoever went back to being one of the crowd, in the picture or not: how far the one's head was turned from the other's, degrees */
+  home: number[];
   /** the closest the lens came to a head (m), and the furthest an elbow, a hand, a knee or a foot went from one frame to the next */
   close: number; reach: number;
 }
@@ -27,7 +28,7 @@ type Win = { __tohn: T; __here: () => Promise<void>; __watch: (what: string, sec
 /** in the page: `__watch(what, secs, till)` steps the scene and compares, till `till` says something or the time's up */
 const watcher = (page: Page) => page.evaluate(() => {
   const w = window as unknown as Win, t = w.__tohn, DEG = 180 / Math.PI, FPS = 60;
-  const got: Got = (w.__got = { jumps: [], steps: [], turned: 0, handed: 0, cuts: 0, waits: 0, soft: 0, lift: 0, lamps: 0, came: 0, twice: 0, home: 0, close: 9, reach: 0 });
+  const got: Got = (w.__got = { jumps: [], steps: [], turned: 0, handed: 0, cuts: 0, waits: 0, soft: 0, lift: 0, lamps: 0, came: 0, twice: 0, home: [], close: 9, reach: 0 });
   const apart = (p: Seen, q: Seen) => Math.hypot(q.x - p.x, q.y - p.y, q.z - p.z), turn = (p: Seen, q: Seen) => Math.abs(Math.atan2(Math.sin(q.way - p.way), Math.cos(q.way - p.way))) * DEG;
   // (an elbow or a hand goes 6 cm a frame at the most, a foot swinging forward 5; as an actor takes over from the crowd's copy
   // of them, who leans a little and bends a little otherwise, a few more)
@@ -55,14 +56,14 @@ const watcher = (page: Page) => page.evaluate(() => {
       // (a new picture has nobody half there in it)
       if (v.cuts !== cuts) { got.cuts++; for (const q of now) if (q.in && q.see < 0.98) got.jumps.push(`${at}: ${q.name} (${q.as}), ${q.see.toFixed(2)} there, as the picture cuts`); }
       else if (was) {
-        // (and as one takes over from the other, they're the same: in the same place, looking the same way. So is the crowd's
-        // copy of whoever goes home, wherever that is: they fade into it from a few steps off)
-        for (const q of now) if ((q.in || q.as === 'crowd') && !was.some((o) => o.name === q.name && o.as === q.as)) {
+        // (and as one takes over from the other, they're the same: in the same place, looking the same way)
+        for (const q of now) if (!was.some((o) => o.name === q.name && o.as === q.as)) {
           const o = now.find((o) => o.name === q.name && o.as !== q.as);
           if (!o) continue;
-          if (q.in) got.twice++;
-          if (q.as === 'crowd') got.home++;
-          if ((q.as === 'crowd' || apart(q, o) < 0.03) && turn(q, o) > 8) got.jumps.push(`${at}: ${q.name}, the ${o.as} turned ${turn(q, o).toFixed(0)} degrees from the ${q.as} taking over`);
+          if (q.as === 'crowd') got.home.push(turn(q, o));
+          if (!q.in) continue;
+          got.twice++;
+          if (apart(q, o) < 0.03 && turn(q, o) > 8) got.jumps.push(`${at}: ${q.name}, the ${o.as} turned ${turn(q, o).toFixed(0)} degrees from the ${q.as} taking over`);
         }
         for (const [one, other, why] of [[was, now, 'gone'], [now, was, 'new']] as const) for (const q of one) {
           if (!q.in || q.see <= 0.3) continue;
@@ -273,7 +274,10 @@ test('...and when one after another is called over, whoever comes makes way for 
   expect(got.jumps).toEqual([]);
   expect(got.pushed, 'times somebody was pushed along for a frame').toBeLessThan(20);
   expect(got.called, 'people called over').toBeGreaterThan(40); expect(got.close, 'of them, with somebody a step away as they came').toBeGreaterThan(8);
-  expect(got.home, 'who went home, and faded into the crowd\'s copy of them').toBeGreaterThan(5);
+  // (they fade into the crowd's copy of themselves a few steps on, whose head is turned as theirs was: it came up looking where
+  // it would have, somewhere else altogether)
+  expect(got.home.length, 'who went home').toBeGreaterThan(5);
+  expect(Math.max(...got.home), 'degrees the head of the one was turned from the other\'s').toBeLessThan(8);
 });
 
 test('sitting down from beside a table, whichever side of it you were on, that\'s the side you see it from', async ({ page }) => {

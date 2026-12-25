@@ -695,10 +695,11 @@ function floorMap() {
 function seatActors(s: TableSpot) {
   for (const st of floorMode.plan?.tables[s.index]?.seats ?? []) {
     if (st.who < 0 || !floorMode.here(st.who)) continue;
-    const name = floorMode.plan!.people[st.who].name, i = crowd.index(name), over = i >= 0 && room.bound(i) !== s;
+    const name = floorMode.plan!.people[st.who].name, i = crowd.index(name), over = i >= 0 && (room.bound(i) !== s || crowd.isWalking(i));
     // (still over at another table, where they'd been called to say something, or on their way back from it: gone from
-    // there, and in it. You had an empty chair in front of you for as long as it took them to cross the hall)
-    if (over) { room.leave(i); crowd.hide(i, true); }
+    // there, and in it. You had an empty chair in front of you for as long as it took them to cross the hall; and called
+    // back to say something here, they came to stand beside it)
+    if (over) { room.forget(i); room.leave(i); crowd.hide(i, true); }
     if (over || i < 0) hallStage.seat(name, s, over);
   }
 }
