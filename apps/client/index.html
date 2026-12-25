@@ -89,8 +89,11 @@
   #elevator i { display:block; width:8px; height:2px; border-radius:1px; background:rgba(255,255,255,.22); transition:width .2s, background .2s }
   #elevator i.hot { background:rgba(255,214,180,.62) }
   #elevator i.row { background:#ff5a4e; box-shadow:0 0 6px rgba(255,90,78,.55) }
-  /* a phone's tower fills the width: a soft shade behind the rail keeps its ticks off the bright windows */
+  /* a phone's tower fills the width: a soft shade behind the rail keeps its ticks off the bright windows. It ends above the
+     tallest card there is (a title of two lines, and as many of numbers), not above each: a line that moved as you ran your
+     finger down it would be another floor's under the finger */
   @media (max-width: 699px) and (orientation: portrait) {
+    #elevator { bottom:calc(214px + env(safe-area-inset-bottom)) }
     #elevator::before { content:''; position:absolute; inset:-28px -6px -28px -10px; z-index:-1; pointer-events:none;
                         background:linear-gradient(to left, rgba(5,7,14,.7) 35%, rgba(5,7,14,0));
                         -webkit-mask-image:linear-gradient(transparent, #000 12%, #000 88%, transparent); mask-image:linear-gradient(transparent, #000 12%, #000 88%, transparent) }
@@ -103,9 +106,11 @@
     #focus { left:24px; right:auto; bottom:24px; width:min(520px, 42vw) }
     #elevator { right:14px; top:18vh; bottom:18vh }
   }
+  @media (max-width: 359px) and (orientation: portrait) { #elevator { bottom:calc(232px + env(safe-area-inset-bottom)) } }
+  /* (on its side the line runs from under the buttons down past the card: clear of both, the number beside it too) */
   @media (max-height: 480px) {
-    #focus { padding:10px 12px; left:auto; right:calc(56px + env(safe-area-inset-right)); width:min(440px, 52vw); bottom:10px } #focus .t { -webkit-line-clamp:1; font-size:15px } #focus .act { margin-top:7px } #focus .go { padding:6px 13px }
-    #elevator { top:58px; bottom:10px }
+    #focus { padding:10px 12px; left:auto; right:calc(max(6px, env(safe-area-inset-right)) + 68px); width:min(440px, 52vw); bottom:10px } #focus .t { -webkit-line-clamp:1; font-size:15px } #focus .act { margin-top:7px } #focus .go { padding:6px 13px }
+    #elevator { top:calc(max(18px, env(safe-area-inset-top)) + 58px); bottom:10px }
   }
   /* (centred by its margins, as are the other pills with cut-off words: moved over by half its width it sits between two
      pixels, and words cut off there have a shader of their own to wait for, in the middle of the flight in) */

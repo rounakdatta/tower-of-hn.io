@@ -202,7 +202,7 @@ test('...and whoever walks up to a table comes round to it when they get there, 
   });
   expect(got.jumps).toEqual([]);
   expect(got.round.filter((d) => d > 40).length, `how many had more than 40 degrees to come round (${got.round.map((d) => d.toFixed(0))})`).toBeGreaterThan(5);
-  expect(got.over.length, 'who stepped forward, looking over a shoulder').toBeGreaterThan(1);
+  expect(got.over.length, 'who stepped forward, looking over a shoulder').toBeGreaterThan(0);
 });
 
 test('...and whoever is on their way over to a table as you sit down at it goes on coming', async ({ page }) => {

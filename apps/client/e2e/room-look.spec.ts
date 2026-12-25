@@ -231,6 +231,32 @@ test('a phone\'s map opens big: its names clear of each other and of the key, al
   expect(bar.y, 'below the clock').toBeGreaterThanOrEqual(47); expect(bar.y + bar.height, 'on the black').toBeLessThanOrEqual(lid.height);
 });
 
+test('outside, whichever way up the phone is, and whatever its notch: the name, the buttons, the floor\'s card and the line of floors are clear of each other', async ({ page }) => {
+  test.skip(!test.info().project.use.hasTouch, 'a phone\'s');
+  // (a full tower, and titles that take two lines)
+  await page.route(/\/live\/head\.json$/, async (r) => {
+    const h = await (await r.fetch()).json(), ids = Array.from({ length: 30 }, (_, k) => 9000 + k), all = <X>(x: X) => Object.fromEntries(ids.map((id) => [id, x]));
+    await r.fulfill({ json: { ...h, tower: ids, floors: all(1), act: all(0), people: all(1204), heat: all(0.5), stories: all(['A title that says at some length what was found, by whom, and what became of it afterwards', 1512, 1651, 'someone', 'https://research.example.com/a']) } });
+  });
+  await page.goto(`/?record&manual&webgl&data=/fx/onepassword/live/&play=${PLAY}`);
+  await page.waitForFunction(() => (window as unknown as W).__ready === true); await step(page, 60);
+  const cdp = await page.context().newCDPSession(page), over: string[] = []; let seen = 0;
+  for (const [width, height, top, side, bottom] of [[412, 839, 0, 0, 0], [390, 844, 47, 0, 34], [320, 568, 20, 0, 0], [844, 390, 0, 47, 21], [667, 375, 0, 0, 0], [568, 320, 0, 0, 0]]) {
+    await page.setViewportSize({ width, height }); await cdp.send('Emulation.setSafeAreaInsetsOverride' as never, { insets: { top, left: side, right: side, bottom } } as never);
+    for (const rank of [0, 29]) {
+      await call(page, 'focus', rank); await step(page, 3); await page.waitForTimeout(500);
+      const things = await page.evaluate(() => ['#brand', '#lean', '#focus', '#elevator .num', '#elevator i.on', '#elevator'].map((q) => { const e = document.querySelector(q)!, b = e.getBoundingClientRect(); return { q, x: b.x, y: b.y, r: b.right, b: b.bottom, text: e.textContent }; }));
+      expect(things[3].text, 'the floor it says').toBe(String(rank + 1));
+      for (const [i, a] of things.entries()) {
+        expect(a.r - a.x, a.q).toBeGreaterThan(1); seen++;
+        if (a.x < 0 || a.y < 0 || a.r > width || a.b > height) over.push(`${width} × ${height}, floor ${rank + 1}: ${a.q} off the screen`);
+        for (const o of things.slice(i + 1)) if (!(a.q.startsWith('#elev') && o.q.startsWith('#elev')) && a.x < o.r && o.x < a.r && a.y < o.b && o.y < a.b) over.push(`${width} × ${height}, floor ${rank + 1}: ${a.q} and ${o.q}, by ${(Math.min(a.r, o.r) - Math.max(a.x, o.x)).toFixed(0)} × ${(Math.min(a.b, o.b) - Math.max(a.y, o.y)).toFixed(0)}`);
+      }
+    }
+  }
+  expect(seen).toBe(72); expect(over).toEqual([]);
+});
+
 test('every picture is whole, at a cut, as you look round, and as somebody goes: whoever is in it is drawn, and what\'s lit is what\'s sharp, and what it\'s of', async ({ page }) => {
   await fixed(page);
   const seen = { cuts: 0, turned: 0, missing: [] as string[], off: [] as string[] };
