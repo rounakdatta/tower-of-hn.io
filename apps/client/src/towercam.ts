@@ -11,7 +11,7 @@ import { floorY, FLOORS, FLOOR_H, LOBBY_H, TOWER_TOP } from './world.ts';
 /** the floor (rank) whose centre is nearest height y */
 const rankAt = (y: number, n: number) => Math.max(0, Math.min(n - 1, Math.round(FLOORS - 1 - (y - LOBBY_H - FLOOR_H / 2) / FLOOR_H)));
 
-interface Gesture { kind: 'pending' | 'v' | 'h' | 'pinch'; x0: number; y0: number; t0: number; yAt0: number; th0: number; d0: number; span0: number; trail: { t: number; at: number }[] }
+interface Gesture { kind: 'pending' | 'v' | 'h' | 'pinch'; x0: number; y0: number; t0: number; yAt0: number; th0: number; d0: number; span0: number; /** let go of a moment ago, it was still going round: stopping it is all that was meant */ caught?: boolean; trail: { t: number; at: number }[] }
 
 export class TowerCam {
   static FOV = 45;
@@ -106,7 +106,7 @@ export class TowerCam {
     if (Math.abs(this.dTarget - this.d) < 0.5) this.dRate = 3.5;
     // (it gathers way: at its full pace from one frame to the next, the city lurched as you landed)
     const stroll = !this.still && performance.now() / 1000 - this.lastInput > 6 ? 0.045 : 0;
-    this.spin = this.g ? 0 : this.spin + (stroll - this.spin) * (1 - Math.exp(-dt * (Math.abs(this.spin) > 0.06 ? 3 : 0.8)));
+    if (!this.g) this.spin += (stroll - this.spin) * (1 - Math.exp(-dt * (Math.abs(this.spin) > 0.06 ? 3 : 0.8)));
     this.theta += this.spin * dt;
     // the tower's own lens (a floor's shots widen it for tall screens): ease back, never pop
     if (Math.abs(this.camera.fov - TowerCam.FOV) > 0.01) {
@@ -142,7 +142,8 @@ export class TowerCam {
     this.lastInput = performance.now() / 1000;
     this.onTouch();
     if (this.ptrs.size === 1) {
-      this.g = { kind: 'pending', x0: e.clientX, y0: e.clientY, t0: performance.now(), yAt0: this.y, th0: this.theta, d0: this.d, span0: 0, trail: [] };
+      this.g = { kind: 'pending', x0: e.clientX, y0: e.clientY, t0: performance.now(), yAt0: this.y, th0: this.theta, d0: this.d, span0: 0, caught: Math.abs(this.spin) > 0.2, trail: [] };
+      this.spin = 0;
     } else if (this.ptrs.size === 2) {
       // a second finger abandons whatever the first one was starting
       const [a, b] = [...this.ptrs.values()];
@@ -184,7 +185,7 @@ export class TowerCam {
     this.g = null;
     if (cancelled) { this.focus(this.rank); return; }
     if (g.kind === 'pending') {
-      if (performance.now() - g.t0 < 450) this.onTap(e.clientX, e.clientY);
+      if (performance.now() - g.t0 < 450 && !g.caught) this.onTap(e.clientX, e.clientY);
       return;
     }
     // a fling carries on a little; a finger that had stopped before it was lifted isn't one

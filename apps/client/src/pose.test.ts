@@ -101,36 +101,39 @@ test('getting up from a chair is one movement: no bone jumps, for anyone, whatev
   }
 });
 
-test('a hand goes from wherever it rests to wherever it\'s asked, and back, and its elbow never whips round', () => {
-  // (from behind their back to over their head, or up under the chin, the straight way goes through the shoulder: the elbow was
-  // on the other side of the arm two frames later, 34 cm in one of them)
+test('a hand goes from wherever it rests to wherever it\'s asked, on to the next thing, and back, and its elbow never whips round', () => {
+  // (from behind their back to over their head, or from there down to their side, the straight way goes through the shoulder: the
+  // elbow was on the other side of the arm two frames later, 34 cm in one of them)
   // the right wrist from the middle of the head, and which way its palm faces, as performer.ts asks for them: arms up, a shrug,
   // the chin, a hand over the face, at the lips, arms crossed, pointing ahead and to either side, open hands, a sweep, at the heart, at their side
-  const asked = [[0.25, 0.14, 0.08, 0, 0.2, 1], [0.27, -0.31, 0.18, 0.1, 1, 0.1], [0.045, -0.255, 0.155, -0.2, 0.3, -1], [0.03, -0.115, 0.2, 0, 0, -1], [0.02, -0.19, 0.185, 0, 0, -1], [-0.1, -0.52, 0.17, 0, 0, -1],
+  const asked = [[0.26, 0.06, 0.1, 0, 0.2, 1], [0.27, -0.31, 0.18, 0.1, 1, 0.1], [0.045, -0.255, 0.155, -0.2, 0.3, -1], [0.03, -0.115, 0.2, 0, 0, -1], [0.02, -0.19, 0.185, 0, 0, -1], [-0.1, -0.52, 0.17, 0, 0, -1],
     [0.16, -0.2, 0.4, -1, 0, 0], [0.47, -0.2, 0.25, -1, 0, 0], [-0.15, -0.2, 0.25, -1, 0, 0], [0.2, -0.35, 0.26, -0.3, 0.9, 0.15], [0.31, -0.33, 0.2, -0.3, 0.6, 0.5], [-0.02, -0.39, 0.14, 0, 0, -1], [0.215, -0.765, 0.02, -1, 0, 0]];
-  const ease = (x: number) => { const c = Math.max(0, Math.min(1, x)); return c * c * (3 - 2 * c); }, dt = 1 / 60, W = 9;
-  let ways = 0, worst = 0, up = 0;
+  const dt = 1 / 60, e = new Float64Array(7), v = new Float64Array(7), seen = new Set<string>();
+  let ways = 0, worst = 0;
   RESTS.forEach((_, rest) => {
     const s = stance(); s.stand = rest < STANDING.length ? 1 : 0;
     const ids = s.stand ? [STANDING.length, STANDING.length, rest, rest] : [rest, rest, 0, 0];
-    for (const height of [0.92, 1.08]) for (const to of asked) for (const n of [0, 1]) {
+    asked.forEach((one, i) => asked.forEach((two, j) => {
+      const n = (i + j) % 2, height = (rest + i) % 2 ? 0.92 : 1.08, arm = n ? [BONE.foreR, BONE.handR] : [BONE.foreL, BONE.handL], next = (rest + j) % 2 ? 0.25 : 0.8;
       s.height = height; s.hy = headY(height, s.stand);
-      const v = n ? to : [-to[0], to[1], to[2], -to[3], to[4], to[5]], arm = n ? [BONE.foreR, BONE.handR] : [BONE.foreL, BONE.handL];
-      let held = 0, speed = 0, was: number[][] | null = null;
-      // (a second and a half of it: up, held, and down again, eased as people.ts eases it)
-      for (let k = 0; k < 150; k++) {
-        const t = k / 100, off = held - (t > 1 ? 0 : ease(t / 0.12) * (1 - ease((t - 0.86) / 0.14))), c = speed + W * off, z = Math.exp(-W * dt);
-        held += (off + c * dt) * z - off; speed = (speed - c * W * dt) * z;
-        restInto(s, ids, 0); if (held > 0.002) ask(s, n, v, 0, held);
+      const to = (g: number[], k: number) => (n || (k !== 0 && k !== 3) ? g[k] : -g[k]);
+      e.fill(0); v.fill(0); for (let k = 0; k < 6; k++) e[k + 1] = to(one, k);   // (a hand at rest starts for where it's first asked to be: people.ts)
+      let was: number[][] | null = null, up = 0;
+      for (let f = 0; f < 60 * (next + 1.4); f++) {
+        const t = f * dt, g = t < next ? one : two;
+        for (let k = 0; k < 7; k++) { const at = k ? to(g, k - 1) : t < next + 0.8 ? 1 : 0, w = k ? 12 : 9, x = e[k] - at, c = v[k] + w * x, z = Math.exp(-w * dt); e[k] = at + (x + c * dt) * z; v[k] = (v[k] - c * w * dt) * z; }
+        restInto(s, ids, 0); if (e[0] > 0.002) ask(s, n, e, 1, e[0]);
         solve(out, 0, s);
         const now = arm.map((b) => at(b));
-        if (was) for (const j of [0, 1]) { const by = dist(now[j], was[j]); worst = Math.max(worst, by); assert.ok(by < 0.1, `rest ${rest}, to ${v.slice(0, 3)}: the ${j ? 'hand' : 'elbow'} went ${(by * 100).toFixed(1)} cm in one frame, ${held.toFixed(2)} of the way`); }
-        was = now; up = Math.max(up, held);
+        if (was) for (const q of [0, 1]) { const by = dist(now[q], was[q]); worst = Math.max(worst, by); assert.ok(by < 0.09, `rest ${rest}, to ${one.slice(0, 3)}, then ${two.slice(0, 3)}: the ${q ? 'hand' : 'elbow'} went ${(by * 100).toFixed(1)} cm in one frame, ${t.toFixed(2)} s in`); }
+        was = now; up = Math.max(up, e[0]);
+        // (held there, it's where it was asked to be, or as far that way as the arm goes)
+        if (!i && t > next + 0.75 && t < next + 0.78 && j !== 12) { assert.ok(dist(Array.from(n ? s.r : s.l), [to(two, 0), s.hy + two[1], two[2]]) < 0.02, `${two.slice(0, 3)}: held at ${Array.from(n ? s.r : s.l).slice(0, 3)}`); seen.add(`${j}`); }
       }
-      ways++;
-    }
+      assert.ok(up > 0.9); ways++;
+    }));
   });
-  assert.ok(ways === RESTS.length * 52 && up > 0.98 && worst > 0.04, `${ways} ways, ${up.toFixed(2)} of the way there, ${(worst * 100).toFixed(1)} cm in a frame at the most`);
+  assert.ok(ways === RESTS.length * 169 && worst > 0.05 && seen.size === 12, `${ways} ways, ${(worst * 100).toFixed(1)} cm in a frame at the most, ${seen.size} gestures held`);
 });
 
 test('everyone has two ways of their own to sit and to stand, and shifts between them now and then, not all together', () => {

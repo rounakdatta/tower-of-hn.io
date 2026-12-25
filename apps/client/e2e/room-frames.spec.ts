@@ -172,7 +172,7 @@ test('...and whoever walks up to a table comes round to it when they get there, 
   await watcher(page);
   const got = await page.evaluate(async () => {
     const { __tohn: t, __watch: watch, __got: got } = window as unknown as Win, tables = t.tables() as { x: number; z: number }[], crowd = t.crowd as unknown as { people: { name: string; walk?: unknown; gait: Float64Array; hidden?: boolean }[] };
-    const round: number[] = [], by = tables.map((q, k) => ({ k, r: Math.hypot(q.x, q.z) })).sort((a, b) => a.r - b.r);
+    const round: number[] = [], over: number[] = [], by = tables.map((q, k) => ({ k, r: Math.hypot(q.x, q.z) })).sort((a, b) => a.r - b.r);
     for (const { k } of [by[3], by[6], by[15], by[18], by[21]]) {
       // (the table and the floor round it, from nearer the middle of the hall)
       const c = tables[k], far = Math.hypot(c.x, c.z), r = (far - 4.2) / far, hold = () => { t.lens(c.x * r, 2.1, c.z * r, c.x, 0.75, c.z, 62); };
@@ -189,10 +189,53 @@ test('...and whoever walks up to a table comes round to it when they get there, 
         await watch(`${name}, there`, 0.8, hold);
       }
     }
-    return { ...got, round };
+    // (and those who only step forward, from among the ones standing round it, looking over a shoulder: turned to the table as they
+    // set off, further round than a neck goes, their heads were somewhere else)
+    const own = new Map<number, number>(); for (const q of t.everybody() as Seen[]) { const p = t.floorPlace(q.name); if (p && !p.seated) own.set(p.home, (own.get(p.home) ?? 0) + 1); }
+    const [[k]] = [...own].sort((a, b) => b[1] - a[1]), c = tables[k], far = Math.hypot(c.x, c.z), r = (far - 4.2) / far, hold = () => { t.lens(c.x * r, 2.1, c.z * r, c.x, 0.75, c.z, 62); };
+    const away = (q: Seen) => { const a = q.way - Math.atan2(c.x - q.x, c.z - q.z); return Math.abs(Math.atan2(Math.sin(a), Math.cos(a))) * 180 / Math.PI; };
+    for (let n = 0; n < 3; n++) {
+      const q = await watch('looking at the biggest table', 40, () => { hold(); return (t.everybody() as Seen[]).find((q) => q.as === 'crowd' && q.in && q.see > 0.98 && away(q) > 74 && t.floorPlace(q.name)?.home === k && !t.floorPlace(q.name).seated); }) as Seen | null;
+      if (q && t.callOver(q.name, k) === 'coming') { over.push(away(q)); await watch(`${q.name}, a step forward`, 0.6, hold); }
+    }
+    return { ...got, round, over };
   });
   expect(got.jumps).toEqual([]);
   expect(got.round.filter((d) => d > 40).length, `how many had more than 40 degrees to come round (${got.round.map((d) => d.toFixed(0))})`).toBeGreaterThan(5);
+  expect(got.over.length, 'who stepped forward, looking over a shoulder').toBeGreaterThan(1);
+});
+
+test('...and whoever is on their way over to a table as you sit down at it goes on coming', async ({ page }) => {
+  // (everybody who was acting goes back to their own place as you sit down, but for whoever is at your table: those nearly there
+  // turned round too, went home, and were called over again)
+  await fixed(page);
+  await enter(page, 'onepassword', '&t=3h');
+  await watcher(page);
+  const got = await page.evaluate(async () => {
+    const { __tohn: t, __watch: watch, __got: got } = window as unknown as Win, tables = t.tables() as { x: number; z: number }[], crowd = t.crowd as unknown as { people: { name: string; walk?: unknown; hidden?: boolean; pose: { pos: { x: number; z: number } } }[] };
+    // (tables still in conversation: at one whose talk is over, the room goes back to where that began)
+    const talking = (t.chatter() as { k: number; talking: boolean }[]).filter((c) => c.talking), back: number[] = []; let there = 0;
+    for (const { k } of talking) {
+      const c = tables[k], off = (p: { x: number; z: number }) => Math.hypot(p.x - c.x, p.z - c.z);
+      t.goTo(k); await watch('over to a table', 3);
+      // (from another table, and in the picture: whom you can't see is simply there)
+      const near = (t.everybody() as Seen[]).filter((q) => q.as === 'crowd' && q.in && q.see > 0.98 && off(q) > 1.8 && off(q) < 10 && t.floorPlace(q.name)?.home !== k).sort((a, b) => off(a) - off(b));
+      const who = near.slice(0, 6).find(({ name }) => t.callOver(name, k) === 'coming')?.name;
+      if (!who) continue;
+      await watch(`${who}, called to table ${k}`, 0.5);
+      const p = crowd.people.find((q) => q.name === who && !q.hidden)!;
+      if (!p.walk) continue;
+      t.sit(k); let least = off(p.pose.pos), most = 0, came = false;
+      await watch(`${who}, on their way as you sit down`, 3, () => { const far = off(p.pose.pos); least = Math.min(least, far); if (!came) most = Math.max(most, far - least); came ||= !p.walk && !p.hidden; return null; });
+      back.push(most); if (came) there++;
+      t.standUp(); await watch('up again', 1.5);
+    }
+    return { ...got, back, there };
+  });
+  expect(got.jumps).toEqual([]);
+  expect(got.back.length, 'people on their way over as you sat down').toBeGreaterThan(1);
+  expect(Math.max(...got.back), `metres they went back the way they'd come (${got.back.map((m) => m.toFixed(2))})`).toBeLessThan(0.3);
+  expect(got.there, 'who got there').toBe(got.back.length);
 });
 
 test('...and when one after another is called over, whoever comes makes way for those who are there', async ({ page }) => {

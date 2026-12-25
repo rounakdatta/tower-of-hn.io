@@ -80,7 +80,7 @@ function hand(t: Expr, side: number, r: Reach, w: number, k = 0) {
   if (side > 0) { t.holdR = w; t.rx = x; t.ry = y; t.rz = z; t.rpx = r[3]; t.rpy = r[4]; t.rpz = r[5]; }
   else { t.holdL = w; t.lx = x; t.ly = y; t.lz = z; t.lpx = -r[3]; t.lpy = r[4]; t.lpz = r[5]; }
 }
-const SHRUG: Reach = [0.27, -0.31, 0.18, 0.1, 1, 0.1], CHIN: Reach = [0.045, -0.255, 0.155, -0.2, 0.3, -1], UP: Reach = [0.25, 0.14, 0.08, 0, 0.2, 1], COVER: Reach = [0.03, -0.115, 0.2, 0, 0, -1], LIPS: Reach = [0.02, -0.19, 0.185, 0, 0, -1];
+const SHRUG: Reach = [0.27, -0.31, 0.18, 0.1, 1, 0.1], CHIN: Reach = [0.045, -0.255, 0.155, -0.2, 0.3, -1], UP: Reach = [0.26, 0.06, 0.1, 0, 0.2, 1], COVER: Reach = [0.03, -0.115, 0.2, 0, 0, -1], LIPS: Reach = [0.02, -0.19, 0.185, 0, 0, -1];
 const pointing: number[] = [0, 0, 0, -1, 0, 0];
 /** A signature gesture at phase k (0..1): it comes in, holds, and goes again. `aim`: where they're looking, from the
  *  shoulders; `side`: the hand they lead with; `beat`: how far into a stroke. */

@@ -1386,8 +1386,9 @@ function sit(s: TableSpot | undefined, push = false) {
     const c = floorMode.clock, tb = c.tables[s.index], byId = new Map(s.table.turns.map((u) => [u.id, u]));
     s.table = { ...s.table, turns: Array.from(tb.said, (i) => byId.get(c.comments[i].id)!).filter(Boolean) };
     let i = seatFrom(tb, floorMode.t);
-    // (whoever is at your table already, or on their way there, stays: floorvoice.ts. The rest go back to theirs)
-    floorVoice.stop(); hearEveryone(); floorBefore = null; follow = false; overhead = false;
+    // (whoever is at your table already stays, and whoever is on their way there comes: turned back half way as you sat down,
+    // they'd be called over again a moment later. The rest go back to theirs)
+    floorVoice.stop(crowd.shown().filter((i) => room.bound(i) === s)); hearEveryone(); floorBefore = null; follow = false; overhead = false;
     // whoever would be speaking isn't in the room (this table's talk is over and they've gone, or it hasn't begun): the
     // room goes to where it began, and you hear it from the start. A table of empty chairs never talks
     if (i >= 0 && !floorMode.here(c.comments[i].person)) { i = tb.said[0]; floorShow(c.comments[i].at, true); }

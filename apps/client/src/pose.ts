@@ -281,19 +281,20 @@ export function restInto(s: Stance, ids: ArrayLike<number>, k: number): number {
 
 /** One hand (n 1: the right) `w` of the way from how it rests, in `s`, to where it's asked to be: `v` from `k` on, the wrist
  *  from the middle of the head, the way the shoulders face, then the palm. What's up by the face goes with the head, the rest
- *  with the chest. And round the front of the shoulder, where the straight way goes through it: from behind their back to over
- *  their head it did, and the elbow whipped round from one side of the arm to the other in two frames. */
+ *  with the chest. And wherever it's coming from, it goes by in front of its own shoulder, not through it: straight up from
+ *  behind their back, or down from over their head to their side, the elbow whipped round from one side of the arm to the other
+ *  in two frames. */
 export function ask(s: Stance, n: number, v: ArrayLike<number>, k: number, w: number) {
   const h = n ? s.r : s.l, ct = Math.cos(s.turn), sn = Math.sin(s.turn), f = 0.55 + 0.45 * Math.max(0, Math.min(1, (v[k + 1] + 0.38) / 0.2)), out = (n ? 1 : -1) * BODY.SHOULDER * s.width;
-  const x = s.hx * f + v[k] * ct + v[k + 2] * sn - h[0], y = s.hy + v[k + 1] - h[1], z = s.hz * f + v[k + 2] * ct - v[k] * sn - h[2];
-  const sx = s.hx * 0.5 + out * ct - h[0], sy = s.hy - 0.34 - h[1], sz = s.hz * 0.5 - out * sn - h[2];
-  const u = Math.max(0, Math.min(1, (sx * x + sy * y + sz * z) / (x * x + y * y + z * z + 1e-6))), a = x * u - sx, b = y * u - sy, c = z * u - sz;
-  const round = (Math.max(0, CLEAR - Math.sqrt(a * a + b * b + c * c)) / Math.max(0.35, 4 * u * (1 - u))) * 4 * w * (1 - w);
-  h[0] += x * w + round * sn; h[1] += y * w; h[2] += z * w + round * ct;
+  h[0] += (s.hx * f + v[k] * ct + v[k + 2] * sn - h[0]) * w; h[1] += (s.hy + v[k + 1] - h[1]) * w; h[2] += (s.hz * f + v[k + 2] * ct - v[k] * sn - h[2]) * w;
   h[3] += (v[k + 3] * ct + v[k + 5] * sn - h[3]) * w; h[4] += (v[k + 4] - h[4]) * w; h[5] += (v[k + 5] * ct - v[k + 3] * sn - h[5]) * w;
+  // (from the shoulder: to the side, up, ahead. 1 level with it, 0 from half a metre off)
+  const x = h[0] - s.hx * 0.5 - out * ct, y = h[1] - s.hy + 0.34, z = h[2] - s.hz * 0.5 + out * sn, side = x * ct - z * sn, ahead = x * sn + z * ct;
+  const level = Math.max(0, 1 - (side * side + y * y) / 0.2) ** 2, by = Math.max(0, CLEAR * level - ahead * Math.min(1, level * 2)) * Math.min(1, w * 4);
+  h[0] += by * sn; h[2] += by * ct;
 }
-/** how far from its shoulder a wrist stays on its way (m) */
-const CLEAR = 0.26;
+/** how far ahead of its shoulder a wrist goes by (m) */
+const CLEAR = 0.18;
 /** Somebody in the crowd has the word at their table: how far into it they are (0..1), and how far up their hands are, in which
  *  of TALKING's gestures. (audience.ts: busy()) */
 export interface Busy { talk: number; up: number; how: number }

@@ -193,7 +193,9 @@ export class Stage {
     const from = this.door(a, spot);
     const quiet = far || this.clock() < this.instantUntil
       || (!this.seen(new THREE.Vector3(home.x, y + home.y, home.z)) && !this.seen(new THREE.Vector3(from.x, y, from.z)));
-    const facing = Math.atan2(t.x - from.x, t.z - from.z), turn = this.audience.placed(a) ? this.audience.headTurn(a, this.clock()) : { yaw: 0, down: 0, busy: undefined }, d = home.facing - facing;
+    // (from their own place they set off as they stood there. Turned to the table at once, over a shoulder further than a neck
+    // goes, their head was somewhere else than on the copy of them they take over from)
+    const facing = from.x === home.x && from.z === home.z ? home.facing : Math.atan2(t.x - from.x, t.z - from.z), turn = this.audience.placed(a) ? this.audience.headTurn(a, this.clock()) : { yaw: 0, down: 0, busy: undefined }, d = home.facing - facing;
     const i = this.crowd.show(name, { pos: from, facing, seated: false }, { ...turn, yaw: Math.atan2(Math.sin(turn.yaw + d), Math.cos(turn.yaw + d)) });
     if (i < 0) return null;
     if (!quiet) this.crowd.fadeIn(i);

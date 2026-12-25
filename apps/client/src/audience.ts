@@ -177,7 +177,7 @@ export class Audience {
       const at = (o: number, r: N): N => textureLoad(this.u.poses, ivec2(k.mul(2).add(o), int(r)));
       const p = mix(at(0, seat.y), at(0, seat.z), other).toVar() as N, q = mix(at(1, seat.y), at(1, seat.z), other).toVar() as N;
       if (hands) If(hands.greaterThan(0.002), () => { p.xyz.assign(mix(p.xyz, at(0, how!).xyz, hands)); q.assign(mix(q, at(1, how!), hands)); });
-      return { p: bent(vec3(p.x, mix(p.y.mul(tall), p.y.add(up.mul(smoothstep(0.8, 1.15, p.y))), sit), p.z)), w: hands ? p.w.mul(float(1).sub(hands.mul(1.5)).max(0)) : p.w, q: normalize(q) };
+      return { p: bent(vec3(p.x, mix(p.y.mul(tall), p.y.add(up.mul(smoothstep(0.8, 1.15, p.y))), sit), p.z)), w: p.w, q: normalize(q) };
     };
     // where they look (turnHeads()): how far round, how far down, and the eyes
     const headAt = vec3(0, mix(headTall(height, float(1)), headTall(height, float(0)), sit), 0) as N, turn = textureLoad(this.u.heads, ivec2(col, row)) as N;
@@ -199,7 +199,7 @@ export class Audience {
     const open = laugh.mul(0.34).add(gasp.mul(0.28)).add(chatty), z = float(0), brow = gasp.mul(0.8).add(lean.mul(0.15)).add(hands ? hands.mul(0.35) : float(0));
     const face = [vec4(open, laugh.mul(0.4).sub(gasp.mul(0.7)), z, z), vec4(gasp.mul(0.25).add(1), laugh.mul(0.35), z, laugh), vec4(brow, brow, gasp.mul(0.25), phase.mul(0.22).add(0.08).add(laugh.mul(0.85)).sub(gasp.mul(0.1))),
       vec4(z, laugh.mul(0.8), laugh.mul(0.4), z), vec4(turn.z, clamp(turn.y.mul(-0.5), -1, 1), open.mul(0.8), z)];
-    return { look, bone, head: { p: bent(headAt), q: headQ }, at: (p, wide = true) => way(wide ? p.mul(vec3(width, 1, width)) : p).mul(size).add(pos), way, see: here, face, jaw: open.mul(0.8) };
+    return { look, bone, head: { p: bent(headAt), q: headQ }, at: (p, wide = true) => way(wide ? p.mul(vec3(width, 1, width)) : p).mul(size).add(pos), way, see: here, face, jaw: open.mul(0.8), mug: hands ? float(1).sub(hands.mul(1.5)).max(0) : undefined };
   }
 
   /** (the building) a table's own conversation, in the shader (chat()) */

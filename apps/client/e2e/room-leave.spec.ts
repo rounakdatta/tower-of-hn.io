@@ -230,8 +230,11 @@ test('the tower in your hand: let go of as it turns, it goes on round a little, 
     expect(Math.abs(on(held, await after(60))), `held still before it was let go of${how}`).toBeLessThan(0.01);
   }
   await swing(0.01); await after(4); x = Math.round(width * 0.6); await says('down', 0.1);
-  const caught = await after(0); expect(Math.abs(on(caught, await after(30))), 'caught as it goes round').toBeLessThan(0.01);
-  x -= 12; await says('move', 0.3); await says('up', 0.3);      // (moved a little: only down and up again, it'd be a tap, and that takes you in)
+  const caught = await after(0); expect(Math.abs(on(caught, await after(30))), 'caught as it goes round').toBeLessThan(0.01); await says('up', 0.6);
+  // (a touch that stops it is that, and no more: it was a tap as well, on whichever floor was there, and took you in)
+  await swing(0.01); await after(4); x = Math.round(width * 0.6); await says('down', 0.1); await says('up', 0.03);
+  const stopped = await after(0); expect(Math.abs(on(stopped, await after(30))), 'and let go of again at once').toBeLessThan(0.01);
+  await page.waitForTimeout(500); await step(page, 10); expect(await call(page, 'mode'), 'and you\'re where you were').toBe('tower');
   // and down it: caught on its way to a floor, it goes on from where it is (it went back to where it was when the finger landed)
   await after(60); const top = await high(); await swing(0.01, { down: true }); const flung = await high(); await step(page, 5);
   expect(top - flung, 'metres down with the hand').toBeGreaterThan(7);
