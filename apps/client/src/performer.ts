@@ -9,7 +9,7 @@ import type { Sidecar, Clip, Turn } from './sync.ts';
 import { relax, type Crowd, type Expr } from './people.ts';
 import type { TableSpot } from './interior.ts';
 import { speech, mouth, pulse, shut, phraseAt, type Speech } from './say.ts';
-import { heated } from './pace.ts';
+import { rises } from './pace.ts';
 import { BODY } from './pose.ts';
 import { smooth01 } from './util.ts';
 import { reach, turnsTo, COMPANY } from './view.ts';
@@ -178,8 +178,7 @@ export class Performer {
       A = prev?.who ?? -1; to = A >= 0 ? this.crowd.people[A].name : '';
     }
     const { E, I, ST, C } = tone(s.side);
-    // a comeback that really stings gets them out of their chair, as a heated line does
-    const hot = heated({ E, I, ST, C }) || (ST === 'retort' && I >= 0.62);
+    const hot = rises({ E, I, ST, C });
     let gesture: Gesture | null = null, len = 2.4;
     if (hot || ST === 'retort' || ((ST === 'disagree' || ST === 'correct') && I >= 0.5)) gesture = 'point';
     else if (C.includes('uncertain')) gesture = 'shrug';

@@ -1488,6 +1488,44 @@ test('a link someone brings up floats over their hair, not across a face, howeve
   expect(await pressed(), 'nobody showing it').toMatchObject({ on: false, seen: false, hit: false });
 });
 
+for (const how of ['as they are', 'everybody brief', 'everybody brief, and up out of their chair']) test(`table after table, ${how}: nobody is a face that flashes by, and no cut only makes the picture twitch`, async ({ page }) => {
+  test.skip(!!test.info().project.use.hasTouch, 'once will do');
+  // (two to three seconds each: the view of the whole table is up for as long, and somebody has a word left by then)
+  if (how.includes('brief')) await page.route((u) => /^\/fx\/onepassword\/live\/c\//.test(u.pathname), async (r) => {
+    const side = await (await r.fetch()).json(), c = side.clips[0], d = 1.6 + (+/c\/(\d+)\./.exec(r.request().url())![1] % 7) * 0.25, n = Math.round(d * 30);
+    await r.fulfill({ json: { ...side, dur: d, clips: [{ ...c, d, env: c.env.slice(0, n), shape: c.shape.slice(0, n) }] } });
+  });
+  await fixed(page);
+  await enter(page, 'onepassword', `&narrate&t=2h${how.includes('chair') ? '&force=angry' : ''}`);
+  const got = await page.evaluate(async () => {
+    const t = (window as unknown as { __tohn: T }).__tohn, here = (window as unknown as { __here: () => Promise<void> }).__here;
+    const shots: { shot: string; for: number; then: string; said: string }[] = [], twitches: string[] = [];
+    for (const k of [0, 2, 3, 0]) {
+      t.sit(k);
+      let cuts = t.floorView().cuts as number, on: { shot: string; at: number; said: string } | null = null, was = t.scene() as { cam: number[]; target: number[]; fov: number };
+      for (let n = 0; n < 1200; n++) {
+        if (n % 10 === 0) await here();
+        t.frame(1 / 30, false);
+        const is = t.scene() as typeof was, now = t.floorView().cuts as number;
+        if (t.mode() === 'table' && now !== cuts) {
+          const l = t.saying(), shot = t.shot() as string, said = l ? `${l.mouth} ${l.left.toFixed(1)}` : 'nobody';
+          if (on) shots.push({ shot: on.shot, for: (n - on.at) / 30, then: shot, said: on.said });
+          const way = (s: typeof was) => s.target.map((v, i) => v - s.cam[i]), a = way(was), b = way(is), turned = Math.acos(Math.min(1, a.reduce((s, v, i) => s + v * b[i], 0) / Math.hypot(...a) / Math.hypot(...b)));
+          if (on && Math.hypot(...is.cam.map((v, i) => v - was.cam[i])) < 0.3 && turned < 0.09 && Math.abs(is.fov - was.fov) < 3) twitches.push(`${on.shot} > ${shot}`);
+          on = { shot, at: n, said };
+        }
+        cuts = now; was = is;
+      }
+      t.standUp(); for (let n = 0; n < 120; n++) { if (n % 10 === 0) await here(); t.frame(1 / 30, false); }
+    }
+    return { shots, twitches };
+  });
+  expect(got.shots.length, 'cuts seen').toBeGreaterThan(20);
+  if (how.includes('chair')) for (const [kind, n] of [['rise', 8], ['hero', 2]] as const) expect.soft(got.shots.filter((s) => s.shot.startsWith(kind)).length, kind).toBeGreaterThan(n);
+  expect.soft(got.shots.filter((s) => s.for < 0.95), 'shots nobody had the time to look at').toEqual([]);
+  expect(got.twitches, 'cuts to where the camera already was').toEqual([]);
+});
+
 test('somebody who takes the place in front of the lens doesn\'t hide whoever is speaking: the camera finds another angle, once', async ({ page }) => {
   await fixed(page);
   await enter(page, 'onepassword', '&narrate&t=1h');
