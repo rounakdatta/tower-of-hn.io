@@ -4,7 +4,7 @@
 // directly; letting go plays the floor's narration from there, in the order the comments were written. Chromium, the
 // scene's clock stepped by hand; the line is driven with the real mouse, keys and touch input.
 import { test, expect } from '@playwright/test';
-import { PLAY, step, bend, brief, call, enter, fixed, floor, slider, at, drag, onMap, settle, same, type Floor, type W } from './room/drive.ts';
+import { PLAY, step, bend, brief, call, enter, fixed, floor, slider, at, drag, onMap, settle, same, until, type Floor, type W } from './room/drive.ts';
 
 test('the whole 1Password floor is one building: 58 tables, 356 people, every one placed, the walls drawn back to hold them', async ({ page }) => {
   await enter(page, 'onepassword');
@@ -214,7 +214,8 @@ test('in a low room the camera goes from table to table, up to where you see all
       await held.up(); const [on] = await flights(90, 1); expect(on, `${from}: on to whoever speaks`).toBeTruthy(); past(on, `from the wide shot to whoever speaks (${from})`);
     };
     await call(page, 'goTo', k); await step(page, 150); await wide(`table ${k}`);
-    for (const [side, m] of [['on the other side', 1.6 - R], ['by the window behind it', R - 1.6]] as const) { await onMap(page, { x: out.x * m, z: out.z * m }); const [down] = await flights(120, 1); expect(down, `table ${k}: and down ${side}`).toBeTruthy(); past(down, `down to your feet (${k}, ${side})`); }
+    await onMap(page, { x: out.x * (1.6 - R), z: out.z * (1.6 - R) }); const [down] = await flights(120, 1); expect(down, `table ${k}: and down on the other side`).toBeTruthy(); past(down, `down to your feet (${k})`);
+    await onMap(page, { x: out.x * (R - 1.6), z: out.z * (R - 1.6) }); await until(page, 'on foot, to the window behind it', (t) => !t.where().walking);
     await wide(`the window behind table ${k}`);
   }
 });

@@ -186,6 +186,7 @@ for (const still of [false, true]) test(`the front page moves on while you're in
   expect(await slot(), 'inside, nothing of the tower moves, and no sign is drawn').toMatchObject({ y: before.y, label: before.label });
   await call(page, 'leave');
   await expect(page.locator('#frank'), 'the card is this floor\'s, and says where it is now, from the first').toHaveText('4');
+  await expect(page.locator('#focus'), 'and has come up').toHaveCSS('opacity', '1');
   const out = await page.evaluate(async (sid) => {
     const t = (window as unknown as { __tohn: T }).__tohn, here = (window as unknown as { __here: () => Promise<void> }).__here, off: number[] = []; let turn = 0, was: number[] | null = null;
     for (let n = 0; n < 60 * 4; n++) {
