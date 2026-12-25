@@ -186,6 +186,25 @@ test('words on a card can be read whatever is behind it, a lit sign or a lamp; a
   expect(split.split).toEqual([]);
 });
 
+test('a caption on a phone on its side has a shade of its own, behind the words: the picture isn\'t dark from the middle down whenever somebody talks', async ({ page }) => {
+  // (it came up from the bottom, 210 px of it: over half of a picture that high, a face down to its nose, on and off with the words)
+  test.skip(!test.info().project.use.hasTouch, 'a phone');
+  await page.setViewportSize({ width: 844, height: 390 });
+  await enter(page, 'onepassword', '&narrate&t=2h');
+  await until(page, 'words under the picture', () => !!document.querySelector('#subs.show:not(.beside) .ln.on'));
+  // nothing but the shade, over pure white
+  await page.addStyleTag({ content: 'html, body { background:#fff !important } body > :not(#subs, #lbb) { display:none !important } #subs * { color:transparent !important; text-shadow:none !important; border-color:transparent !important; background:none !important }' });
+  await page.waitForTimeout(500);
+  const words = (await page.locator('#subs .ln.on').first().boundingBox())!, png = (await page.screenshot()).toString('base64');
+  const rows = await page.evaluate(async ([png, x0, x1]) => {
+    const im = await createImageBitmap(new Blob([Uint8Array.from(atob(png as string), (c) => c.charCodeAt(0))])), c = new OffscreenCanvas(im.width, im.height).getContext('2d')!, k = im.width / innerWidth; c.drawImage(im, 0, 0);
+    // (how white each line of the screen is, from the words' left to their right: 1, nothing over it)
+    return Array.from({ length: innerHeight }, (_, y) => { const d = c.getImageData(Math.round((x0 as number) * k), Math.round(y * k), Math.round(((x1 as number) - (x0 as number)) * k), 1).data; let n = 0; for (let i = 0; i < d.length; i += 4) n += d[i]; return n / (d.length / 4) / 255; });
+  }, [png, words.x, words.x + words.width] as const);
+  const mid = Math.round(words.y + words.height / 2), over = Math.round(words.y - 45), what = `how white it is behind the words ${rows[mid].toFixed(2)}, 45 px over them ${rows[over].toFixed(2)}`;
+  expect(rows[mid], what).toBeLessThan(0.55); expect(rows[over], what).toBeGreaterThan(0.95);
+});
+
 test('no table\'s sign is written across the face of somebody standing in front of it', async ({ page }) => {
   await enter(page, 'onepassword', '&narrate&t=3h'); await named(page);
   // (up from a table, among the people standing round it, and a look all the way round)

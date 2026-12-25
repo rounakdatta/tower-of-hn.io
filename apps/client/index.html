@@ -329,6 +329,12 @@
   #subs.beside::before { content:''; position:absolute; inset:-44px -60px; z-index:-1; background:radial-gradient(50% 50%, rgba(9,6,5,.56), rgba(9,6,5,.4) 45%, rgba(9,6,5,.14) 76%, transparent) }
   #subs.beside .who { margin-right:.5em; font-size:.9em } #subs.beside.left .how { margin-right:0 }
   #subs.beside .said { display:block; margin-top:.1em }
+  /* (nor on a phone on its side: from the bottom up it was over half the picture, a face down to its nose, and came and went with
+     the words. They have a shade of their own there too) */
+  @media (min-width: 700px) and (max-height: 500px) {
+    #lbb::before { display:none }
+    #subs:not(.beside)::before { content:''; position:absolute; inset:-36px -60px; z-index:-1; background:radial-gradient(50% 50%, rgba(9,6,5,.6), rgba(9,6,5,.54) 45%, rgba(9,6,5,.36) 70%, rgba(9,6,5,.1) 90%, transparent) }
+  }
   /* (FLOOR_TIMELINE) on foot in a building the floor's line is there too, on the bar it has at a table: the bottom bar comes
      up under it (on a phone too: on foot there are no pills in it), and what sits at the bottom on foot steps up over it */
   body.floorline[data-mode="floor"] #lbb { height:8.5vh }
