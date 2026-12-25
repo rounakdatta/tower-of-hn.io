@@ -12,14 +12,14 @@ const camera = (page: Page) => page.evaluate(() => {
   w.__shot = (dt = 0) => new Promise((r) => requestAnimationFrame(() => { w.__tohn.frame(dt, true); c.drawImage(canvas, 0, 0); r(c.getImageData(0, 0, canvas.width, canvas.height)); }));
 });
 
-test('whichever way you look, the city has lights in its windows, and the sky has stars', async ({ page }) => {
+test('whichever way you look, the city has lights in its windows, and the sky has stars; and the tower\'s lobby is lit all the way round', async ({ page }) => {
   deskOnly();
   // (a graphics chip takes a random number's seed for 0 if it's below zero: half the city was dark, and half the sky bare)
   await page.goto(`/?record&manual&webgl&data=/fx/onepassword/live/&play=${PLAY}`);
   await page.waitForFunction(() => (window as unknown as W).__ready === true);
   await camera(page);
-  const round = await page.evaluate(async () => {
-    const w = window as unknown as { __tohn: T; __shot: (dt?: number) => Promise<ImageData> }, out: { way: string; lit: number; stars: number }[] = [];
+  const { round, lobby } = await page.evaluate(async () => {
+    const w = window as unknown as { __tohn: T; __shot: (dt?: number) => Promise<ImageData> }, out: { way: string; lit: number; stars: number }[] = [], lobby: number[] = [];
     w.__tohn.snow(false);
     for (let k = 0; k < 8; k++) {
       w.__tohn.orbit((k * Math.PI) / 4); w.__tohn.frame(1 / 30, false);
@@ -34,9 +34,17 @@ test('whichever way you look, the city has lights in its windows, and the sky ha
       const stars = (x0: number, x1: number) => { let n = 0; for (let y = 2; y < 0.22 * H; y++) for (let x = Math.round(x0 * W) + 2; x < x1 * W - 2; x++) if (lum(x, y) > lum(x - 2, y) + 40 && lum(x, y) > lum(x + 2, y) + 40) n++; return n; };
       for (const [side, a, b] of [['left', 0, 0.3], ['right', 0.7, 1]] as const) out.push({ way: `${k * 45}°, ${side}`, lit: lit(a, b), stars: stars(a, b) });
     }
-    return out;
+    // (from by the bottom floor: a band of light across it, as wide as the lobby. It was there and inside the wall, for months)
+    for (let k = 0; k < 4; k++) {
+      w.__tohn.orbit((k * Math.PI) / 2 + 0.3, 44, 0, 5.4); w.__tohn.frame(1 / 30, false);
+      const { data: d, width: W, height: H } = await w.__shot(1 / 30); let most = 0;
+      for (let y = Math.round(H / 2); y < 0.8 * H; y++) for (let x = 0, run = 0; x < W; x++) { const i = (y * W + x) * 4; run = 0.3 * d[i] + 0.59 * d[i + 1] + 0.11 * d[i + 2] > 110 ? run + 1 : 0; most = Math.max(most, run); }
+      lobby.push(most / W);
+    }
+    return { round: out, lobby };
   });
   for (const r of round) { expect(r.lit, `how much of the city is lit, ${r.way}`).toBeGreaterThan(0.6); expect(r.stars, `stars, ${r.way}`).toBeGreaterThan(20); }
+  expect(Math.min(...lobby), `the light round the lobby, as a share of the picture's width (${lobby.map((x) => x.toFixed(2))})`).toBeGreaterThan(0.15);
 });
 
 test('in the hall: it snows outside and not in, the skylight shows the night\'s own stars, white hair is hair, and your lamp stays on when you get up', async ({ page }) => {

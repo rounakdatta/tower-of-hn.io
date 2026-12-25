@@ -198,12 +198,11 @@ export class Tower {
   constructor(scene: THREE.Scene) {
     // lobby and crown
     const stone = new THREE.MeshStandardNodeMaterial({ color: 0x1a1c24, roughness: 0.6, metalness: 0.3 });
-    const lobby = new THREE.Mesh(new THREE.CylinderGeometry(R + 1.6, R + 2.2, LOBBY_H, 72), stone);
+    // (its light is the wall's own: on a drum of its own it stood inside the lobby's slanting wall, and nobody ever saw it)
+    const lit = new THREE.MeshStandardNodeMaterial({ color: 0x1a1c24, roughness: 0.6, metalness: 0.3 });
+    lit.emissiveNode = vec3(1.0, 0.68, 0.38).mul(smoothstep(0.15, 0.0, abs(uv().y.sub(0.35))).mul(0.9)).mul(step(abs(normalLocal.y), 0.5));
+    const lobby = new THREE.Mesh(new THREE.CylinderGeometry(R + 1.6, R + 2.2, LOBBY_H, 72), lit);
     lobby.position.y = LOBBY_H / 2;
-    const lobbyGlow = new THREE.MeshStandardNodeMaterial({ color: 0x120c08, roughness: 0.4 });
-    lobbyGlow.emissiveNode = vec3(1.0, 0.68, 0.38).mul(smoothstep(0.15, 0.0, abs(uv().y.sub(0.35))).mul(0.9));
-    const entrance = new THREE.Mesh(new THREE.CylinderGeometry(R + 1.62, R + 1.62, LOBBY_H * 0.9, 72, 1, true), lobbyGlow);
-    entrance.position.y = LOBBY_H / 2;
     const crown = new THREE.Mesh(new THREE.CylinderGeometry(R - 1.2, R + 0.2, 1.2, 72), stone);
     crown.position.y = TOWER_TOP + 0.6;
     const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.32, 9, 12), new THREE.MeshStandardNodeMaterial({ color: 0x2a2d38, metalness: 0.9, roughness: 0.25 }));
@@ -214,8 +213,8 @@ export class Tower {
     beacon.position.y = TOWER_TOP + 1.2 + 9.2;
     this.sign = neonSign();
     const y = yBlock();
-    scene.add(lobby, entrance, crown, spire, beacon, this.sign, y);
-    this.shell = [lobby, entrance, crown, spire, beacon, this.sign, y];
+    scene.add(lobby, crown, spire, beacon, this.sign, y);
+    this.shell = [lobby, crown, spire, beacon, this.sign, y];
 
     // floors: one instanced draw for all thirty
     const geo = new THREE.CylinderGeometry(R, R, FLOOR_H * 0.94, 96, 1);

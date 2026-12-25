@@ -10,7 +10,8 @@ export interface Block { x: number; z: number; w: number; d: number; h: number; 
 
 /** The city's buildings, the same ones every time. None is higher than the eye of whoever stands just beyond it and looks at
  *  the tower's bottom floor: as high beside the tower as anywhere, they hid that floor from nearly half of all sides, and
- *  from one side in ten you were inside one. */
+ *  from one side in ten you were inside one. The nearest are lower than any floor: a hall, once you're in it, is wider than
+ *  the tower, and stands over them. */
 export function blocks(n = 640): Block[] {
   let seed = 11;
   const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
@@ -24,7 +25,7 @@ export function blocks(n = 640): Block[] {
     }
     const far = Math.hypot(x, z), w = 5 + rnd() * 6, d = 5 + rnd() * 6;
     const h = 5 + Math.pow(rnd(), 2.3) * (far < 90 ? 30 : 46) + (far > 160 ? rnd() * 20 : 0);
-    return { x, z, w, d, h: Math.min(h, Math.max(6.5, far * 0.55 - 20.5)), turn: rnd() < 0.85 ? 0 : rnd() * 0.5 };
+    return { x, z, w, d, h: Math.min(h, Math.max(4, far * 0.6 - 26.4)), turn: rnd() < 0.85 ? 0 : rnd() * 0.5 };
   });
 }
 

@@ -1,7 +1,7 @@
 // What stands between you and the tower.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { above, blocks, floorY, R, TOWER_TOP, type Block } from './city.ts';
+import { above, blocks, floorY, LOBBY_H, R, TOWER_TOP, type Block } from './city.ts';
 
 /** does the way from p to q go through this building */
 function through(b: Block, p: number[], q: number[]) {
@@ -24,6 +24,8 @@ test('whichever floor you look at, from whichever side and however far off, no b
     }
   }
   assert.deepEqual(hidden.slice(0, 5), [], `hidden from ${hidden.length} places`);
+  // (three thousand people's hall is 43 m from its middle to its glass: building.ts)
+  assert.deepEqual(city.filter((b) => Math.hypot(b.x, b.z) - Math.hypot(b.w, b.d) / 2 < 43 && b.h > LOBBY_H).map((b) => b.h), [], 'none of it inside a hall, on any floor');
   // (nothing in the way is easy with no city: it stands close round the tower, and high further off)
   assert.ok(city.filter((b) => Math.hypot(b.x, b.z) < 60).length > 25, 'buildings round the tower');
   assert.ok(city.filter((b) => b.h > 30).length > 50 && Math.max(...city.map((b) => b.h)) > TOWER_TOP * 0.6, 'high ones');
