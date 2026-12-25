@@ -234,6 +234,7 @@ test('no table\'s sign is written across the face of somebody standing in front 
   expect(seen.across).toEqual([]);
 });
 
+interface Box { x: number; y: number; w: number; h: number }
 test('a phone\'s map opens big: its names clear of each other and of the key, all on it; a way out that isn\'t out of the hall; and the title bar clear of a notch', async ({ page }) => {
   test.skip(!test.info().project.use.hasTouch, 'a phone\'s');
   // (an app on the home screen: the page runs up under the clock, and down under the bar you swipe)
@@ -242,14 +243,18 @@ test('a phone\'s map opens big: its names clear of each other and of the key, al
   await enter(page, 'onepassword', '&narrate&t=3h'); await named(page); await step(page, 5);
   await page.touchscreen.tap(...(await page.locator('#map').boundingBox().then((b) => [b!.x + b!.width / 2, b!.y + b!.height / 2] as const)));
   await step(page, 5);
-  const map = await call<{ open: boolean; names: { text: string; box: { x: number; y: number; w: number; h: number } }[]; key: { x: number; y: number; w: number; h: number }; size: number }>(page, 'mapNames');
-  expect(map.open).toBe(true); expect(map.names.length, 'names on it').toBeGreaterThan(4);
-  const apart = (a: typeof map.key, b: typeof map.key) => a.x >= b.x + b.w || b.x >= a.x + a.w || a.y >= b.y + b.h || b.y >= a.y + a.h, s = map.size / 2;
-  map.names.forEach((n, i) => {
-    expect(apart(n.box, map.key), `"${n.text}" and the key`).toBe(true);
-    for (const o of map.names.slice(i + 1)) expect(apart(n.box, o.box), `"${n.text}" and "${o.text}"`).toBe(true);
-    for (const x of [n.box.x, n.box.x + n.box.w]) for (const y of [n.box.y, n.box.y + n.box.h]) expect(Math.hypot(x - s, y - s), `"${n.text}" is on the map`).toBeLessThanOrEqual(s);
-  });
+  const apart = (a: Box, b: Box) => a.x >= b.x + b.w || b.x >= a.x + a.w || a.y >= b.y + b.h || b.y >= a.y + a.h;
+  // (it turns with you: whichever way you look)
+  for (let k = 0; k < 12; k++) {
+    await call(page, 'lookAt', 60 * Math.sin((k / 6) * Math.PI), 60 * Math.cos((k / 6) * Math.PI)); await step(page, 2);
+    const map = await call<{ open: boolean; names: { text: string; box: Box }[]; key: Box; size: number }>(page, 'mapNames'), s = map.size / 2, way = `turned ${k * 30} degrees: `;
+    expect(map.open).toBe(true); expect(map.names.length, `${way}names on it`).toBeGreaterThan(4);
+    map.names.forEach((n, i) => {
+      expect(apart(n.box, map.key), `${way}"${n.text}" and the key`).toBe(true);
+      for (const o of map.names.slice(i + 1)) expect(apart(n.box, o.box), `${way}"${n.text}" and "${o.text}"`).toBe(true);
+      for (const x of [n.box.x, n.box.x + n.box.w]) for (const y of [n.box.y, n.box.y + n.box.h]) expect(Math.hypot(x - s, y - s), `${way}"${n.text}" is on the map`).toBeLessThanOrEqual(s);
+    });
+  }
   await page.keyboard.press('Escape'); await step(page, 5);
   expect([(await call<{ open: boolean }>(page, 'mapNames')).open, await call<string>(page, 'mode')], 'the map is shut, and you\'re still here').toEqual([false, 'floor']);
   // seated: the title bar is below the clock and on the black, none of it over the picture

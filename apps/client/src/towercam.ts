@@ -90,9 +90,10 @@ export class TowerCam {
     return r;
   }
 
-  /** Take over from wherever the camera is now (back from a floor): settle on `rank` from the same angle. */
-  resume(rank: number) {
-    this.theta = Math.atan2(this.camera.position.x, this.camera.position.z);
+  /** Take over where `poseAt` left the camera (back from a floor). (Told the angle: asked of the camera as it is, a cut to
+   *  there hadn't moved it yet, and in the second picture you were round at the side of the hall you had been in.) */
+  resume(rank: number, theta: number) {
+    this.theta = theta;
     this.y = this.yTarget = floorY(rank);
     this.d = this.pinched ? this.dTarget : (this.dTarget = this.home());
     this.rank = rank;

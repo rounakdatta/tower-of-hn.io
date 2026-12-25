@@ -254,6 +254,8 @@ function moveCam(points: THREE.Vector3[], looks: THREE.Vector3[], dur: number, d
 }
 /** this room is a building (FLOOR_TIMELINE), and its walls have drawn back since we came in */
 let building = false, revealed = false;
+/** The hall's walls draw back from the tower's glass to where the floor needs them, once you're in (with less motion: they're there). */
+function reveal() { if (building && !revealed) { revealed = true; hallView.open(clock, reducedMotion ? 0 : 1.8); } }
 // the room's audience and stage: the hall's (CROWD_V2) or the building's, whichever this room is
 let audience = roomAudience, stage = roomStage;
 director.galleries = () => interior.galleryCount;
@@ -985,8 +987,7 @@ sync.onLink = (up) => { if (!sync.head) return; if (up) sayLive(sync.head); else
  *  hall is where its floor was when you came, and with that gone up or down meanwhile you came out through another's shut windows.
  *  (And every change draws their signs anew, 16 MB of them, in the middle of a conversation.) They go to their places once
  *  you're back outside. */
-function reorder(now = mode === 'tower' && doorSlot < 0) {
-  const h = sync.head;
+function reorder(now = mode === 'tower' && doorSlot < 0, h = sync.head) {
   if (!h || !now) return;
   tower.setOrder(h.tower, h.stories, h.act, clock, camDir2(), h.people, h.heat);
   // the focus is a story, not a height: when the front page reorders, it follows its story
@@ -1167,22 +1168,22 @@ async function enterFloor(sid: number, push = false, listen = false) {
   if (!sync.head) return;
   const nth = ++entering;
   // (a button that seems to do nothing is pressed again, or given up on)
-  const slow = setTimeout(() => ui.toast('Opening the floor…'), 700), floor = await sync.floor(sid), rank = sync.head.tower.indexOf(sid);
+  const slow = setTimeout(() => ui.toast('Opening the floor…'), 700), floor = await sync.floor(sid), h = sync.head, rank = h.tower.indexOf(sid);
   clearTimeout(slow);
   if (nth !== entering) return;                            // (another floor picked while this one was on its way, or you've left: that, then)
   if (!floor && rank >= 0) ui.toast('That floor isn’t answering. Try again', () => enterFloor(sid, push, listen));
   if (!floor || rank < 0) return;
-  if (mode === 'tower') { flyIn(sid, floor, rank, push); return; }
+  if (mode === 'tower') { flyIn(sid, floor, h, push); return; }
   // straight from another floor (nobody was on it): the screen dips, and you're outside this one's windows. (You flew there up or
   // down the inside of the tower: half a second of black, and then the street)
   const a = Math.atan2(camera.position.x, camera.position.z), y = floorY(rank) - FLOOR_H * 0.47, from = new THREE.Vector3(Math.sin(a) * (R + 22), y + 4, Math.cos(a) * (R + 22)), look = new THREE.Vector3(0, y + 1.1, 0);
   walk.disable(); walk.ghost(false); map.show(false); ui.clearLabels(); ui.hint('');
-  rig.cut(from, look, 0, clock + DARK, () => { camera.position.copy(from); cam.look.copy(look); flyIn(sid, floor, rank, push); tower.settle(); });
+  rig.cut(from, look, 0, clock + DARK, () => { camera.position.copy(from); cam.look.copy(look); flyIn(sid, floor, h, push); tower.settle(); });
 }
-/** From where the camera is, outside, in through the glass of this floor. */
-function flyIn(sid: number, floor: Floor, rank: number, push: boolean) {
-  const nth = entering;
-  reorder(true);                                           // (straight from another, or on the way out of it, it was still to come)
+/** From where the camera is, outside, in through the glass of this floor, where the front page `h` has it. */
+function flyIn(sid: number, floor: Floor, h: Head, push: boolean) {
+  const nth = entering, rank = h.tower.indexOf(sid);
+  reorder(true, h);                                        // (straight from another, or on the way out of it, it was still to come)
   if (linked && linked !== sid) deepT = null;              // (a link's moment is its own floor's)
   if (activeStory >= 0 && activeStory !== sid) sync.unwatch(activeStory);
   activeStory = sid; activeFloor = floor; focusSid = sid;
@@ -1275,7 +1276,9 @@ function flyIn(sid: number, floor: Floor, rank: number, push: boolean) {
       if (activeStory !== sid || mode !== 'floor') return;
       // (FLOOR_TIMELINE) a building: on up into the wide shot, the whole floor below as its walls draw back; the camera
       // then follows the narration down to whoever speaks first (a move of your own takes it back)
-      if (building) { overview(); follow = true; followSpot = null; }
+      // (with "reduce motion" on nobody comes through the glass, and the wide shot is further out than the tower's: it was the
+      // street you saw, till somebody near the middle had something to say)
+      if (building) { reveal(); overview(); follow = true; followSpot = null; }
       else walk.begin(stand, Math.atan2(-stand.x, -stand.z));     // facing into the room
       // (CROWD_V2) the honest count: everyone who commented, the people the hall holds
       ui.card(`Floor ${rank + 1} · ${floor.story.comments ? count(floor.story.comments, 'comment') : 'no comments yet'}${v2 && stage.people > 1 ? ` · ${count(stage.people, 'person', 'people')}` : ''}`, floor.story.title);
@@ -1576,7 +1579,8 @@ function leaveFloor() {
   const p = camera.position.clone(), dir = new THREE.Vector3(p.x - look0.x, 0, p.z - look0.z);
   if (dir.lengthSq() < 1e-4) dir.set(Math.sin(cam.theta), 0, Math.cos(cam.theta));
   const by = windows(Math.atan2(dir.x, dir.z))[0], at = (r: number, h: number) => new THREE.Vector3(Math.sin(by) * r, roomY + h, Math.cos(by) * r), { pos, look } = cam.poseAt(r, by);
-  const land = () => { if (mode === 'tower') { cam.resume(r); reorder(true); } };
+  // (with the tower's camera close to it, a big hall's walls were further out than you were: you were still in it)
+  const land = () => { if (mode === 'tower') { if (building) hallView.shut(); cam.resume(r, by); reorder(true); } };
   rig.pos.copy(p); rig.target.copy(look0); rig.matchLens(); rig.fovTarget = 45;
   const way = wayOut(p, at);
   if (way || rig.still) {
@@ -1998,8 +2002,7 @@ function frame(dt: number, draw = true) {
     uDry.value.set(wall, inside ? 1e4 : TOWER_TOP);      // (a hall is wider than the tower, and on the top floor higher than its roof)
     if (audience.u.levels.value !== (inside ? 99 : 0)) { audience.u.levels.value = inside ? 99 : 0; audience.resort(); }
     interior.hallShown(inside);
-    // (through the glass and in: the building's walls draw back to where the floor needs them)
-    if (building && inside && !revealed && mode === 'floor') { revealed = true; hallView.open(clock, reducedMotion ? 0 : 1.8); }
+    if (inside && mode === 'floor') reveal();              // (through the glass)
     hallView.eye = inside ? p.y - roomY : 0;
     if (inside) { tower.hidden = doorSlot; tower.inside = building || interior.galleryCount > 0; interior.presence(1); hallView.presence = 1; }
     else {

@@ -201,6 +201,35 @@ for (const still of [false, true]) test(`the front page moves on while you're in
   await expect(page.locator('#focus')).toContainText('1Password'); expect(Math.abs(after.eye - after.y), 'and you\'re in front of it').toBeLessThan(6);
 });
 
+test('from one floor straight to another, and the front page moves on just before, or as the screen dips: in through that floor\'s own windows', async ({ page }) => {
+  // (before: its windows were still on their way to where you were going. Meanwhile: you went to where it had been, and in through
+  // whichever story's windows were there by then. Here it's one floor, left for itself: the tower round it is what changes)
+  const BASE = '/fx/onepassword/live/', head = await (await page.request.get(BASE + 'head.json')).json(), mine: number = head.tower[0], others = [101, 102, 103, 104]; let news = 0;
+  const stories = { ...head.stories, ...Object.fromEntries(others.map((id) => [id, [`Story ${id}`, 5, 0, 'fixture', 'https://example.com/']])) };
+  await page.route((u) => u.pathname === `${BASE}head.json`, (r) => r.fulfill({ json: { ...head, stories, epoch: head.epoch + news, tower: news % 2 ? [101, 102, 103, mine, 104] : [mine, ...others] } }));
+  await fixed(page);
+  await enter(page, 'onepassword', '&narrate&t=2h');
+  const rank = () => page.evaluate((sid) => (window as unknown as { __tohn: T }).__tohn.towerDebug().slots.find((s: { sid: number }) => s.sid === sid).rank as number, mine);
+  for (const when of ['before', 'as it dips']) {
+    if (when === 'before') { news++; await expect.poll(rank, { message: 'the news gets in', timeout: 20_000 }).toBe(3); }
+    await page.evaluate((r) => (window as unknown as { __tohn: T }).__tohn.enter(r), await rank()); await step(page, 2);
+    expect((await call<{ drawn: boolean }>(page, 'picture')).drawn, `${when}: the screen is on its way to dark`).toBe(false);
+    if (when !== 'before') { news++; await expect.poll(rank, { message: 'the news gets in', timeout: 20_000 }).toBe(0); }
+    const way = await page.evaluate(async (sid) => {
+      const t = (window as unknown as { __tohn: T }).__tohn, here = (window as unknown as { __here: () => Promise<void> }).__here, off: number[] = []; let dark = true;
+      for (let n = 0; n < 60 * 6; n++) {
+        t.frame(1 / 60, false); if (n % 10 === 9) await here();
+        const d = t.towerDebug(), r = Math.hypot(d.cam[0], d.cam[2]); if (dark && t.picture().drawn) dark = false;
+        if (!dark && r > 7) off.push(Math.abs(d.slots.find((s: { sid: number }) => s.sid === sid).y - d.roomY - 1.128));
+      }
+      return { off: Math.max(...off), pictures: off.length, inside: t.towerDebug().hidden, slot: t.towerDebug().slots.find((s: { sid: number }) => s.sid === sid).i };
+    }, mine);
+    expect(way.pictures, `${when}: pictures of it from outside`).toBeGreaterThan(60);
+    expect(way.off, `${when}: metres its windows were from the room you went to`).toBeLessThan(0.02);
+    expect(way.inside, `${when}: and you're in`).toBe(way.slot);
+  }
+});
+
 test('out of small rooms, too, under a low ceiling or not: never through it, and through nobody', async ({ page }) => {
   await fixed(page);
   for (const [fx, low] of [['n5', true], ['n50', false]] as const) {
@@ -262,16 +291,22 @@ test('with as little motion as may be, you\'re in the room, and out of it, witho
   for (const fx of ['onepassword', 'n50-untimed']) {
     await page.goto(`/?record&manual&webgl&data=/fx/${fx}/live/&play=${PLAY}`);
     await page.waitForFunction(() => (window as unknown as W).__ready === true); await step(page, 60);
-    for (const way of ['in', 'out']) {
-      if (way === 'in') { await call(page, 'enter', 0); await until(page, 'in', (t) => t.mode() === 'floor', null, 20, 1e-9); } else await call(page, 'leave');
+    // (and again from as close to the tower as you can go: nearer than that hall's walls are)
+    for (const way of fx === 'onepassword' ? ['in', 'out', 'in, from close by', 'out, close by'] : ['in', 'out']) {
+      const near = way.includes('close'); if (way === 'in, from close by') await page.evaluate(() => { const t = (window as unknown as { __tohn: T }).__tohn; t.orbit(1, 20, 0, t.scene().cam[1]); });
+      if (way.startsWith('in')) { await call(page, 'enter', 0); await until(page, 'in', (t) => t.mode() === 'floor', null, 20, 1e-9); }
+      // (looking along the glass: what's at your back, the way out, isn't where you stand)
+      else { await page.evaluate(() => { const t = (window as unknown as { __tohn: T }).__tohn, [x, , z] = t.scene().cam; t.lookAt(x + z * 9, z - x * 9); t.frame(1 / 30, false); }); await call(page, 'leave'); }
       const f = await flown(120), what = `${fx}, ${way}: `;
       expect(f.cut, `${what}cuts`).toBeGreaterThan(0); expect(f.cut, `${what}cuts`).toBeLessThan(3);
       expect(f.far, `${what}metres in a frame, but for that`).toBeLessThan(0.1);
       expect(f.dark, `${what}frames of dark`).toBeGreaterThan(7); expect(f.dark, `${what}frames of dark`).toBeLessThan(25);
       expect(f.last, `${what}left in the dark`).toBe(false);
       await expect.poll(() => page.evaluate(() => +getComputedStyle(document.getElementById('fade')!).opacity), { message: `${what}the screen comes up` }).toBe(0);
-      if (way === 'in') expect(f.out).toBeLessThan((await floor(page)).on ? 21 : GLASS);
-      else { expect(f.out).toBeGreaterThan(40); expect(f.still, 'metres the camera has gone in the last second, at the tower').toBeLessThan(1e-6); }
+      const door = await page.evaluate(() => { const { doorSlot, hidden } = (window as unknown as { __tohn: T }).__tohn.towerDebug(); return { doorSlot, hidden }; }), { on, R, clip } = await floor(page);
+      // (nobody is talking yet: it's the wide shot, from further out than the tower's own glass)
+      if (way.startsWith('in')) { expect(f.out).toBeLessThan(on ? 21 : GLASS); expect(door.hidden, `${what}in it`).toBeGreaterThanOrEqual(0); if (on) { expect(f.out).toBeGreaterThan(GLASS); expect(clip, `${what}its walls where they belong`).toBeGreaterThan(R); } }
+      else { expect(f.out).toBeGreaterThan(near ? 18 : 40); expect({ ...door, on }, `${what}the room has gone, and the tower is there`).toEqual({ doorSlot: -1, hidden: -1, on: false }); expect(f.still, 'metres the camera has gone in the last second, at the tower').toBeLessThan(1e-6); }
     }
   }
 });
