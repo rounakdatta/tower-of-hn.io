@@ -764,6 +764,7 @@ room.spawn = (name, at, facing) => {
 };
 
 const cam = new TowerCam(camera, renderer.domElement);
+cam.still = reducedMotion;
 const walk = new WalkCam(camera, renderer.domElement, scene);
 walk.lens = (f) => rig.lens(f);
 // what's in the way, refreshed in place (asked for every step: no new objects each frame)
@@ -960,6 +961,14 @@ const after = (secs: number, fn: () => void) => timers.push({ at: clock + secs, 
 
 const camDir2 = () => new THREE.Vector2(camera.position.x, camera.position.z).normalize();
 
+/** the line under the name: it's live, and how busy. How many comments that is */
+function sayLive(h: Head) {
+  const act = Object.values(h.act).reduce((a, b) => a + b, 0);
+  ui.live(`${innerWidth < 380 ? '' : 'live · '}${count(act, 'new comment')} in 15 min`);   // a small phone: the green dot says live
+  return act;
+}
+// (it went on saying live, with nobody at the other end)
+sync.onLink = (up) => { if (!sync.head) return; if (up) sayLive(sync.head); else ui.live('Reconnecting…', false); };
 sync.onHead = (h: Head, prev) => {
   syncReplies();
   tower.setOrder(h.tower, h.stories, h.act, clock, camDir2(), h.people, h.heat);
@@ -969,8 +978,7 @@ sync.onHead = (h: Head, prev) => {
   if (r >= 0 && r !== cam.rank) { cam.rank = r; cam.yTarget = floorY(r); }
   else if (r < 0 && cam.rank >= 0 && h.tower[cam.rank] !== undefined) focusSid = h.tower[cam.rank];
   if (cam.enabled) showFocus();
-  const act = Object.values(h.act).reduce((a, b) => a + b, 0);
-  ui.live(`${innerWidth < 380 ? '' : 'live · '}${count(act, 'new comment')} in 15 min`);   // a small phone: the green dot says live
+  const act = sayLive(h);
   const talking = h.tower.reduce((n, id) => n + (h.stories[id]?.[2] ?? 0), 0);
   const st = document.getElementById('stats');
   if (st) st.textContent = `${h.tower.length} floors · ${count(talking, 'comment')} · ${act} landed in the last 15 minutes`;
@@ -1124,7 +1132,7 @@ let doorSlot = -1;
 /** they picked a table themselves (hands-free and deep links otherwise sit at the best one) */
 let chose = false;
 let walkHint = !localStorage.getItem('tohn-walk');
-/** the floors asked for so far; and the one a link asked for */
+/** the floors asked for so far (one more, and whichever is still on its way isn't wanted); and the one a link asked for */
 let entering = 0;
 const linked = Number(params.get('story') ?? 0);
 /**
@@ -1137,8 +1145,12 @@ async function enterFloor(sid: number, push = false, listen = false) {
   hush();
   if (!sync.head) return;
   const rank = sync.head.tower.indexOf(sid), nth = ++entering;
-  const floor = await sync.floor(sid);
-  if (!floor || rank < 0 || nth !== entering) return;      // (another floor picked while this one was on its way: that one)
+  // (a button that seems to do nothing is pressed again, or given up on)
+  const slow = setTimeout(() => ui.toast('Opening the floor…'), 700), floor = await sync.floor(sid).catch(() => null);
+  clearTimeout(slow);
+  if (nth !== entering) return;                            // (another floor picked while this one was on its way, or you've left: that, then)
+  if (!floor && rank >= 0) ui.toast('That floor isn’t answering. Try again', () => enterFloor(sid, push, listen));
+  if (!floor || rank < 0) return;
   if (linked && linked !== sid) deepT = null;              // (a link's moment is its own floor's)
   if (activeStory >= 0 && activeStory !== sid) sync.unwatch(activeStory);
   activeStory = sid; activeFloor = floor; focusSid = sid;
@@ -1503,6 +1515,7 @@ function throughSomebody(points: THREE.Vector3[]) {
  *  behind you before the room goes (frame() clears it once you're well out). If there's no way out like that, the screen dips
  *  and you're outside. */
 function leaveFloor() {
+  entering++;
   hideLine();
   // (a drag in hand ends with the line, and there's no floor to go back to: it used to start the narration again, over the tower)
   if (building) { floorVoice.stop(); hearEveryone(); hideFloorLine(); floorBefore = null; follow = false; overhead = false; }
@@ -1930,9 +1943,8 @@ function frame(dt: number, draw = true) {
   const ev = 1.08 * (mode === 'table' ? director.exposure : 1);
   renderer.toneMappingExposure += (ev - renderer.toneMappingExposure) * Math.min(1, dt * 8);
   if (recording) audio.vclock = clock;
-  tower.update(clock, dt);
   sync.relaxed = mode === 'tower'; sync.listening = mode === 'table' || (mode === 'floor' && floorPlaying());
-  if (mode === 'tower' && (cam.enabled || !entered)) { cam.update(dt); tower.faceYaw = cam.theta; }
+  if (mode === 'tower' && (cam.enabled || !entered)) cam.update(dt);
   else if (mode === 'floor' && walk.enabled) walk.update(dt);
   else rig.update(clock, dt);
   rig.tally();
@@ -1967,6 +1979,8 @@ function frame(dt: number, draw = true) {
       }
     }
   }
+  // (once it's known where you are: drawn as of the frame before, there was no tower in the first picture from outside it)
+  tower.update(clock, dt, camera.position);
   // on foot beside a table: offer to sit down there
   if (mode === 'floor' && walk.enabled) {
     const here = nearTable();
@@ -2191,7 +2205,9 @@ if (recording) {
     /** a reply to you landing at the k-th table: brought to your ears wherever you stand */
     spotlight: (k: number) => { const sp = spots.filter((x) => !x.bar)[k]; const u = sp?.table.turns.find((x) => !x.v) ?? sp?.table.turns[0]; if (sp && u) mixer.spotlight(sp, u.id); },
     where: () => ({ x: +walk.pos.x.toFixed(2), z: +walk.pos.z.toFixed(2), yaw: +walk.yaw.toFixed(2), walking: walk.walking, locked: walk.locked, aim: document.getElementById('aim')?.textContent ?? '' }),
+    // (`floors`: how many of them are drawn; `faces`: which way its titles do)
     towerDebug: () => ({ roomY, doorSlot, hidden: tower.hidden, cam: camera.position.toArray().map((v) => +v.toFixed(2)),
+      floors: tower.slots.filter((_, i) => tower.bands.instanceMatrix.array[i * 16 + 5] > 0).length, faces: (tower as unknown as { faceYaw: number }).faceYaw,
       slots: tower.slots.map((sl, i) => ({ i, sid: sl.sid, rank: sync.head?.tower.indexOf(sl.sid ?? -1), y: +sl.y.toFixed(2), label: (tower as unknown as { drawn: string[] }).drawn[i] })).filter((x) => x.rank !== undefined && x.rank >= 0 && x.rank < 5) }),
     standUp: () => standUp(),
     sit: (k?: number) => sit(k === undefined ? bestSpot() : spots[k]),

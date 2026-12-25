@@ -206,8 +206,8 @@ export class Tower {
     this.u.glow.value = light[slot * 2]; this.u.crowd.value = light[slot * 2 + 1];
     this.u.sel.value = st[slot * 3]; this.u.pulse.value = st[slot * 3 + 1]; this.u.heat.value = st[slot * 3 + 2]; this.u.seed.value = slot;
   }
-  /** which way the title signs face (the camera's bearing): a copy of each title is always square to the viewer */
-  faceYaw = 0.64;
+  /** which way the title signs face: a copy of each title is always square to whoever is looking at the tower */
+  private faceYaw = 0.64;
   private sign!: THREE.Group;
   private qFace = new THREE.Quaternion();
   private yAxis = new THREE.Vector3(0, 1, 0);
@@ -372,7 +372,11 @@ export class Tower {
     this.aState.needsUpdate = true;
   }
 
-  update(now: number, dt: number) {
+  /** `eye`: where it's seen from */
+  update(now: number, dt: number, eye: THREE.Vector3) {
+    // (in it, you see none of them. They turned only while the tower's own camera had the picture: ride out on another side
+    // than you came in by, and the name on the roof, and every title, spun round in one frame as you landed)
+    if (this.hidden < 0) this.faceYaw = Math.atan2(eye.x, eye.z);
     for (const o of this.shell) o.visible = !this.inside;
     this.searchlights.visible = !this.inside;
     const v = new THREE.Vector3(), s3 = new THREE.Vector3();

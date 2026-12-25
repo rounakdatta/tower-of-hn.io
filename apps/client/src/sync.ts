@@ -42,6 +42,8 @@ export class LiveSync {
   private watchers = new Map<number, (f: Floor) => void>();
   onHead: (h: Head, prev: Head | null) => void = () => {};
   onDelta: (d: Delta) => void = () => {};
+  /** it has stopped answering, or it's back */
+  onLink: (up: boolean) => void = () => {};
   /** on the tower, not in a room: polling can be half as often */
   relaxed = false;
   /** seated at a table: its conversation plays on with the screen off, so it keeps the quick pace */
@@ -70,13 +72,23 @@ export class LiveSync {
   }
 
   private polling = false;
+  /** since when it hasn't answered (ms, the page's clock; 0: it did, last time), and whether that's been said */
+  private silent = 0;
+  private down = false;
   private async poll() {
     if (this.polling) return;                              // a slow network: never two polls racing over one head
     this.polling = true;
-    try { await this.step(); } finally { this.polling = false; }
+    try {
+      await this.step();
+      this.silent = 0; if (this.down) this.onLink(!(this.down = false));
+    } catch (e) {
+      // (not at the first miss: a train goes under a bridge, and the server is gone for a moment at every release)
+      this.silent ||= performance.now(); if (!this.down && performance.now() - this.silent > 7000) this.onLink(!(this.down = true));
+      throw e;
+    } finally { this.polling = false; }
   }
   private async step() {
-    const h: Head = await (await fetch(this.base + 'head.json', { cache: 'no-cache' })).json();
+    const h: Head = await (await fetch(this.base + 'head.json', { cache: 'no-cache', signal: AbortSignal.timeout?.(12_000) })).json();
     const prev = this.head;
     if (prev && h.epoch === prev.epoch) return;
     // what changed, in order. A floor is ~17 KB even compressed and revises every few seconds while its comments

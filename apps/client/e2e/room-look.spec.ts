@@ -273,9 +273,10 @@ test('a floor nobody has commented on yet says so, and has a way on: the next fl
   const BASE = '/fx/onepassword/live/', EMPTY = 4242, get = async (p: string) => (await page.request.get(BASE + p)).json();
   const head = await get('head.json'), full: number = head.tower[0], there = await get(`f/${full}/${head.floors[full]}.json`);
   const one = (there.tables as { turns: { id: number; by: string; v?: unknown; replyTo?: number }[] }[]).flatMap((t) => t.turns).find((u) => u.v)!, first = { ...one, depth: 0, at: 60, replyTo: undefined };
-  let came = false;
-  await page.route((u) => u.pathname.startsWith(BASE) && /head\.json$|\/f\/4242\/|\/e\//.test(u.pathname), (r) => {
+  let came = false, held: (() => void) | null = null;
+  await page.route((u) => u.pathname.startsWith(BASE) && /head\.json$|\/f\/|\/e\//.test(u.pathname), async (r) => {
     const at = new URL(r.request().url()).pathname, n = came ? 1 : 0, rev = 1 + n;
+    if (at.includes(`/f/${full}/`)) { if (!held) await new Promise<void>((go) => { held = go; }); return r.continue(); }
     if (at.endsWith('head.json')) return r.fulfill({ json: { ...head, epoch: rev, tower: [EMPTY, full], floors: { ...head.floors, [EMPTY]: rev }, stories: { ...head.stories, [EMPTY]: ['Only just gone up', 1, n, 'fixture', 'https://example.com/'] }, people: { [full]: 356, [EMPTY]: n } } });
     if (at.includes('/e/')) return r.fulfill({ status: 404, body: '' });
     return r.fulfill({ json: { rev, epoch: rev, story: { ...there.story, id: EMPTY, title: 'Only just gone up', score: 1, comments: n }, tables: came ? [{ root: first.id, seated: [first.by], standing: [], turns: [first] }] : [] } });
@@ -289,6 +290,9 @@ test('a floor nobody has commented on yet says so, and has a way on: the next fl
     await call(page, 'enter', 0); await mode('floor'); await step(page, 30); await page.waitForTimeout(500); await expect(on, 'on the way in there\'s nothing to press yet').toBeHidden();
     await step(page, 150); await expect(page.locator('#hint')).toHaveText('Nobody has commented here yet'); await expect(on).toHaveText('On to floor 2 · 356 people');
   };
+  // (gone back out while that one is still on its way, out you stay: it used to take you in all the same)
+  await arrive(); await on.click(); await expect(page.locator('#toast')).toHaveText('Opening the floor…'); expect(held, 'it\'s on its way').toBeTruthy();
+  await call(page, 'leave'); held!(); await page.waitForTimeout(300); await step(page, 200); expect(await call(page, 'mode')).toBe('tower');
   await arrive();
   await on.click(); await expect(title, 'on to the next').toContainText(there.story.title); await step(page, 200); await expect(on).not.toContainText('On to floor');
   await call(page, 'leave'); await mode('tower'); await step(page, 60);
@@ -296,6 +300,31 @@ test('a floor nobody has commented on yet says so, and has a way on: the next fl
   await expect.poll(async () => { await step(page, 2); return on.textContent(); }, { timeout: 15_000 }).toBe(`${first.by} just commented: listen in`);
   await expect(page.locator('#hint')).toHaveText('');
   await on.click(); await until(page, 'the first to comment, heard', (t, by) => t.floorSpeaking()?.by === by, first.by);
+});
+
+test('a floor that\'s slow to come says it\'s on its way, and one that doesn\'t come says that, and can be asked for again; and "live" is said only while somebody answers', async ({ page }) => {
+  // (pressed with no signal, Listen in did nothing at all, and the page went on saying it was live)
+  const wrong: string[] = []; page.on('pageerror', (e) => wrong.push(e.message));
+  let gone = false, held: (() => void)[] | null = null;
+  await page.route((u) => /\/live\/(head\.json$|e\/|f\/)/.test(u.pathname), async (r) => {
+    if (held && r.request().url().includes('/f/')) await new Promise<void>((go) => held!.push(go));
+    return gone ? r.abort() : r.continue();
+  });
+  await page.goto(`/?record&manual&webgl&data=/fx/onepassword/live/&play=${PLAY}`);
+  await page.waitForFunction(() => (window as unknown as W).__ready === true); await step(page, 60);
+  const note = page.locator('#toast'), live = page.locator('#live'), at = () => call<string>(page, 'mode'), listen = page.getByRole('button', { name: /^Listen in on floor 1/ });
+  await expect(live).toContainText('in 15 min');
+  // nobody there: it says so, and asks again when it's pressed
+  gone = true; await listen.click();
+  await expect(note).toHaveText(/^That floor isn’t answering\. Try again/); expect(await at()).toBe('tower');
+  await expect(live, 'some seconds of nobody answering').toHaveText('Reconnecting…', { timeout: 30_000 });
+  expect(await live.evaluate((e) => getComputedStyle(e, '::before').animationName), 'the green light has stopped').toBe('none');
+  gone = false; await expect(live, 'and somebody does').toContainText('in 15 min', { timeout: 15_000 });
+  // on its way, and wanted
+  held = []; await listen.click(); await expect(note).toHaveText('Opening the floor…'); expect(await at()).toBe('tower');
+  held.forEach((go) => go()); held = null; await until(page, 'in', (t) => t.mode() === 'floor');
+  await step(page, 200); await call(page, 'leave'); await step(page, 200);
+  expect(wrong).toEqual([]);
 });
 
 test('the keyboard finds everything on the screen that can be pressed, and nothing that isn\'t there', async ({ page }) => {

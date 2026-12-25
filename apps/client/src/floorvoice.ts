@@ -96,9 +96,7 @@ export class FloorVoice {
     this.playing = c.comments.length > 0;
   }
 
-  /** the people at fronts the narration brought (crowd indices) */
-  speakers() { return this.fronts.keys(); }
-  /** ...and whoever was at the table you've just got up from: at their ease, there a little longer, and then back too. (What
+  /** Whoever was at the table you've just got up from: at their ease, there a little longer, and then back too. (What
    *  they had still to say there is off: they're free to be called to another) */
   linger(who: number[]) { for (const i of who) { relax(this.crowd.target(i)!); this.room.forget(i); this.fronts.set(i, this.audio.now()); } }
   /** Everybody acting, but `stay`, is one of the audience again: at their ease first, as it is. (Swapped for their place

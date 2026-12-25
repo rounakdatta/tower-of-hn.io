@@ -1,7 +1,8 @@
 // The tower view's camera, and the hands on it. The tower is something you hold: drag it up or down and it
-// moves with your finger, then settles on a floor; drag sideways to walk round it; pinch (or ctrl+wheel, a
-// trackpad's pinch) to step closer or back. A tap on a floor brings it to you; a tap on the floor you're facing
-// takes you in (main.ts decides). A wheel steps one floor at a time. Left alone, it slowly walks round.
+// moves with your finger, then settles on a floor; drag sideways to walk round it (let go of as it turns, it goes on
+// round a little); pinch (or ctrl+wheel, a trackpad's pinch) to step closer or back. A tap on a floor brings it to
+// you; a tap on the floor you're facing takes you in (main.ts decides). A wheel steps one floor at a time. Left alone,
+// it slowly walks round.
 //
 // There is deliberately no double-tap: it would hold every tap for 300 ms to see if a second one follows.
 import * as THREE from 'three/webgpu';
@@ -10,7 +11,7 @@ import { floorY, FLOORS, FLOOR_H, LOBBY_H, TOWER_TOP } from './world.ts';
 /** the floor (rank) whose centre is nearest height y */
 const rankAt = (y: number, n: number) => Math.max(0, Math.min(n - 1, Math.round(FLOORS - 1 - (y - LOBBY_H - FLOOR_H / 2) / FLOOR_H)));
 
-interface Gesture { kind: 'pending' | 'v' | 'h' | 'pinch'; x0: number; y0: number; t0: number; yAt0: number; th0: number; d0: number; span0: number; trail: { t: number; y: number }[] }
+interface Gesture { kind: 'pending' | 'v' | 'h' | 'pinch'; x0: number; y0: number; t0: number; yAt0: number; th0: number; d0: number; span0: number; trail: { t: number; at: number }[] }
 
 export class TowerCam {
   static FOV = 45;
@@ -30,6 +31,9 @@ export class TowerCam {
   shift = 0;
   private dRate = 1.3;                 // slow for the opening approach, brisk after
   private pinched = false;             // once someone sets their own distance, keep it
+  private spin = 0;                    // how fast we're walking round it (rad/s): let go of, or left alone
+  /** as little motion as may be: it doesn't walk round by itself, and it's there without the ride in */
+  still = false;
   private lastInput = -1e9;
   private ptrs = new Map<number, { x: number; y: number }>();
   private g: Gesture | null = null;
@@ -64,6 +68,7 @@ export class TowerCam {
     this.dTarget = this.pinched ? this.dTarget : this.home();
     this.rank = -1;
     this.focus(rank);
+    if (this.still) { this.d = this.dTarget; this.y = this.yTarget; }
   }
 
   /** Where the camera stands and looks for floor `rank` at the current angle: the ride back out lands here. */
@@ -90,6 +95,7 @@ export class TowerCam {
     this.y = this.yTarget = floorY(rank);
     this.d = this.pinched ? this.dTarget : (this.dTarget = this.home());
     this.rank = rank;
+    this.spin = 0;
     this.enabled = true;
   }
 
@@ -97,7 +103,10 @@ export class TowerCam {
     if (!this.g || this.g.kind !== 'v') this.y += (this.yTarget - this.y) * (1 - Math.exp(-dt * 5.5));
     this.d += (this.dTarget - this.d) * (1 - Math.exp(-dt * this.dRate));
     if (Math.abs(this.dTarget - this.d) < 0.5) this.dRate = 3.5;
-    if (!this.g && performance.now() / 1000 - this.lastInput > 6) this.theta += dt * 0.045;
+    // (it gathers way: at its full pace from one frame to the next, the city lurched as you landed)
+    const stroll = !this.still && performance.now() / 1000 - this.lastInput > 6 ? 0.045 : 0;
+    this.spin = this.g ? 0 : this.spin + (stroll - this.spin) * (1 - Math.exp(-dt * (Math.abs(this.spin) > 0.06 ? 3 : 0.8)));
+    this.theta += this.spin * dt;
     // the tower's own lens (a floor's shots widen it for tall screens): ease back, never pop
     if (Math.abs(this.camera.fov - TowerCam.FOV) > 0.01) {
       this.camera.fov += (TowerCam.FOV - this.camera.fov) * (1 - Math.exp(-dt * 4));
@@ -159,11 +168,10 @@ export class TowerCam {
       g.x0 = e.clientX; g.y0 = e.clientY;
       return;
     }
-    if (g.kind === 'h') { this.theta = g.th0 - (e.clientX - g.x0) / innerWidth * Math.PI; return; }
+    const went = (at: number) => { g.trail.push({ t: e.timeStamp, at }); if (g.trail.length > 8) g.trail.shift(); };
+    if (g.kind === 'h') { went(this.theta = g.th0 - (e.clientX - g.x0) / innerWidth * Math.PI); return; }
     // vertical: what's under the finger stays under the finger
-    this.y = this.soft(g.yAt0 + (e.clientY - g.y0) * this.metresPerPx());
-    g.trail.push({ t: performance.now(), y: this.y });
-    if (g.trail.length > 8) g.trail.shift();
+    went(this.y = this.soft(g.yAt0 + (e.clientY - g.y0) * this.metresPerPx()));
     const r = rankAt(this.y, this.floors);
     if (r !== this.rank) { this.rank = r; this.onFocus(r); }
   }
@@ -178,10 +186,12 @@ export class TowerCam {
       if (performance.now() - g.t0 < 450) this.onTap(e.clientX, e.clientY);
       return;
     }
+    // a fling carries on a little; a finger that had stopped before it was lifted isn't one
+    const t = g.trail, last = t[t.length - 1], first = t.find((p) => last.t - p.t < 120);
+    const v = first && last.t > first.t && e.timeStamp - last.t < 80 ? (last.at - first.at) / ((last.t - first.t) / 1000) : 0;
+    if (g.kind === 'h') this.spin = Math.max(-2.5, Math.min(2.5, v));
     if (g.kind === 'v') {
-      // a fling carries on a little, then lands on the nearest floor
-      const t = g.trail, last = t[t.length - 1], first = t.find((p) => last.t - p.t < 120) ?? t[0];
-      const v = last && first && last.t > first.t ? (last.y - first.y) / ((last.t - first.t) / 1000) : 0;
+      // (...and lands on the nearest floor)
       const r = rankAt(this.y + Math.max(-12, Math.min(12, v * 0.22)), this.floors);
       this.rank = -1;
       this.focus(r);

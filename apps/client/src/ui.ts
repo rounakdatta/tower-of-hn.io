@@ -43,7 +43,7 @@ export class UI {
     this.standing();
   }
 
-  live(text: string) { $('live').textContent = text; }
+  live(text: string, up = true) { $('live').textContent = text; $('live').classList.toggle('off', !up); }
   /** The floor's name, big, over the hall as you land. While it's up (the card's animation, index.html) no sign and no
    *  caption goes under it: the first words said used to be written straight through it. */
   card(kicker: string, title: string) {

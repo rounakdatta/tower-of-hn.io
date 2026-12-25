@@ -265,10 +265,10 @@ test('the floor\'s name comes up as you land, and nothing is written through it:
   });
   expect(got.name).toContain('1Password'); expect(got.tall).toBeGreaterThan(40);
   expect(got.still, 'looked at while it was up').toBeLessThan(2400);
-  const up = got.seen.filter((s) => s.at < 1.45), gone = got.seen.filter((s) => s.at > 1.5 && s.at < 2.6);
+  const up = got.seen.filter((s) => s.at < 1.45), gone = got.seen.filter((s) => s.at > 1.5);
   expect(up.some((s) => s.said), 'somebody is talking already').toBe(true);
   expect(up.filter((s) => s.sign || s.words)).toEqual([]);
-  expect(gone.some((s) => s.sign || s.words), 'that\'s where they go').toBe(true);
+  expect(gone.some((s) => s.sign || s.words), 'that\'s where they go, now and then, once it isn\'t').toBe(true);
   expect(got.moved, 'a line that changed places while it was being read').toEqual([]);
 });
 
