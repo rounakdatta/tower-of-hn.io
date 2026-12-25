@@ -111,6 +111,31 @@ test('out of small rooms, too, under a low ceiling or not: never through it, and
   }
 });
 
+test('with somebody right behind you, the way out isn\'t through them', async ({ page }) => {
+  test.skip(!!test.info().project.use.hasTouch, 'the same way out on a phone; the mouse does the turning round');
+  await fixed(page);
+  await enter(page, 'n200', '&t=3h');
+  // (somebody on their feet, at the table in the middle: up to them, and round, with the mouse, till they're right behind)
+  const them = await page.evaluate(() => {
+    const t = (window as unknown as { __tohn: T }).__tohn, p = t.everybody().find((p: { name: string; see: number; x: number; z: number }) => p.see > 0.9 && t.floorPlace(p.name)?.seated === false && Math.hypot(p.x, p.z) < 5.5);
+    const k = t.tables().map((q: { x: number; z: number }, k: number) => ({ k, d: Math.hypot(q.x - p.x, q.z - p.z) })).sort((a: { d: number }, b: { d: number }) => a.d - b.d)[0].k, r = Math.hypot(p.x, p.z);
+    t.goTo(k); for (let n = 0; n < 160; n++) t.frame(1 / 30, false);
+    t.walkTo(p.x * (1 - 0.66 / r), p.z * (1 - 0.66 / r)); for (let n = 0; n < 420 && (n < 10 || t.where().walking); n++) t.frame(1 / 30, false);
+    return { name: p.name as string, x: p.x as number, z: p.z as number };
+  });
+  const me = () => page.evaluate(({ x, z }) => { const t = (window as unknown as { __tohn: T }).__tohn, w = t.where(), d = t.floorView().dir, by = Math.atan2(w.x - x, w.z - z) - Math.atan2(d[0], d[2]); return { away: Math.hypot(w.x - x, w.z - z), by: Math.atan2(Math.sin(by), Math.cos(by)) }; }, them);
+  let is = await me(), perPx = 0.004, x = 0;
+  for (let n = 0; n < 12 && Math.abs(is.by) > 0.05; n++) {
+    const was = is.by; x = Math.max(-500, Math.min(500, was / perPx));
+    await page.mouse.move(640, 300); await page.mouse.down(); await page.mouse.move(640 + x / 2, 300); await page.mouse.move(640 + x, 300); await step(page, 6); await page.mouse.up();
+    is = await me(); if (Math.abs(was - is.by) > 0.02) perPx = Math.abs((was - is.by) / x) * Math.sign((was - is.by) * x);
+  }
+  expect(is.away, `metres from ${them.name}`).toBeLessThan(0.8); expect(Math.abs(is.by), 'radians from dead behind').toBeLessThan(0.06);
+  const g = await leave(page);
+  expect(g.close, `metres from the lens to the nearest head, ${them.name}'s for one`).toBeGreaterThan(0.4);
+  expect(g.cuts, 'and out, by way of the dark').toBe(1); expect(g.out).toBeGreaterThan(40);
+});
+
 test('with as little motion as may be, you\'re in the room, and out of it, without being flown there: the screen dips, and comes up again', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   const flown = (frames: number) => page.evaluate((frames) => {
@@ -170,7 +195,9 @@ test('the tower in your hand: let go of as it turns, it goes on round a little, 
   await page.goto(`/?record&manual&webgl&data=/fx/n5/live/&play=${PLAY}`);
   await page.waitForFunction(() => (window as unknown as W).__ready === true); await step(page, 90);
   const cdp = await page.context().newCDPSession(page), touch = !!test.info().project.use.hasTouch, { width, height } = page.viewportSize()!;
-  // (the browser's own input, each event at a time of its own: how fast a hand was going doesn't hang on how fast the test is)
+  // (the browser's own input, each event at a time of its own: how fast a hand was going doesn't hang on how fast the test is.
+  // A little while ago, and since the page was there: anything before that is time nought to it, all of it at once)
+  await page.waitForFunction(() => performance.now() > 3000);
   let now = Date.now() / 1000 - 2, x = 0, y = 0;
   const says = (what: 'down' | 'move' | 'up', later: number) => (now += later, touch
     ? cdp.send('Input.dispatchTouchEvent', { type: ({ down: 'touchStart', move: 'touchMove', up: 'touchEnd' } as const)[what], touchPoints: what === 'up' ? [] : [{ x, y, id: 1 }], timestamp: now })

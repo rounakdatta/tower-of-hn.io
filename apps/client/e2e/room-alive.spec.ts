@@ -1509,11 +1509,12 @@ test('somebody who takes the place in front of the lens doesn\'t hide whoever is
     }
     // the same with the end of the line in sight: the next cut is that other angle
     for (let k = 0; k < 3 && await close(0.6, 0.9); k++) { const left = t.saying().left, back = inTheWay(); soon.push({ put: clear(), cuts: await cutsIn(Math.floor(left * 30) - 1) }); back(); await step(30); }
-    // everybody else close round them: no angle is clear
+    // everybody else right round their head: no angle is clear, from however high up
     for (let k = 0; k < 4 && await close(); k++) {
       const me = speaker(), them = head(me), others = crowd.people.filter((p: { hidden: boolean }, i: number) => !p.hidden && i !== me), was = others.map((p: any) => p.pose.pos.clone());
-      others.forEach((p: any, k: number) => { const a = (k / others.length) * Math.PI * 2, h = head(crowd.people.indexOf(p)), q = p.pose.pos; q.set(q.x + them[0] + Math.sin(a) * 0.55 - h[0], q.y + them[1] - h[1], q.z + them[2] + Math.cos(a) * 0.55 - h[2]); });
-      round.push(await cutsIn(150));
+      others.forEach((p: any, k: number) => { const a = (k / others.length) * Math.PI * 2, h = head(crowd.people.indexOf(p)), q = p.pose.pos; q.set(q.x + them[0] + Math.sin(a) * 0.28 - h[0], q.y + them[1] - h[1], q.z + them[2] + Math.cos(a) * 0.28 - h[2]); });
+      // (each time it set the camera down, to the same place again or not)
+      const was0 = t.floorView().cuts as number; await cutsIn(150); round.push((t.floorView().cuts as number) - was0);
       others.forEach((p: any, k: number) => p.pose.pos.copy(was[k])); await step(60);
     }
     return { out, round, soon };

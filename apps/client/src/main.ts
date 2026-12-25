@@ -1381,12 +1381,10 @@ function sit(s: TableSpot | undefined, push = false) {
   if (building) floorJumpAt = clock;                    // (the room may jump to your table's moment: nobody took the lift)
   if (building && !s.bar && floorMode.clock) {
     const c = floorMode.clock, tb = c.tables[s.index], byId = new Map(s.table.turns.map((u) => [u.id, u]));
-    // (whoever is at your table already stays: in their chair, or having come over to say something. Sent back as you sat
-    // down beside them, they were gone from in front of you, and there again, walking over. The rest go back to theirs)
-    const stay = crowd.shown().filter((i) => room.bound(i) === s);
     s.table = { ...s.table, turns: Array.from(tb.said, (i) => byId.get(c.comments[i].id)!).filter(Boolean) };
     let i = seatFrom(tb, floorMode.t);
-    floorVoice.stop(stay); hearEveryone(); floorBefore = null; follow = false; overhead = false;
+    // (whoever is at your table already, or on their way there, stays: floorvoice.ts. The rest go back to theirs)
+    floorVoice.stop(); hearEveryone(); floorBefore = null; follow = false; overhead = false;
     // whoever would be speaking isn't in the room (this table's talk is over and they've gone, or it hasn't begun): the
     // room goes to where it began, and you hear it from the start. A table of empty chairs never talks
     if (i >= 0 && !floorMode.here(c.comments[i].person)) { i = tb.said[0]; floorShow(c.comments[i].at, true); }
@@ -1967,7 +1965,7 @@ function frame(dt: number, draw = true) {
     const wall = building ? Math.max(R, hallView.uClip.value) : R;
     const top = building ? hallView.height + 0.6 : interior.galleryCount ? interior.hallTop() : FLOOR_H * 0.8 + 1.2;
     const inside = cr - wall < -0.1 && p.y > roomY + 1.2 - FLOOR_H * 0.8 && p.y < roomY + top;
-    uDry.value.set(inside ? wall : R, inside ? 1e4 : TOWER_TOP); // (a hall is wider than the tower, and on the top floor higher than its roof)
+    uDry.value.set(wall, inside ? 1e4 : TOWER_TOP);      // (a hall is wider than the tower, and on the top floor higher than its roof)
     if (audience.u.levels.value !== (inside ? 99 : 0)) { audience.u.levels.value = inside ? 99 : 0; audience.resort(); }
     interior.hallShown(inside);
     // (through the glass and in: the building's walls draw back to where the floor needs them)

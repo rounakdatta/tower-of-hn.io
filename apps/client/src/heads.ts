@@ -52,8 +52,8 @@ export class Heads {
     this.v[k] = Math.max(-QUICK, Math.min(QUICK, (this.v[k] - c * w * dt) * e));
   }
 
-  /** nobody has looked after person i's head for a while: they weren't in the picture */
-  behind(i: number, now: number) { return now - this.when[i] > 0.2; }
+  /** nobody has looked after person i's head for so long (s): they weren't in the picture */
+  behind(i: number, now: number, long = 0.2) { return now - this.when[i] > long; }
 
   /** Person i's head is like this now, and still: they were acting, and are one of the crowd again. */
   set(i: number, yaw: number, down: number, now: number) {

@@ -381,12 +381,14 @@ export class Audience {
   }
 
   /** Every head that's drawn comes round a little further to what it's looking at: those far off, every third frame, but
-   *  not the first they're in (after a cut they looked where they had when last seen, and somewhere else a frame later). */
+   *  not the first they're in (after a cut they looked where they had when last seen, and somewhere else a frame later; and
+   *  out of it for a moment only, which is longer than three frames all the same, 40 degrees round from there). */
   private turnHeads(now: number) {
+    const long = Math.min(0.2, 3.5 * (now - this.turned));
     if (now !== this.turned) { this.turned = now; this.frame++; }
     this.lods.forEach((d, l) => {
       const ids = d.pid.array, n = (d.meshes[0].geometry as THREE.InstancedBufferGeometry).instanceCount;
-      for (let k = 0; k < n; k++) if (l < 2 || (ids[k] + this.frame) % 3 === 0 || this.heads.behind(ids[k], now)) this.turnHead(ids[k], now);
+      for (let k = 0; k < n; k++) if (l < 2 || (ids[k] + this.frame) % 3 === 0 || this.heads.behind(ids[k], now, long)) this.turnHead(ids[k], now);
     });
     this.headTex.needsUpdate = true;
   }
