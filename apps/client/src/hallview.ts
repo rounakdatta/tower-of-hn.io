@@ -17,7 +17,7 @@ import { uTime, rand, randCell, stars } from './world.ts';
 import { uLift } from './interior.ts';
 import { SHADE_Y, uBounce, uFill, bounced } from './figure.ts';
 import { SHADE_ORDER } from './people.ts';
-import type { Plan } from './building.ts';
+import { MOST_POSTS, posts, type Plan } from './building.ts';
 import { Shared } from './util.ts';
 
 /** towerd's floors have at most 60 tables */
@@ -56,7 +56,6 @@ export class HallView {
   private aChair: THREE.InstancedBufferAttribute;
   private chairOf: Int16Array = new Int16Array(HALL_CHAIRS);
   private postsAt = -1;
-  private postCount = 0;
   private reveal: { from: number; to: number; at: number; dur: number } | null = null;
   /** the lift, in the hall's glass */
   readonly lift = new THREE.Group();
@@ -101,7 +100,7 @@ export class HallView {
     this.edge = new THREE.Mesh(new THREE.CircleGeometry(1, 160), emat);
     this.edge.rotation.x = -Math.PI / 2; this.edge.position.y = 0.02;
     // the glass's mullions, all the way round (placed by update(): they stand at the clip's edge while the walls move)
-    this.posts = new THREE.InstancedMesh(new THREE.BoxGeometry(0.07, 1, 0.09), new THREE.MeshStandardNodeMaterial({ color: 0x1b1d24, metalness: 0.8, roughness: 0.3 }), 420);
+    this.posts = new THREE.InstancedMesh(new THREE.BoxGeometry(0.07, 1, 0.09), new THREE.MeshStandardNodeMaterial({ color: 0x1b1d24, metalness: 0.8, roughness: 0.3 }), MOST_POSTS);
     this.posts.count = 0;
 
     // tables, chairs, lamps, and the pools of light under the tables: one instanced draw each
@@ -130,7 +129,7 @@ export class HallView {
     cm.emissiveNode = bounced();
     cm.maskNode = inside;
     this.chairs = new THREE.InstancedMesh(mergeGeometries([seat, back, ...legs]), cm, HALL_CHAIRS);
-    // the lamp: dark until the table opens; then warm, brighter with every comment, a touch brighter still with the floor
+    // the lamp: none until the table opens; then warm, brighter with every comment, a touch brighter still with the floor
     const lmat = new THREE.MeshBasicNodeMaterial();
     // (the tower's own lamps burn at about 2.2: a quiet open table a little under that, a busy one a little over)
     const warmth = lit.mul(float(1.35).add(min(glow, float(2.0)).mul(0.45))).add(focus.mul(0.3));
@@ -139,7 +138,9 @@ export class HallView {
     const up = positionGeometry.y.sub(LAMP_Y - 0.1).div(0.2).clamp(0, 1), round_ = abs(normalView.z).mul(0.45).add(0.55);
     const paper = mix(vec3(1.0, 0.72, 0.42), vec3(0.62, 0.27, 0.09), up.pow(0.8)).mul(round_);
     lmat.colorNode = mix(vec3(0.05, 0.045, 0.04), paper.mul(warmth.add(sin(uTime.mul(2.0)).mul(0.02))), smoothstep(0.0, 0.08, lit));
-    lmat.maskNode = inside.and(lit.greaterThan(0.01));
+    // (it unrolls from its tip as it lights, and rolls up again. Cut off whole when it was all but out, a dark shade hung there
+    // over the boards, and in the next frame it didn't)
+    lmat.maskNode = inside.and(up.greaterThan(float(1).sub(smoothstep(0, 0.7, lit).mul(1.01))));
     const shade = new THREE.ConeGeometry(0.24, 0.2, 24, 1, true); shade.translate(0, LAMP_Y, 0);
     const bulb = new THREE.SphereGeometry(0.06, 12, 8); bulb.translate(0, LAMP_Y - 0.03, 0);
     this.lamps = new THREE.InstancedMesh(mergeGeometries([shade, bulb]), lmat, HALL_TABLES);
@@ -254,7 +255,8 @@ export class HallView {
       this.lights[i].position.set(t.x * at, LAMP_Y + 0.2, t.z * at);
       uBounce[i].value.set(t.x, this.group.position.y + (t.tall ? TALL_TOP : TABLE_TOP), t.z, 0);
     });
-    this.lights.forEach((l, i) => { const k = this.presence * this.warm3.up[i]; l.intensity = 9 * k; uBounce[i].value.w = 0.3 * k; });
+    // (an eye sees about the root of a light: turned down evenly, the last of it went in one frame, and a new one was half there in two)
+    this.lights.forEach((l, i) => { const k = this.presence * this.warm3.up[i] ** 2; l.intensity = 9 * k; uBounce[i].value.w = 0.3 * k; });
     this.fill.intensity = 0.42 * this.presence + 0.08; uFill.value = this.fill.intensity / Math.PI;
   }
 
@@ -291,18 +293,20 @@ export class HallView {
     this.ceil.scale.set(w, w, 1);
     this.edge.scale.set(this.uClip.value, this.uClip.value, 1);
     this.edge.visible = this.uEdge.value > 0.001;
-    const n = Math.min(420, Math.max(56, Math.round((Math.PI * 2 * w) / (w > 9 ? 1.6 : 0.8))));
     const { m, q, p, s } = this.tmp, h = this.height;
-    s.set(1, h, 1);
-    for (let i = 0; i < n; i++) {
-      const a = (i / n) * Math.PI * 2;
+    let n = 0;
+    posts(w, this.R, (turn, thick) => {
+      if (thick < 0.01) return;
+      const a = turn * Math.PI * 2;
       q.setFromAxisAngle(Y_AXIS, a);
-      this.posts.setMatrixAt(i, m.compose(p.set(Math.sin(a) * (w - 0.05), h / 2, Math.cos(a) * (w - 0.05)), q, s));
-    }
-    this.posts.count = n; this.postCount = n;
+      this.posts.setMatrixAt(n++, m.compose(p.set(Math.sin(a) * (w - 0.05), h / 2, Math.cos(a) * (w - 0.05)), q, s.set(thick, h, thick)));
+    });
+    this.posts.count = n;
     this.posts.instanceMatrix.needsUpdate = true;
   }
 
+  /** the posts drawn: which way out from the middle each stands (in turns), and how thick it is (tests) */
+  get glass() { const e = this.posts.instanceMatrix.array; return Array.from({ length: this.posts.count }, (_, i) => [(Math.atan2(e[i * 16 + 12], e[i * 16 + 14]) / (Math.PI * 2) + 1) % 1, Math.hypot(e[i * 16], e[i * 16 + 2])]); }
+
   hide() { this.group.visible = false; this.reveal = null; for (const l of this.lights) l.intensity = 0; for (const b of uBounce) b.value.w = 0; this.fill.intensity = uFill.value = 0; }
-  get posts$() { return this.postCount; }
 }

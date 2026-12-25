@@ -7,17 +7,18 @@ import { test, expect, type Page } from '@playwright/test';
 import { call, enter, fixed, floor, step, until, PLAY, type W } from './room/drive.ts';
 
 type T = Record<string, (...a: any[]) => any>;
-interface Left { cuts: number; dark: number; late: number[]; bare: number; askew: number; walls: number[]; swing: number; off: number; close: number; top: number; beyond: string[]; out: number; lurch: number; pace: number; card: string; over: boolean }
+interface Left { cuts: number; dark: number; late: number[]; bare: number; askew: number; walls: number[]; swing: number; off: number; close: number; top: number; beyond: string[]; posts: number; out: number; lurch: number; pace: number; card: string; over: boolean }
 /** The tower's own glass, m from its middle (world.ts) */
 const GLASS = 7;
 
 /** Out, and every frame of it that's drawn, a sixtieth of a second each, till the tower's camera has had it for a while.
  *  `late`: after the dark, how much each picture differs from the one before (levels of 255, on average); `bare`: pictures from
  *  outside with no tower in them; `askew`: how far its titles were turned from you; `lurch`: the most the camera's pace changed
- *  in a frame once it had come to rest there, m/s, and `pace`, how fast it goes round in the end */
+ *  in a frame once it had come to rest there, m/s, and `pace`, how fast it goes round in the end; `posts`: the most any post
+ *  in the glass came or went in a frame (1: there, and then not), on whichever line out from the middle it stood */
 const leave = (page: Page) => page.evaluate(async (GLASS) => {
   const t = (window as unknown as { __tohn: T }).__tohn, here = (window as unknown as { __here: () => Promise<void> }).__here, DEG = 180 / Math.PI;
-  const got: Left = { cuts: 0, dark: 0, late: [], bare: 0, askew: 0, walls: [], swing: 0, off: 0, close: 9, top: 0, beyond: [], out: 0, lurch: 0, pace: 0, card: '', over: false };
+  const got: Left = { cuts: 0, dark: 0, late: [], bare: 0, askew: 0, walls: [], swing: 0, off: 0, close: 9, top: 0, beyond: [], posts: 0, out: 0, lurch: 0, pace: 0, card: '', over: false };
   const canvas = document.querySelector('canvas')!, small = Object.assign(document.createElement('canvas'), { width: 320, height: 180 }).getContext('2d', { willReadFrequently: true })!;
   let last: Uint8ClampedArray | null = null, was = t.scene().cam as number[], rest = false;
   const picture = () => new Promise<void>((r) => requestAnimationFrame(() => {
@@ -29,7 +30,8 @@ const leave = (page: Page) => page.evaluate(async (GLASS) => {
   }));
   const near = (cam: number[]) => Math.min(9, ...t.everybody().filter((p: { see: number }) => p.see > 0.3).map((p: { x: number; y: number; z: number }) => Math.hypot(p.x - cam[0], p.y - cam[1], p.z - cam[2])));
   const t0 = near(t.scene().cam), floorAt = t.towerDebug().roomY as number;
-  let { dir, cuts } = t.floorView();
+  const glass = () => new Map<number, number>(t.glass().map(([turn, thick]: number[]) => [Math.round(turn * 1e5) % 1e5, thick]));
+  let { dir, cuts } = t.floorView(), posts = glass();
   t.leave();
   for (let n = 0; n < 60 * 5; n++) {
     // (after the dark, the first few of them for real)
@@ -45,6 +47,7 @@ const leave = (page: Page) => page.evaluate(async (GLASS) => {
     if (r > GLASS) got.off = Math.max(got.off, Math.acos(Math.max(-1, Math.min(1, (up * v.dir[1] - cam[0] * v.dir[0] - cam[2] * v.dir[2]) / Math.hypot(r, up)))) * DEG);
     if (f?.on) {
       got.walls.push(f.clip);
+      const is = glass(); if (v.cuts === cuts) for (const k of new Set([...posts.keys(), ...is.keys()])) got.posts = Math.max(got.posts, Math.abs((is.get(k) ?? 0) - (posts.get(k) ?? 0))); posts = is;
       if (r < GLASS && !got.cuts) got.top = Math.max(got.top, cam[1] - floorAt);
       if (r < GLASS + 9) { got.close = Math.min(got.close, Math.max(near(cam), n < 20 && !got.cuts ? Math.min(t0, 0.45) : 0)); for (const p of t.everybody()) if (Math.hypot(p.x, p.z) > f.clip + 0.4) got.beyond.push(`${p.name}, ${p.as}`); }
     }
@@ -85,11 +88,42 @@ test('out of a hall, from wherever you are in it: the room and then the tower st
       expect(g.walls[0], `${what}the walls, as you set off`).toBeGreaterThan(20);
       expect(Math.max(...g.walls.map((w, i) => (i ? g.walls[i - 1] - w : 0))), `${what}metres the walls moved in a frame`).toBeLessThan(1.2);
     }
+    expect(g.posts, `${what}how much of a post came or went in a frame`).toBeLessThan(0.4);
     expect(g.walls.at(-1), `${what}the walls in the end`).toBeCloseTo(GLASS, 1);
     expect(g.out, `${what}metres out`).toBeGreaterThan(40);
     expect(g.over, `${what}the room has gone`).toBe(true); expect(g.card, `${what}and there's its card`).toContain('1Password');
   }
   expect(flown.length, `flown out: ${flown}`).toBeGreaterThan(1); expect(dipped.length, `outside after a dip: ${dipped}`).toBeGreaterThan(3);
+});
+
+test('and in: the walls draw back round you with every post in the glass on its own line, more of them growing in between', async ({ page }) => {
+  // (as many as the walls had room for just then: each time that was one more, all of them stood somewhere else)
+  await fixed(page);
+  for (const fx of ['onepassword', 'n800', 'n50']) {
+    await page.goto(`/?record&manual&webgl&data=/fx/${fx}/live/&play=${PLAY}`);
+    await page.waitForFunction(() => (window as unknown as W).__ready === true);
+    const g = await page.evaluate(async () => {
+      const t = (window as unknown as { __tohn: T }).__tohn, here = (window as unknown as { __here: () => Promise<void> }).__here;
+      const got = { most: 0, moving: 0, first: [] as number[], last: [] as number[], R: 0 }; let was: Map<number, number> | null = null, wall = 0;
+      t.enter(0);
+      for (let n = 0; n < 60 * 9; n++) {
+        t.frame(1 / 60, false); if (n % 10 === 9) await here();
+        const f = t.floor(); if (!f?.on) continue;
+        const is = new Map<number, number>(t.glass().map(([turn, thick]: number[]) => [Math.round(turn * 1e5) % 1e5, thick]));
+        if (was) for (const k of new Set([...was.keys(), ...is.keys()])) got.most = Math.max(got.most, Math.abs((is.get(k) ?? 0) - (was.get(k) ?? 0)));
+        else got.first = [...is.values()];
+        if (was && Math.abs(f.clip - wall) > 0.02) got.moving++;
+        was = is; wall = f.clip; got.last = [...is.values()]; got.R = f.R;
+      }
+      return got;
+    });
+    const what = `${fx}, ${g.R.toFixed(1)} m: `;
+    expect(g.first.map((thick) => +thick.toFixed(3)), `${what}the tower's own posts, on the way in`).toEqual(Array(56).fill(1));
+    expect(g.moving, `${what}frames the walls moved in`).toBeGreaterThan(50);
+    expect(g.most, `${what}how much of a post came or went in a frame`).toBeLessThan(0.15);
+    expect(Math.min(...g.last), `${what}all of them whole in the end`).toBeCloseTo(1, 3);
+    expect((Math.PI * 2 * g.R) / g.last.length, `${what}metres between two`).toBeGreaterThan(1.1); expect((Math.PI * 2 * g.R) / g.last.length).toBeLessThan(2);
+  }
 });
 
 test('out of small rooms, too, under a low ceiling or not: never through it, and through nobody', async ({ page }) => {

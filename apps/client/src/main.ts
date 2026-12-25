@@ -2325,6 +2325,7 @@ if (recording) {
     dry: () => uDry.value.toArray(),
     /** the three lamps that light people: the table each is over, and how far up it is (0..1) */
     lamps: () => hallView.shining,
+    glass: () => hallView.glass,
     /** the tables' signs that are up: whose, and where */
     signs: () => ui.shownSigns(),
     /** what colour hair they have ('' for a bald head, or one with a hat on) */

@@ -431,6 +431,37 @@ test('a machine that can\'t keep up loses the glow as a lamp is turned down, not
   expect(solid, 'nothing to be seen through it').toBe(true);
 });
 
+test('the lamp over a table comes as somebody opens it, and goes if you go back to before they did, a little at a time', async ({ page }) => {
+  test.skip(!!test.info().project.use.hasTouch, 'the same picture on a phone');
+  // (one that was all but out was cut off whole: a dark shade hung there over the boards, and in the next frame it didn't. And the
+  // light over the table was turned down evenly, as numbers go: to the eye most of that was in the last frame, or the first two)
+  await fixed(page); await page.setViewportSize({ width: 480, height: 270 });
+  await enter(page, 'onepassword');
+  const got = await page.evaluate(async () => {
+    const t = (window as unknown as Win).__tohn, canvas = document.querySelector('canvas')!, W = canvas.width, H = canvas.height, c = new OffscreenCanvas(W, H).getContext('2d', { willReadFrequently: true })!;
+    // (the one furthest out: the last to open. From over it, its lamp is what's in the middle of the picture, or the table under it)
+    const at = t.chatter().filter((q: { r: number }) => q.r > 0.45).sort((a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(b.x, b.z) - Math.hypot(a.x, a.z))[0], { height, end } = t.floor();
+    const shot = () => new Promise<number[]>((r) => requestAnimationFrame(() => {
+      t.lens(at.x, height - 0.4, at.z + 0.2, at.x, 1.92, at.z, 12); t.frame(1 / 60, true); c.clearRect(0, 0, W, H); c.drawImage(canvas, 0, 0);
+      const w = Math.round(H * 0.58), d = c.getImageData((W - w) >> 1, (H - w) >> 1, w, w).data, s = [0, 0, 0]; for (let i = 0; i < d.length; i += 4) for (let k = 0; k < 3; k++) s[k] += d[i + k] / (d.length / 4); r(s);
+    }));
+    const off = (a: number[], b: number[]) => Math.max(...a.map((v, k) => Math.abs(v - b[k]))), out: Record<string, { all: number; steps: number[] }> = {};
+    t.lite(true); t.floorAt(end); for (let n = 0; n < 120; n++) t.frame(1 / 30, false);
+    for (const [way, moment, frames] of [['out', 60, 80], ['on', end, 40]] as const) {
+      const first = await shot(); let was = first; const steps: number[] = []; t.floorAt(moment);
+      for (let n = 0; n < frames; n++) { const is = await shot(); steps.push(+off(was, is).toFixed(1)); was = is; }
+      out[way] = { all: off(first, was), steps };
+    }
+    return out;
+  });
+  for (const way of ['out', 'on']) {
+    expect(got[way].all, `${way}: levels of light, between a lamp and none`).toBeGreaterThan(60);
+    const { steps } = got[way], said = `(${steps.join(' ')})`;
+    expect(Math.max(...steps), `${way}: the most in one frame ${said}`).toBeLessThan(25);
+    expect(steps.filter((v, i) => v > 6 && v > 2.5 * Math.max(steps[i - 1] ?? 0, steps[i + 1] ?? 0)), `${way}: all at once, with nothing before it or after ${said}`).toEqual([]);
+  }
+});
+
 test('the lens opens and closes: what\'s far goes sharp, and soft again, a little at a time', async ({ page }) => {
   // (drawn at half its sharpness however little the lens was open, everything behind the table, the whole city in the windows,
   // went from soft to crisp in its last frame)

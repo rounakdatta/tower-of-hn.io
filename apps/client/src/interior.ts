@@ -3,7 +3,7 @@
 import * as THREE from 'three/webgpu';
 import { positionWorld, cameraPosition, normalize, vec3, fract, smoothstep, abs, floor as tfloor, mix, float, uv, sin, uniform, instancedBufferAttribute, step } from 'three/tsl';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { R, FLOOR_H } from './city.ts';
+import { R, FLOOR_H, POSTS } from './city.ts';
 import { uTime, rand, randCell, stars } from './world.ts';
 import type { Floor, Table } from './sync.ts';
 import type { Pose } from './people.ts';
@@ -59,10 +59,10 @@ export class Interior {
     const ceil = this.ceil = new THREE.Mesh(new THREE.CircleGeometry(R, 72), cmat);
     ceil.rotation.x = Math.PI / 2; ceil.position.y = FLOOR_H * 0.93;
     // window mullions all the way round: you are inside a tower
-    const posts = this.posts = new THREE.InstancedMesh(new THREE.BoxGeometry(0.06, FLOOR_H * 0.93, 0.08), new THREE.MeshStandardNodeMaterial({ color: 0x1b1d24, metalness: 0.8, roughness: 0.3 }), 56);
+    const posts = this.posts = new THREE.InstancedMesh(new THREE.BoxGeometry(0.06, FLOOR_H * 0.93, 0.08), new THREE.MeshStandardNodeMaterial({ color: 0x1b1d24, metalness: 0.8, roughness: 0.3 }), POSTS);
     const m = new THREE.Matrix4(), q = new THREE.Quaternion();
-    for (let i = 0; i < 56; i++) {
-      const a = (i / 56) * Math.PI * 2;
+    for (let i = 0; i < POSTS; i++) {
+      const a = (i / POSTS) * Math.PI * 2;
       q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), a);
       posts.setMatrixAt(i, m.compose(new THREE.Vector3(Math.sin(a) * (R - 0.05), FLOOR_H * 0.465, Math.cos(a) * (R - 0.05)), q, new THREE.Vector3(1, 1, 1)));
     }
@@ -168,8 +168,8 @@ export class Interior {
     this.ceil.visible = n === 0;
     const top = n ? tierFloor(n) + HALL.TIER_H - 0.1 : FLOOR_H * 0.93;
     const m = new THREE.Matrix4(), q = new THREE.Quaternion();
-    for (let i = 0; i < 56; i++) {
-      const a = (i / 56) * Math.PI * 2;
+    for (let i = 0; i < POSTS; i++) {
+      const a = (i / POSTS) * Math.PI * 2;
       q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), a);
       this.posts.setMatrixAt(i, m.compose(new THREE.Vector3(Math.sin(a) * (R - 0.05), top / 2, Math.cos(a) * (R - 0.05)), q, new THREE.Vector3(1, top / (FLOOR_H * 0.93), 1)));
     }

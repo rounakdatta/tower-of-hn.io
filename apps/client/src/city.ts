@@ -2,6 +2,8 @@
 import { smooth01 } from './util.ts';
 
 export const FLOORS = 30, FLOOR_H = 2.4, R = 7, LOBBY_H = 4.2;
+/** the posts in the glass of its own rooms, all the way round */
+export const POSTS = 56;
 export const floorY = (rank: number) => LOBBY_H + (FLOORS - 1 - rank) * FLOOR_H + FLOOR_H / 2;
 export const TOWER_TOP = LOBBY_H + FLOORS * FLOOR_H;
 
