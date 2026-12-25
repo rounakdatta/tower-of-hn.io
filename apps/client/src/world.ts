@@ -7,7 +7,7 @@ import {
   screenCoordinate,
 } from 'three/tsl';
 import { clamp as clampN, easeInOut } from './util.ts';
-import { blocks, FLOORS, FLOOR_H, floorY, LOBBY_H, R, TOWER_TOP } from './city.ts';
+import { blocks, FLOORS, FLOOR_H, floorY, LOBBY_H, PANES, R, TOWER_TOP } from './city.ts';
 
 /** the room you're in, inside the tower: its glass. The tower's own (R), or a FLOOR_TIMELINE hall's, wider (hallview.ts):
  *  whatever walks, stands or films in a room stays inside this */
@@ -121,7 +121,7 @@ function floorMaterial(i: { glow: N; crowd: N; sel: N; pulse: N; seed: N; heat?:
   const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.22, metalness: 0.85 });
   const { glow, crowd, sel, pulse, seed } = i;
   const u = uv().x, v = uv().y;
-  const cols = 132.0;
+  const cols = PANES;
   const wu = fract(u.mul(cols)), wv = v;
   const pane = step(0.2, wu).mul(step(wu, 0.8)).mul(step(0.14, wv)).mul(step(wv, 0.72));   // mullions; the top band is the title's
   const id = tfloor(u.mul(cols)).add(seed.mul(173.0));
@@ -310,6 +310,9 @@ export class Tower {
     this.aLight.needsUpdate = true; this.aState.needsUpdate = true;
     if (moved) this.onMove();
   }
+
+  /** every floor in its place, now: nobody saw them move */
+  settle() { for (const s of this.slots) { s.anim = null; s.r = 0; s.y = s.yTarget; s.scale = s.scaleTarget; } }
 
   /** what each slot's sign says now: a row is redrawn (and the 16 MB atlas re-uploaded) only when that changes */
   private drawn: string[] = [];

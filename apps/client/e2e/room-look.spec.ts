@@ -347,7 +347,20 @@ test('a floor nobody has commented on yet says so, and has a way on: the next fl
   await arrive(); await on.click(); await expect(page.locator('#toast')).toHaveText('Opening the floor…'); expect(held, 'it\'s on its way').toBeTruthy();
   await call(page, 'leave'); held!(); await page.waitForTimeout(300); await step(page, 200); expect(await call(page, 'mode')).toBe('tower');
   await arrive();
-  await on.click(); await expect(title, 'on to the next').toContainText(there.story.title); await step(page, 200); await expect(on).not.toContainText('On to floor');
+  // (from one floor to the other the screen dips, and you're outside its windows: you flew there down the inside of the tower,
+  // half a second of nothing but black)
+  await on.click(); await page.waitForTimeout(300);
+  const way = await page.evaluate(async () => {
+    const t = (window as unknown as W).__tohn as Record<string, (...a: any[]) => any>, got = { dark: 0, shaft: 0, out: 0 };
+    for (let n = 0; n < 420; n++) {
+      t.frame(1 / 60, false); if (n % 10 === 9) await new Promise((r) => setTimeout(r, 2));
+      if (!t.picture().drawn) { got.dark++; continue; }
+      const { cam, hidden } = t.towerDebug(), r = Math.hypot(cam[0], cam[2]); got.out = Math.max(got.out, r); if (got.dark && r < 6.8 && hidden < 0) got.shaft++;
+    }
+    return got;
+  });
+  await expect(title, 'on to the next').toContainText(there.story.title); await expect(on).not.toContainText('On to floor');
+  expect(way.dark, 'pictures it was dark for').toBeGreaterThan(15); expect(way.out, 'metres out').toBeGreaterThan(20); expect(way.shaft, 'pictures from inside the tower, but in no floor of it').toBe(0);
   await call(page, 'leave'); await mode('tower'); await step(page, 60);
   await arrive(); came = true;
   await expect.poll(async () => { await step(page, 2); return on.textContent(); }, { timeout: 15_000 }).toBe(`${first.by} just commented: listen in`);

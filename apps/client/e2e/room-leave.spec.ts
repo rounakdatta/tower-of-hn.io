@@ -7,18 +7,19 @@ import { test, expect, type Page } from '@playwright/test';
 import { call, enter, fixed, floor, step, until, PLAY, type W } from './room/drive.ts';
 
 type T = Record<string, (...a: any[]) => any>;
-interface Left { cuts: number; dark: number; late: number[]; bare: number; askew: number; walls: number[]; swing: number; off: number; close: number; top: number; beyond: string[]; posts: number; out: number; lurch: number; pace: number; card: string; over: boolean }
-/** The tower's own glass, m from its middle (world.ts) */
-const GLASS = 7;
+interface Left { cuts: number; dark: number; late: number[]; bare: number; askew: number; walls: number[]; swing: number; off: number; close: number; top: number; beyond: string[]; posts: number; lid: number; roof: number; out: number; lurch: number; pace: number; card: string; over: boolean }
+/** The tower's own glass, m from its middle, and how high one floor of it is (city.ts) */
+const GLASS = 7, STOREY = 2.4;
 
 /** Out, and every frame of it that's drawn, a sixtieth of a second each, till the tower's camera has had it for a while.
  *  `late`: after the dark, how much each picture differs from the one before (levels of 255, on average); `bare`: pictures from
  *  outside with no tower in them; `askew`: how far its titles were turned from you; `lurch`: the most the camera's pace changed
  *  in a frame once it had come to rest there, m/s, and `pace`, how fast it goes round in the end; `posts`: the most any post
- *  in the glass came or went in a frame (1: there, and then not), on whichever line out from the middle it stood */
+ *  in the glass came or went in a frame (1: there, and then not), on whichever line out from the middle it stood; `lid`: the
+ *  least there was between the lens and the ceiling, and `roof`: how high the hall was once you were outside it */
 const leave = (page: Page) => page.evaluate(async (GLASS) => {
   const t = (window as unknown as { __tohn: T }).__tohn, here = (window as unknown as { __here: () => Promise<void> }).__here, DEG = 180 / Math.PI;
-  const got: Left = { cuts: 0, dark: 0, late: [], bare: 0, askew: 0, walls: [], swing: 0, off: 0, close: 9, top: 0, beyond: [], posts: 0, out: 0, lurch: 0, pace: 0, card: '', over: false };
+  const got: Left = { cuts: 0, dark: 0, late: [], bare: 0, askew: 0, walls: [], swing: 0, off: 0, close: 9, top: 0, beyond: [], posts: 0, lid: 9, roof: 0, out: 0, lurch: 0, pace: 0, card: '', over: false };
   const canvas = document.querySelector('canvas')!, small = Object.assign(document.createElement('canvas'), { width: 320, height: 180 }).getContext('2d', { willReadFrequently: true })!;
   let last: Uint8ClampedArray | null = null, was = t.scene().cam as number[], rest = false;
   const picture = () => new Promise<void>((r) => requestAnimationFrame(() => {
@@ -47,6 +48,7 @@ const leave = (page: Page) => page.evaluate(async (GLASS) => {
     if (r > GLASS) got.off = Math.max(got.off, Math.acos(Math.max(-1, Math.min(1, (up * v.dir[1] - cam[0] * v.dir[0] - cam[2] * v.dir[2]) / Math.hypot(r, up)))) * DEG);
     if (f?.on) {
       got.walls.push(f.clip);
+      if (r < GLASS) got.lid = Math.min(got.lid, f.top - (cam[1] - floorAt)); else got.roof = Math.max(got.roof, f.top);
       const is = glass(); if (v.cuts === cuts) for (const k of new Set([...posts.keys(), ...is.keys()])) got.posts = Math.max(got.posts, Math.abs((is.get(k) ?? 0) - (posts.get(k) ?? 0))); posts = is;
       if (r < GLASS && !got.cuts) got.top = Math.max(got.top, cam[1] - floorAt);
       if (r < GLASS + 9) { got.close = Math.min(got.close, Math.max(near(cam), n < 20 && !got.cuts ? Math.min(t0, 0.45) : 0)); for (const p of t.everybody()) if (Math.hypot(p.x, p.z) > f.clip + 0.4) got.beyond.push(`${p.name}, ${p.as}`); }
@@ -89,6 +91,8 @@ test('out of a hall, from wherever you are in it: the room and then the tower st
       expect(Math.max(...g.walls.map((w, i) => (i ? g.walls[i - 1] - w : 0))), `${what}metres the walls moved in a frame`).toBeLessThan(1.2);
     }
     expect(g.posts, `${what}how much of a post came or went in a frame`).toBeLessThan(0.4);
+    expect(g.lid, `${what}metres between the lens and the ceiling, which comes down on the way`).toBeGreaterThan(0.3);
+    expect(g.roof, `${what}the hall from outside: no higher than its floor of the tower`).toBeLessThan(STOREY);
     expect(g.walls.at(-1), `${what}the walls in the end`).toBeCloseTo(GLASS, 1);
     expect(g.out, `${what}metres out`).toBeGreaterThan(40);
     expect(g.over, `${what}the room has gone`).toBe(true); expect(g.card, `${what}and there's its card`).toContain('1Password');
@@ -126,6 +130,77 @@ test('and in: the walls draw back round you with every post in the glass on its 
   }
 });
 
+test('in through the middle of a window, whichever way you come, and past nobody; and what you saw through it is what you\'re in: the ceiling only goes up from there', async ({ page }) => {
+  // (moments the way in was through somebody's hair, or nearly. As often as not it was through the frame of a window; and the
+  // hall had its whole height from the start: over the roof of the tower, or with the floor above for a lid, black, and gone
+  // in the frame you came in)
+  await fixed(page);
+  for (const [fx, t, yaw] of [['n50', 3341, 0.3], ['onepassword', 3829, 1.75], ['n200', 20550, 4.4]] as const) {
+    await page.goto(`/?record&manual&webgl&data=/fx/${fx}/live/&play=${PLAY}&narrate&t=${t}s`);
+    await page.waitForFunction(() => (window as unknown as W).__ready === true);
+    const g = await page.evaluate(async ([yaw, GLASS]) => {
+      const t = (window as unknown as { __tohn: T }).__tohn, here = (window as unknown as { __here: () => Promise<void> }).__here, turns = (c: number[]) => Math.atan2(c[0], c[2]) / Math.PI / 2 + 1;
+      const got = { window: -1, post: 9, near: 9, who: '', people: 0, from: 0, roof: 0, lid: 9, rise: 0, top: 0, height: 0 }; let was: { cam: number[]; r: number; top: number } | null = null;
+      t.orbit(yaw, 42, 0, t.scene().cam[1]); for (let n = 0; n < 6; n++) t.frame(1 / 30, false);
+      await t.enter(0); got.people = t.floor().here;
+      for (let n = 0; n < 60 * 7; n++) {
+        t.frame(1 / 60, false); if (n % 10 === 9) await here();
+        const cam = t.scene().cam as number[], r = Math.hypot(cam[0], cam[2]), f = t.floor(), up = cam[1] - t.towerDebug().roomY;
+        if (!was) got.from = r;
+        if (r >= GLASS && got.window < 0) got.roof = Math.max(got.roof, f.top); else got.lid = Math.min(got.lid, f.top - up);
+        if (was) got.rise = Math.max(got.rise, Math.abs(f.top - was.top));
+        if (was && was.r >= GLASS && r < GLASS && got.window < 0) {
+          const k = (was.r - GLASS) / (was.r - r), at = turns(cam.map((v, i) => was!.cam[i] + (v - was!.cam[i]) * k)), post = (at * 56) % 1;
+          got.window = (at * 132) % 1; got.post = Math.min(post, 1 - post) / 56 * Math.PI * 2 * GLASS;
+        }
+        // (as far as where you come down: from there the camera goes up over the hall)
+        if (r < GLASS + 0.5 && up < 1.7) for (const p of t.everybody()) { const d = Math.hypot(p.x - cam[0], p.y - cam[1], p.z - cam[2]); if (d < got.near) { got.near = d; got.who = p.name; } }
+        was = { cam, r, top: f.top };
+      }
+      ({ top: got.top, height: got.height } = t.floor());
+      return got;
+    }, [yaw, GLASS] as const);
+    const what = `${fx} at ${t} s: `;
+    expect(g.from, `${what}metres out to begin with`).toBeGreaterThan(35); expect(g.people, `${what}people there`).toBeGreaterThan(8);
+    expect(Math.abs(g.window - 0.5), `${what}how far from the middle of its window (the frame begins at 0.3)`).toBeLessThan(0.1);
+    expect(g.post, `${what}metres to the nearest post behind it`).toBeGreaterThan(0.19);
+    expect(g.near, `${what}metres from the lens to the nearest head on the way (${g.who})`).toBeGreaterThan(0.5);
+    expect(g.roof, `${what}the hall from outside: no higher than its floor of the tower`).toBeLessThan(STOREY);
+    expect(g.rise, `${what}metres the ceiling moved in a frame`).toBeLessThan(0.15);
+    expect(g.lid, `${what}metres between it and the lens`).toBeGreaterThan(0.3);
+    expect(g.height, `${what}a high hall`).toBeGreaterThan(3); expect(g.top, `${what}its ceiling where it belongs in the end`).toBeCloseTo(g.height, 2);
+  }
+});
+
+for (const still of [false, true]) test(`the front page moves on while you're inside: you come out of the floor you were in, where it was, and see it go to its new place${still ? ' (with "reduce motion" on, too)' : ''}`, async ({ page }) => {
+  // (the tower went on changing round you: you came out through the shut windows of whichever story had your floor's place by then)
+  const BASE = '/fx/onepassword/live/', head = await (await page.request.get(BASE + 'head.json')).json(), mine: number = head.tower[0], others = [101, 102, 103, 104]; let moved = false;
+  const stories = { ...head.stories, ...Object.fromEntries(others.map((id) => [id, [`Story ${id}`, 5, 0, 'fixture', 'https://example.com/']])) };
+  await page.route((u) => u.pathname === `${BASE}head.json`, (r) => r.fulfill({ json: { ...head, stories, epoch: head.epoch + +moved, tower: moved ? [101, 102, 103, mine, 104] : [mine, ...others] } }));
+  await fixed(page); if (still) await page.emulateMedia({ reducedMotion: 'reduce' });
+  await enter(page, 'onepassword', '&narrate&t=2h');
+  const slot = () => page.evaluate((sid) => { const d = (window as unknown as { __tohn: T }).__tohn.towerDebug(), s = d.slots.find((s: { sid: number }) => s.sid === sid); return { rank: s.rank as number, y: s.y as number, label: s.label as string, room: d.roomY as number, eye: d.cam[1] as number }; }, mine);
+  const before = await slot(); expect(before.rank).toBe(0); moved = true;
+  await expect.poll(async () => { await step(page, 3); return (await slot()).rank; }, { message: 'the news gets in', timeout: 20_000 }).toBe(3);
+  await step(page, 90);
+  expect(await slot(), 'inside, nothing of the tower moves, and no sign is drawn').toMatchObject({ y: before.y, label: before.label });
+  await call(page, 'leave');
+  const out = await page.evaluate(async (sid) => {
+    const t = (window as unknown as { __tohn: T }).__tohn, here = (window as unknown as { __here: () => Promise<void> }).__here, off: number[] = [];
+    for (let n = 0; n < 60 * 4; n++) {
+      t.frame(1 / 60, false); if (n % 10 === 9) await here();
+      const d = t.towerDebug(), r = Math.hypot(d.cam[0], d.cam[2]);
+      if (d.doorSlot >= 0 && r > 6.9) off.push(Math.abs(d.slots.find((s: { sid: number }) => s.sid === sid).y - d.roomY - 1.128));
+    }
+    return { off: Math.max(0, ...off), pictures: off.length };
+  }, mine);
+  if (!still) expect(out.pictures, 'pictures of its windows on the way out').toBeGreaterThan(8);
+  expect(out.off, 'metres its windows were from the room you came out of').toBeLessThan(0.02);
+  await step(page, 150);
+  const after = await slot(); expect(after.label, 'its sign says where it is now').toBe(before.label.replace(/^0/, '3')); expect(before.y - after.y, 'three floors down').toBeCloseTo(3 * STOREY, 1);
+  await expect(page.locator('#focus')).toContainText('1Password'); expect(Math.abs(after.eye - after.y), 'and you\'re in front of it').toBeLessThan(6);
+});
+
 test('out of small rooms, too, under a low ceiling or not: never through it, and through nobody', async ({ page }) => {
   await fixed(page);
   for (const [fx, low] of [['n5', true], ['n50', false]] as const) {
@@ -136,7 +211,7 @@ test('out of small rooms, too, under a low ceiling or not: never through it, and
       if ((await floor(page)).mode === 'tower') { await call(page, 'enter', 0); await until(page, 'in', (t) => t.mode() === 'floor'); await step(page, 180); }
       await call(page, k % 2 ? 'goTo' : 'sit', k >> 1); await step(page, 130);
       const g = await leave(page), what = `${fx}, table ${k >> 1}, ${k % 2 ? 'on foot' : 'seated'}: `;
-      expect(g.top, `${what}metres up, inside, at the most`).toBeLessThan(height - 0.05);
+      expect(g.top, `${what}metres up, inside, at the most`).toBeLessThan(height - 0.05); expect(g.lid, `${what}metres to the ceiling`).toBeGreaterThan(0.05);
       expect(g.close, `${what}metres from the lens to the nearest head`).toBeGreaterThan(0.4);
       expect(g.off, `${what}outside, degrees from the middle of the picture to the floor you've left`).toBeLessThan(15);
       expect(g.swing, `${what}degrees a second the picture turned`).toBeLessThan(45);

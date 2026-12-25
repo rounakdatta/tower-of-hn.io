@@ -175,6 +175,29 @@ test('following the floor, the camera faces whoever speaks: from across their ta
   expect(chairs, 'tables opened from a chair').toBeGreaterThan(20);
 });
 
+test('in a low room, too, the camera goes from table to table over people\'s heads', async ({ page }) => {
+  // (as far under its ceiling as in a hall, that was as high as their heads are: of fifteen flights in rooms of a few people,
+  // one was through somebody's. Here: the first three tables of a floor, a few comments each, brief ones)
+  test.skip(!!test.info().project.use.hasTouch, 'the same flights on a phone');
+  await page.route((u) => u.pathname.startsWith('/fx/n50/live/f/'), async (r) => { const f = await (await r.fetch()).json(); await r.fulfill({ json: { ...f, tables: f.tables.filter((t: { turns: unknown[] }) => t.turns.length > 1).slice(0, 3).map((t: { turns: unknown[] }) => ({ ...t, turns: t.turns.slice(0, 3) })) } }); });
+  await page.route((u) => u.pathname.startsWith('/fx/n50/live/c/'), async (r) => { const side = await (await r.fetch()).json(), c = side.clips[0], n = 60; await r.fulfill({ json: { ...side, dur: 2, clips: [{ ...c, d: 2, env: c.env.slice(0, n), shape: c.shape.slice(0, n) }] } }); });
+  await enter(page, 'n50', '&narrate');
+  const { height } = await floor(page); expect(height, 'a low room').toBeLessThan(2.6);
+  const hops = await page.evaluate(async () => {
+    const t = (window as unknown as { __tohn: Record<string, (...a: any[]) => any> }).__tohn, all: { far: number; up: number; near: number }[] = []; let way: number[][] = [], near = 9;
+    for (let n = 0; n < 1500; n++) {
+      t.frame(1 / 30, false); if (n % 10 === 9) await new Promise((r) => setTimeout(r, 2));
+      const c = t.scene().cam as number[];
+      if (t.floorView().busy) { way.push([c[0], c[1] - t.towerDebug().roomY, c[2]]); near = Math.min(near, ...t.everybody().map((p: { x: number; y: number; z: number }) => Math.hypot(p.x - c[0], p.y - c[1], p.z - c[2]))); continue; }
+      if (way.length) { const a = way[0], z = way[way.length - 1], from = (p: number[]) => Math.hypot(p[0] - a[0], p[2] - a[2]), far = from(z), mid = way.reduce((m, p) => (Math.abs(from(p) - far / 2) < Math.abs(from(m) - far / 2) ? p : m)); all.push({ far, up: mid[1], near }); }
+      way = []; near = 9;
+    }
+    return all.filter((h) => h.far > 2.5);
+  });
+  expect(hops.length, 'flights across the room').toBeGreaterThan(2);
+  for (const h of hops) { expect(h.up, `metres up, half way (of ${h.far.toFixed(1)} m)`).toBeGreaterThan(1.95); expect(h.up, 'and under the ceiling').toBeLessThan(height - 0.25); expect(h.near, 'metres to the nearest head').toBeGreaterThan(0.25); }
+});
+
 test('a drag asks the voice server for nothing; letting go asks once at most', async ({ page }) => {
   await enter(page, 'onepassword', '&narrate');
   await page.request.get('/__wants');
@@ -274,7 +297,8 @@ test('reduced motion: the same room at every moment, without the growing and the
     return { cut, far };
   });
   for (const go of [['sit', 0], ['a hand on the line'], ['standUp'], ['goTo', 9], ['sit', 9]]) {
-    // (dragging the line at a table brings its wide shot back)
+    // (dragging the line at a table brings its wide shot back, from whoever the picture was on)
+    if (go[0] === 'a hand on the line') await page.evaluate(() => { const t = (window as unknown as { __tohn: Record<string, (...a: any[]) => any> }).__tohn; t.look(t.people()[0].name); t.frame(1 / 30, false); });
     const held = go[0] === 'a hand on the line' ? await drag(page, 0.3, 0.5, 4, 0) : void await call(page, go[0] as string, ...go.slice(1)), f = await flown();
     await held?.up();
     expect(f.cut, `${go.join(' ')}: a cut`).toBeGreaterThan(0); expect(f.far, 'metres in a frame, but for that').toBeLessThan(0.02);

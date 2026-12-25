@@ -459,9 +459,11 @@ export class Director {
     const left = cur ? this.left(cur, at) : 0;
     if (this.heroAt && now > this.heroAt) {
       this.heroAt = 0;
-      // (a "No!" is over by now, and what somebody else says to it has begun)
-      if (cur && cur.who !== this.heroWho) { if (left > LOOK) this.speakerShot(cur.who); return; }
-      if (left > LOOK) this.hero(this.heroWho, this.heroA);
+      // (a "No!" is over by now, and what somebody else says to it has begun. But whoever begins by quoting somebody at the table
+      // has them say it, and is on their feet all the same: the one to look at)
+      const quoted = !!cur && cur.who !== this.heroWho && this.ix(cur.turn.by) === this.heroWho;
+      if (cur && cur.who !== this.heroWho && !quoted) { if (left > LOOK) this.speakerShot(cur.who); return; }
+      if (left > LOOK || quoted) this.hero(this.heroWho, this.heroA);
       // after a few seconds of the speaker on their feet, the one on the receiving end
       this.reactionAt = cur && cur.end - at > 5 ? now + 2.8 : 0;
       return;
@@ -487,7 +489,7 @@ export class Director {
       // whoever was speaking behind it. Another angle (once: a shot that was never clear is the best there is), but not two
       // cuts on top of each other: the next one may be due any moment
       this.behind = this.covered(cur.who, this.rig.pos) ? this.behind + dt : 0;
-      const due = Math.min(left, (this.heroAt || Infinity) - now, (this.reactionAt || Infinity) - now);
+      const due = Math.min(left, cur.end - at, (this.heroAt || Infinity) - now, (this.reactionAt || Infinity) - now);
       if (this.behind > 0.3 && due > LOOK) this.speakerShot(cur.who);
     }
   }
@@ -789,8 +791,9 @@ export class Director {
     }
     if (o.dry) return bestScore;
     if (!best) best = target.clone().add(dir.clone().multiplyScalar(dist)).setY(target.y + lift);
-    // (another angle on the same face, and the best there is comes out where the camera is)
-    const same = (o.how ?? 'cut') === 'cut' && !this.rig.waiting && this.rig.fovTarget === fov && this.rig.pos.distanceTo(best) < TWITCH && this.rig.target.distanceTo(target) < TWITCH;
+    // (another angle on the same face, and the best there is comes out where the camera is. Round a head in the way, a hand's
+    // breadth will do)
+    const same = this.behind <= 0.3 && (o.how ?? 'cut') === 'cut' && !this.rig.waiting && this.rig.fovTarget === fov && this.rig.pos.distanceTo(best) < TWITCH && this.rig.target.distanceTo(target) < TWITCH;
     this.rig.fovTarget = fov;
     this.exposure = o.exposure ?? 1;
     this.onCamera = subjects[0]?.i ?? -1;

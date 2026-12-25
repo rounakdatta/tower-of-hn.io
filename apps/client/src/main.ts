@@ -5,7 +5,7 @@ import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { dof } from 'three/addons/tsl/display/DepthOfFieldNode.js';
 import { LiveSync, type Floor, type Head, type Turn } from './sync.ts';
 import { AudioEngine } from './audio.ts';
-import { floorY, FLOOR_H, R, TOWER_TOP } from './city.ts';
+import { floorY, FLOOR_H, R, TOWER_TOP, windows } from './city.ts';
 import { buildSky, buildCity, buildSnow, Tower, uTime, uBeacon, uDry, uNeon, uNeonOf, ROOM } from './world.ts';
 import { TowerCam } from './towercam.ts';
 import { Interior, uLift, type TableSpot } from './interior.ts';
@@ -438,6 +438,9 @@ function stopFollow() {
   rig.drop();
   walk.begin(camera.position, Math.atan2(rig.target.x - camera.position.x, rig.target.z - camera.position.z));
 }
+/** As high as a flight across the hall goes: well under the ceiling, but over people's heads in the lowest of them too (well
+ *  under its ceiling was as high as those heads are, and in a room of five it went through one) */
+const highest = () => roomY + Math.max(hallView.height - 0.8, Math.min(2, hallView.height - 0.3));
 function followFrame() {
   if (!follow || mode !== 'floor' || !building || scrubber.scrubbing || floorBefore) return;
   // the comment being said; once it's nearly said, the next one: the camera sets off so it's there as that one starts
@@ -463,7 +466,7 @@ function followFrame() {
   const d = camera.position.distanceTo(cam);
   // a long hop goes up over the hall on the way (you see the floor, and where you're going); a short one stays low
   const mid = camera.position.clone().lerp(cam, 0.5);
-  mid.y = Math.min(roomY + hallView.height - 0.8, Math.max(camera.position.y, cam.y) + Math.min(6, d * 0.2));
+  mid.y = Math.min(highest(), Math.max(camera.position.y, cam.y) + Math.min(6, d * 0.2));
   const midLook = rig.target.clone().lerp(head, 0.5);
   moveCam([camera.position.clone(), mid, cam], [rig.target.clone(), midLook, head.clone()], followHop = followTime(d));
 }
@@ -562,7 +565,7 @@ function floorLand(at: THREE.Vector3, yaw: number | THREE.Vector3) {
   const { stand, look, begin, steer } = landing(at, yaw), from = camera.position.clone(), d = Math.hypot(from.x - stand.x, from.z - stand.z);
   if (walk.enabled) { rig.pos.copy(camera.position); rig.target.copy(walk.look); rig.matchLens(); walk.disable(); }
   rig.fovTarget = 56;
-  const over = Math.max((from.y + stand.y) / 2, Math.min(roomY + hallView.height - 0.8, stand.y + Math.min(6, d * 0.2)));
+  const over = Math.max((from.y + stand.y) / 2, Math.min(highest(), stand.y + Math.min(6, d * 0.2)));
   moveCam([from, from.clone().lerp(stand, 0.55).setY(over), stand], [rig.target.clone(), look, look], followTime(d), () => {
     if (mode !== 'floor' || follow || scrubber.scrubbing) return;      // (asked to follow on the way down: it goes on from here)
     begin();
@@ -695,10 +698,11 @@ function floorMap() {
 function seatActors(s: TableSpot) {
   for (const st of floorMode.plan?.tables[s.index]?.seats ?? []) {
     if (st.who < 0 || !floorMode.here(st.who)) continue;
-    const name = floorMode.plan!.people[st.who].name, i = crowd.index(name), over = i >= 0 && (room.bound(i) !== s || crowd.isWalking(i));
+    const { name, seated } = floorMode.plan!.people[st.who], i = crowd.index(name);
+    const over = i >= 0 && (room.bound(i) !== s || crowd.isWalking(i) || (seated && !crowd.people[i].pose.seated));
     // (still over at another table, where they'd been called to say something, or on their way back from it: gone from
     // there, and in it. You had an empty chair in front of you for as long as it took them to cross the hall; and called
-    // back to say something here, they came to stand beside it)
+    // back to say something here, they came to stand beside it, and stood there still if you sat down after they had)
     if (over) { room.forget(i); room.leave(i); crowd.hide(i, true); }
     if (over || i < 0) hallStage.seat(name, s, over);
   }
@@ -977,15 +981,24 @@ function sayLive(h: Head) {
 }
 // (it went on saying live, with nobody at the other end)
 sync.onLink = (up) => { if (!sync.head) return; if (up) sayLive(sync.head); else ui.live('Reconnecting…', false); };
-sync.onHead = (h: Head, prev) => {
-  syncReplies();
+/** The tower's floors in the front page's order. As long as you're in one, or on your way in or out, they stay as they are: the
+ *  hall is where its floor was when you came, and with that gone up or down meanwhile you came out through another's shut windows.
+ *  (And every change draws their signs anew, 16 MB of them, in the middle of a conversation.) They go to their places once
+ *  you're back outside. */
+function reorder(now = mode === 'tower' && doorSlot < 0) {
+  const h = sync.head;
+  if (!h || !now) return;
   tower.setOrder(h.tower, h.stories, h.act, clock, camDir2(), h.people, h.heat);
-  cam.floors = h.tower.length;
   // the focus is a story, not a height: when the front page reorders, it follows its story
   const r = focusSid >= 0 ? h.tower.indexOf(focusSid) : -1;
   if (r >= 0 && r !== cam.rank) { cam.rank = r; cam.yTarget = floorY(r); }
   else if (r < 0 && cam.rank >= 0 && h.tower[cam.rank] !== undefined) focusSid = h.tower[cam.rank];
   if (cam.enabled) showFocus();
+}
+sync.onHead = (h: Head, prev) => {
+  syncReplies();
+  cam.floors = h.tower.length;
+  reorder();
   const act = sayLive(h);
   const talking = h.tower.reduce((n, id) => n + (h.stories[id]?.[2] ?? 0), 0);
   const st = document.getElementById('stats');
@@ -1152,13 +1165,24 @@ async function enterFloor(sid: number, push = false, listen = false) {
   void listen;
   hush();
   if (!sync.head) return;
-  const rank = sync.head.tower.indexOf(sid), nth = ++entering;
+  const nth = ++entering;
   // (a button that seems to do nothing is pressed again, or given up on)
-  const slow = setTimeout(() => ui.toast('Opening the floor…'), 700), floor = await sync.floor(sid);
+  const slow = setTimeout(() => ui.toast('Opening the floor…'), 700), floor = await sync.floor(sid), rank = sync.head.tower.indexOf(sid);
   clearTimeout(slow);
   if (nth !== entering) return;                            // (another floor picked while this one was on its way, or you've left: that, then)
   if (!floor && rank >= 0) ui.toast('That floor isn’t answering. Try again', () => enterFloor(sid, push, listen));
   if (!floor || rank < 0) return;
+  if (mode === 'tower') { flyIn(sid, floor, rank, push); return; }
+  // straight from another floor (nobody was on it): the screen dips, and you're outside this one's windows. (You flew there up or
+  // down the inside of the tower: half a second of black, and then the street)
+  const a = Math.atan2(camera.position.x, camera.position.z), y = floorY(rank) - FLOOR_H * 0.47, from = new THREE.Vector3(Math.sin(a) * (R + 22), y + 4, Math.cos(a) * (R + 22)), look = new THREE.Vector3(0, y + 1.1, 0);
+  walk.disable(); walk.ghost(false); map.show(false); ui.clearLabels(); ui.hint('');
+  rig.cut(from, look, 0, clock + DARK, () => { camera.position.copy(from); cam.look.copy(look); flyIn(sid, floor, rank, push); tower.settle(); });
+}
+/** From where the camera is, outside, in through the glass of this floor. */
+function flyIn(sid: number, floor: Floor, rank: number, push: boolean) {
+  const nth = entering;
+  reorder(true);                                           // (straight from another, or on the way out of it, it was still to come)
   if (linked && linked !== sid) deepT = null;              // (a link's moment is its own floor's)
   if (activeStory >= 0 && activeStory !== sid) sync.unwatch(activeStory);
   activeStory = sid; activeFloor = floor; focusSid = sid;
@@ -1231,7 +1255,7 @@ async function enterFloor(sid: number, push = false, listen = false) {
     && spots.every((sp) => sp.bar || Math.hypot(sp.pos.x - q.x, sp.pos.z - q.z) > sp.radius + 1.5);
   // (search near where we come in: a little either side along the glass, a little further in)
   let stand = at(R - 1.7, EYE);
-  if (building) { const q = floorMode.landing(out.x, out.y); stand = new THREE.Vector3(q.x, roomY + EYE, q.z); }
+  if (building) { const q = floorMode.landing(roomYaw); stand = new THREE.Vector3(q.x, roomY + EYE, q.z); }
   else for (let k = 1; k < 30 && !free(stand); k++) {
     const a = roomYaw + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 0.12, r = R - 1.5 - (k % 3) * 0.45;
     stand = new THREE.Vector3(Math.sin(a) * r, roomY + EYE, Math.cos(a) * r);
@@ -1240,10 +1264,12 @@ async function enterFloor(sid: number, push = false, listen = false) {
   if (v2 && !building) stage.fill(floor, [...interior.keepClear(), { x: stand.x, z: stand.z, r: 1.35 }, { x: out.x * (R - 0.6), z: out.y * (R - 0.6), r: 1.2 }], roomY);
   rig.pos.copy(camera.position); rig.target.copy(cam.look);
   rig.matchLens(); rig.fovTarget = 56;                     // the flight starts with the lens as it is: no pop
-  const far = camera.position.distanceTo(at(R + 14, 3.2));
+  // (in through the window in front of where you'll stand)
+  const way = building ? Math.atan2(stand.x, stand.z) : windows(roomYaw)[0], by = (r: number, h: number) => new THREE.Vector3(Math.sin(way) * r, roomY + h, Math.cos(way) * r);
+  const far = camera.position.distanceTo(by(R + 14, 3.2));
   // evenly spaced and level on the way in: a long first leg made the spline dip a floor before the glass
   // through the middle of the windows (they run from 0.3 to 1.6 m), never the title sign above them
-  rig.fly([camera.position.clone(), at(R + 14, 2.4), at(R + 5.5, 1.35), at(R + 1.6, 1.15), at(R - 0.4, 1.2), stand],
+  rig.fly([camera.position.clone(), by(R + 14, 2.4), by(R + 5.5, 1.35), by(R + 1.6, 1.15), by(R, 1.17), stand],
     [cam.look.clone(), new THREE.Vector3(0, roomY + 1.1, 0), new THREE.Vector3(0, roomY + 1.0, 0), centre, centre.clone(), centre.clone()],
     Math.max(2.6, Math.min(4.0, 2.0 + far / 26)), clock, () => {
       if (activeStory !== sid || mode !== 'floor') return;
@@ -1507,7 +1533,7 @@ function wayOut(p: THREE.Vector3, at: (r: number, h: number) => THREE.Vector3) {
   const cr = Math.hypot(p.x, p.z);
   if (cr > (building ? hallView.uClip.value : R)) return [];   // (you were still on your way in: just back again)
   if (cr > R - 0.3 || p.y > roomY + 2.6) return null;
-  const exit = at(R - 0.3, 1.65), far = Math.hypot(exit.x - p.x, exit.z - p.z), over = (k: number) => p.clone().lerp(exit, k).setY(roomY + 2.4);
+  const exit = at(R, 1.65), far = Math.hypot(exit.x - p.x, exit.z - p.z), over = (k: number) => p.clone().lerp(exit, k).setY(roomY + 2.4);
   const ways = far > 2.5 && building && hallView.height > 2.8 ? [far < 5 ? [over(0.5)] : [over(1.6 / far), over(1 - 1.6 / far)], []] : [[]];
   return ways.map((up) => [...up, ...(far > 0.5 ? [exit] : []), at(R + 6, 2.3)]).find((way) => !throughSomebody([p, ...way])) ?? null;
 }
@@ -1549,16 +1575,15 @@ function leaveFloor() {
   // the glass on your side of the room, and from a table by the window you looked at the night until you'd turned round)
   const p = camera.position.clone(), dir = new THREE.Vector3(p.x - look0.x, 0, p.z - look0.z);
   if (dir.lengthSq() < 1e-4) dir.set(Math.sin(cam.theta), 0, Math.cos(cam.theta));
-  dir.normalize();
-  const at = (r: number, h: number) => new THREE.Vector3(dir.x * r, roomY + h, dir.z * r), { pos, look } = cam.poseAt(r, Math.atan2(dir.x, dir.z));
-  const land = () => { if (mode === 'tower') { cam.resume(r); showFocus(); } };
+  const by = windows(Math.atan2(dir.x, dir.z))[0], at = (r: number, h: number) => new THREE.Vector3(Math.sin(by) * r, roomY + h, Math.cos(by) * r), { pos, look } = cam.poseAt(r, by);
+  const land = () => { if (mode === 'tower') { cam.resume(r); reorder(true); } };
   rig.pos.copy(p); rig.target.copy(look0); rig.matchLens(); rig.fovTarget = 45;
   const way = wayOut(p, at);
   if (way || rig.still) {
     rig.fly([p, ...(way ?? []), pos], [look0, look], 2.8, clock, land, undefined, true);
     // (its walls close in as you go. They were the tower's from the first frame: everything further out than its glass, tables,
     // people, half the floor, was gone from in front of you before you had moved)
-    if (building) hallView.close(clock, Math.max(0.35, rig.until((q) => Math.hypot(q.x, q.z) > R)));
+    if (building && !rig.still) hallView.close(clock, Math.max(0.35, rig.until((q) => Math.hypot(q.x, q.z) > R)));
   } else {
     const out = at(R + 2, 1.6);                            // just outside the windows, looking in, and still backing away
     rig.cut(out, at(0, 1.2), 0, clock + DARK, () => { if (building) hallView.shut(); rig.fly([out, at(R + 9, 2.4), pos], [at(0, 1.2), look], 2.4, clock, land, undefined, true); });
@@ -1975,6 +2000,7 @@ function frame(dt: number, draw = true) {
     interior.hallShown(inside);
     // (through the glass and in: the building's walls draw back to where the floor needs them)
     if (building && inside && !revealed && mode === 'floor') { revealed = true; hallView.open(clock, reducedMotion ? 0 : 1.8); }
+    hallView.eye = inside ? p.y - roomY : 0;
     if (inside) { tower.hidden = doorSlot; tower.inside = building || interior.galleryCount > 0; interior.presence(1); hallView.presence = 1; }
     else {
       tower.hidden = -1; tower.inside = false;
@@ -2314,7 +2340,7 @@ if (recording) {
     /** (FLOOR_TIMELINE) the building: is this room one, how big, the moment shown, and what's in it then */
     floor: () => {
       const c = floorMode.clock, k = floorMode.latest;
-      return { on: building, webgpu: !!(renderer as unknown as { backend?: { isWebGPUBackend?: boolean } }).backend?.isWebGPUBackend, R: +ROOM.R.toFixed(2), height: +hallView.height.toFixed(2), clip: +hallView.uClip.value.toFixed(2), revealed, t: floorMode.t, end: floorMode.end, u: floorMode.u(),
+      return { on: building, webgpu: !!(renderer as unknown as { backend?: { isWebGPUBackend?: boolean } }).backend?.isWebGPUBackend, R: +ROOM.R.toFixed(2), height: +hallView.height.toFixed(2), top: +hallView.top.toFixed(3), clip: +hallView.uClip.value.toFixed(2), revealed, t: floorMode.t, end: floorMode.end, u: floorMode.u(),
         tables: spots.length, people: c?.people.length ?? 0, here: c ? Array.from({ length: c.people.length }, (_, i) => floorMode.here(i)).filter(Boolean).length : 0,
         drawn: hallAudience.drawn(), said: k, by: c && k >= 0 ? c.comments[k].by : null, playing: floorPlaying(), mode, line: !!floorLine, band: floorLine?.band() ?? null,
         valuetext: document.querySelector('#timeline .tl-knob')?.getAttribute('aria-valuetext') ?? '', flipped: floorMode.flipped, looked: floorMode.looked };

@@ -1030,7 +1030,7 @@ test('...and sit down at their own table before they\'ve gone, and they\'re in t
   for (const g of guests) { expect(g.actors, `${g.name} is there, once`).toBe(1); expect(g.off, 'metres from their chair').toBeLessThan(0.05); }
 });
 
-test('...and so is whoever was on their way back to it, from the next table, to say something', async ({ page }) => {
+test('...and so is whoever was on their way back to it, from the next table, to say something, or had just come', async ({ page }) => {
   // (whoever is on their way to your table as you sit down comes: those with a chair at it came to stand beside it)
   await enter(page, 'onepassword', '&t=1h');
   const back = await page.evaluate(async () => {
@@ -1044,7 +1044,9 @@ test('...and so is whoever was on their way back to it, from the next table, to 
         t.goTo(j); await step(60);
         t.callOver(name, j); await step(150);
         if (t.callOver(name, k) !== 'coming') continue;
-        await step(12);
+        // (or there already, on their feet beside it)
+        await step(out.length % 2 ? 210 : 12); const stood = (t.people() as P[]).find((p) => p.name === name)!, chair = t.floorPlace(name);
+        if (Math.hypot(stood.x - chair.x, stood.z - chair.z) < 0.3) continue;
         t.sit(k); await step(30);
         const own = t.floorPlace(name), now = (t.people() as P[]).filter((p) => p.name === name);
         out.push({ name, off: now[0] ? Math.hypot(now[0].x - own.x, now[0].z - own.z) : 99, actors: now.length, bodies: (t.everybody() as (P & { see: number })[]).filter((p) => p.name === name && p.see > 0.02).length });
@@ -1486,6 +1488,35 @@ test('a link someone brings up floats over their hair, not across a face, howeve
   expect(moved.new, 'px from the newcomer').toBeGreaterThan(40); expect(moved.back).toBeLessThan(4);
   await call(page, 'standUp');
   expect(await pressed(), 'nobody showing it').toMatchObject({ on: false, seen: false, hit: false });
+});
+
+test('whoever gets up to say something is who you see, though they begin with what they\'re answering, in the voice of whoever said it', async ({ page }) => {
+  test.skip(!!test.info().project.use.hasTouch, 'once will do');
+  const answers = new Map(FLOOR.tables.flatMap((t) => t.turns.map((u) => [u.id, t.turns.find((x) => x.id === u.replyTo)?.by] as const)));
+  await page.route((u) => /^\/fx\/onepassword\/live\/c\//.test(u.pathname), async (r) => {
+    const side = await (await r.fetch()).json(), who = answers.get(+/c\/(\d+)\./.exec(r.request().url())![1]);
+    await r.fulfill({ json: { ...side, clips: [...(who ? [{ ...side.clips[0], who }] : []), side.clips[0]] } });
+  });
+  await fixed(page);
+  await enter(page, 'onepassword', '&narrate&t=2h&force=angry');
+  // (from the moment the camera is on somebody getting up: the first shot after it, if somebody else's words are still being said)
+  const up = await page.evaluate(async () => {
+    const t = (window as unknown as { __tohn: T }).__tohn, here = (window as unknown as { __here: () => Promise<void> }).__here, out: { by: string; mouth: string; shot: string }[] = [];
+    for (const k of [0, 2, 3]) {
+      t.sit(k); let was = t.shot() as string;
+      for (let n = 0; n < 1500; n++) {
+        if (n % 10 === 0) await here();
+        t.frame(1 / 30, false);
+        const shot = t.shot() as string, l = t.saying(); if (shot === was) continue;
+        if (was.startsWith('rise') && l && l.mouth && l.mouth !== l.by && l.left > 0.5) out.push({ by: l.by, mouth: l.mouth, shot });
+        was = shot;
+      }
+      t.standUp(); for (let n = 0; n < 60; n++) t.frame(1 / 30, false);
+    }
+    return out;
+  });
+  expect(up.length, 'people who got up and began with a quote').toBeGreaterThan(2);
+  expect(up.filter((u) => !u.shot.includes(u.by)), 'and the camera went to somebody else').toEqual([]);
 });
 
 for (const how of ['as they are', 'everybody brief', 'everybody brief, and up out of their chair']) test(`table after table, ${how}: nobody is a face that flashes by, and no cut only makes the picture twitch`, async ({ page }) => {

@@ -2,8 +2,16 @@
 import { smooth01 } from './util.ts';
 
 export const FLOORS = 30, FLOOR_H = 2.4, R = 7, LOBBY_H = 4.2;
-/** the posts in the glass of its own rooms, all the way round */
-export const POSTS = 56;
+/** the posts in the glass of its own rooms, and the windows a floor has seen from outside, all the way round */
+export const POSTS = 56, PANES = 132;
+/** The ways through the tower's glass, the nearest to `yaw` first (which way out from the middle each is): the middle of every
+ *  window that has no post behind it. (Two flights in five went through the frame, or a post: for a moment that was all there was.) */
+export function windows(yaw: number): number[] {
+  const turn = yaw / (2 * Math.PI), first = Math.floor(turn * PANES) - PANES / 2;
+  return Array.from({ length: PANES }, (_, k) => (first + k + 0.5) / PANES)
+    .filter((w) => Math.abs(w * POSTS - Math.round(w * POSTS)) / POSTS > 0.2 / (2 * Math.PI * R))
+    .sort((a, b) => Math.abs(a - turn) - Math.abs(b - turn)).map((w) => w * 2 * Math.PI);
+}
 export const floorY = (rank: number) => LOBBY_H + (FLOORS - 1 - rank) * FLOOR_H + FLOOR_H / 2;
 export const TOWER_TOP = LOBBY_H + FLOORS * FLOOR_H;
 

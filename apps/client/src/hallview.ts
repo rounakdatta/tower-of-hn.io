@@ -6,9 +6,10 @@
 // one has the floor. Those are what you see from across the hall, or from above while scrubbing: where the
 // conversation is, and how much of it there is.
 //
-// Coming in from the tower, the hall is first only as wide as the tower's own room (the glass you flew through);
-// then its walls draw back to where the floor needs them, a warm line running out across the boards ahead of them,
-// and everything beyond appears as the line passes. Everything of the hall is drawn only inside that circle (uClip).
+// Coming in from the tower, the hall is first only as wide and as high as the tower's own room (the glass you flew
+// through); then its walls draw back to where the floor needs them and its ceiling goes up with them, a warm line running
+// out across the boards ahead, and everything beyond appears as the line passes. Everything of the hall is drawn only
+// inside that circle (uClip).
 import * as THREE from 'three/webgpu';
 import { positionWorld, cameraPosition, normalize, vec3, fract, smoothstep, floor as tfloor, mix, float, uv, sin, uniform, instancedBufferAttribute, length, vec2, abs, min, step, positionLocal, positionGeometry, normalView } from 'three/tsl';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -26,6 +27,8 @@ const HALL_CHAIRS = HALL_TABLES * 8;
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
 /** a pendant lamp hangs this high over its table */
 export const LAMP_Y = FLOOR_H * 0.8;
+/** the ceiling of the tower's own rooms (m) */
+const LOW = FLOOR_H * 0.93;
 /** the tops of a table and of a high one (m) */
 export const TABLE_TOP = 0.765, TALL_TOP = 1.06;
 
@@ -39,7 +42,14 @@ export class HallView {
   /** the warm line at the clip's edge while it moves (0: none) */
   readonly uEdge = uniform(0);
   R = TOWER_R;
-  height = FLOOR_H * 0.93;
+  height = LOW;
+  /** how high whoever's looking is over its floor (0: they're outside) */
+  eye = 0;
+  /** How high the ceiling is now: as low as the tower's own rooms' until you're through the glass, then up as the walls draw
+   *  back, and never down on whoever's looking. (As high as the hall's from the moment you chose a floor, it stood over the
+   *  tower's roof on all its posts, a cage round the neon; and coming in to any other, the floor above was a black lid over
+   *  half the picture that went in one frame.) */
+  get top() { return this.ceil.position.y; }
   private floorMesh: THREE.Mesh;
   private ceil: THREE.Mesh;
   private edge: THREE.Mesh;
@@ -186,9 +196,8 @@ export class HallView {
     this.R = plan.R;
     // a high hall for a wide floor (a ceiling at a man's height over fifty metres of floor is a cellar), never lower
     // than the tower's own room
-    this.height = Math.max(FLOOR_H * 0.93, Math.min(11, plan.R * 0.3));
+    this.height = Math.max(LOW, Math.min(11, plan.R * 0.3));
     this.group.position.y = this.glow.position.y = roomY;
-    this.ceil.position.y = this.height;
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
     let chair = 0, shade = 0;
     const n = Math.min(HALL_TABLES, plan.tables.length);
@@ -280,20 +289,22 @@ export class HallView {
       this.uEdge.value = Math.sin(Math.PI * k) * (r.to > r.from ? 1 : 0.5);
       if (k >= 1) { this.reveal = null; this.uEdge.value = 0; }
     }
-    const wall = Math.min(this.R, this.uClip.value);
-    if (Math.abs(wall - this.postsAt) > 0.01) this.place(wall);
+    const wall = Math.min(this.R, this.uClip.value), top = Math.min(this.height, Math.max(this.over(wall), this.eye + 0.35));
+    if (Math.abs(wall - this.postsAt) > 0.01 || Math.abs(top - this.top) > 0.005) this.place(wall, top);
   }
+  /** how high the ceiling is over walls `w` from the middle */
+  private over(w: number) { return this.R > TOWER_R ? LOW + (this.height - LOW) * Math.max(0, Math.min(1, (w - TOWER_R) / (this.R - TOWER_R))) : this.height; }
 
   private tmp = { m: new THREE.Matrix4(), q: new THREE.Quaternion(), p: new THREE.Vector3(), s: new THREE.Vector3() };
   /** the floor, the ceiling, the edge line and the glass at radius w */
-  private place(w: number) {
-    this.postsAt = w;
+  private place(w: number, h = this.over(w)) {
+    this.postsAt = w; this.ceil.position.y = h;
     const fr = Math.max(0.1, w - 0.02);
     this.floorMesh.scale.set(fr, fr, 1);
     this.ceil.scale.set(w, w, 1);
     this.edge.scale.set(this.uClip.value, this.uClip.value, 1);
     this.edge.visible = this.uEdge.value > 0.001;
-    const { m, q, p, s } = this.tmp, h = this.height;
+    const { m, q, p, s } = this.tmp;
     let n = 0;
     posts(w, this.R, (turn, thick) => {
       if (thick < 0.01) return;

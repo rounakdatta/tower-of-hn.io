@@ -8,6 +8,7 @@
 import * as THREE from 'three/webgpu';
 import { floorClock, tableAt, latest, presentAt, uOf, RoomAt, type FloorClock, type TableNow } from './floortime.ts';
 import { planFloor, type Plan } from './building.ts';
+import { R, windows } from './city.ts';
 import type { HallView, TableLook } from './hallview.ts';
 import type { Audience } from './audience.ts';
 import type { Floor } from './sync.ts';
@@ -87,20 +88,20 @@ export class FloorMode {
     return this.spots;
   }
 
-  /**
-   * Where you stand when you come in: just inside the tower's glass where you came through (dx, dz: that way, from the
-   * middle), in an aisle (clear of every table's people), a little either side if that's taken.
-   */
-  landing(dx: number, dz: number): { x: number; z: number } {
-    const plan = this.plan, base = Math.atan2(dx, dz);
-    if (!plan) return { x: dx * 5.3, z: dz * 5.3 };
-    const clear = (x: number, z: number) => plan.tables.reduce((m, t) => Math.min(m, Math.hypot(x - t.x, z - t.z) - t.foot), Infinity);
-    let best = { x: Math.sin(base) * 5.3, z: Math.cos(base) * 5.3 }, room = -Infinity;
-    for (let k = 0; k < 120; k++) {
-      const a = base + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 0.05, r = 5.6 - (Math.floor(k / 40)) * 0.6;
-      const x = Math.sin(a) * r, z = Math.cos(a) * r, c = clear(x, z);
-      if (c >= 0.45) return { x, z };
-      if (c > room) { room = c; best = { x, z }; }
+  /** Where you stand when you come in, and with that the window you come in by: just inside the tower's glass the way you came
+   *  (`yaw`), or a little either side; in an aisle, clear of every table's people, if there is one, and past nobody who's there
+   *  now. (Only the tables were asked about, and all the way round: into one busy floor in ten it was through somebody's head,
+   *  and into one in five right across the middle of the room.) */
+  landing(yaw: number): { x: number; z: number } {
+    const there = this.plan?.people.filter((_, i) => this.here(i)) ?? [];
+    let best = { x: 0, z: 0 }, most = -Infinity;
+    for (const way of windows(yaw).slice(0, 20)) for (const r of [5.6, 5, 4.4]) {
+      const sx = Math.sin(way), sz = Math.cos(way), x = sx * r, z = sz * r;
+      const aisle = (this.plan?.tables ?? []).reduce((m, t) => Math.min(m, Math.hypot(x - t.x, z - t.z) - t.foot), 0.45);
+      const past = there.reduce((m, p) => { const k = Math.max(r, Math.min(R, p.x * sx + p.z * sz)); return Math.min(m, Math.hypot(p.x - sx * k, p.z - sz * k)); }, Infinity);
+      const room = Math.min(aisle, (past - 0.6) * 10);
+      if (room > most) { most = room; best = { x, z }; }
+      if (room >= 0.45) return best;
     }
     return best;
   }

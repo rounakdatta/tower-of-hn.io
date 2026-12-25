@@ -1,7 +1,7 @@
 // What stands between you and the tower.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { above, blocks, floorY, LOBBY_H, R, TOWER_TOP, type Block } from './city.ts';
+import { above, blocks, floorY, LOBBY_H, PANES, POSTS, R, TOWER_TOP, windows, type Block } from './city.ts';
 
 /** does the way from p to q go through this building */
 function through(b: Block, p: number[], q: number[]) {
@@ -29,4 +29,20 @@ test('whichever floor you look at, from whichever side and however far off, no b
   // (nothing in the way is easy with no city: it stands close round the tower, and high further off)
   assert.ok(city.filter((b) => Math.hypot(b.x, b.z) < 60).length > 25, 'buildings round the tower');
   assert.ok(city.filter((b) => b.h > 30).length > 50 && Math.max(...city.map((b) => b.h)) > TOWER_TOP * 0.6, 'high ones');
+});
+
+test('from whichever side you come, there\'s a window close by to go in through: the middle of its glass, and no post behind it', () => {
+  const TAU = Math.PI * 2, m = (turn: number) => turn * TAU * R; let furthest = 0;
+  for (let n = -400; n <= 400; n++) {
+    const yaw = (n / 400) * TAU * 1.5, ways = windows(yaw);
+    furthest = Math.max(furthest, Math.abs(ways[0] - yaw) * R);
+    ways.forEach((w, k) => {
+      const turn = w / TAU, pane = (((turn * PANES) % 1) + 1) % 1, post = Math.abs(turn * POSTS - Math.round(turn * POSTS)) / POSTS;
+      assert.ok(Math.abs(pane - 0.5) < 1e-6, `yaw ${yaw}: ${pane} of the way across its window`); assert.ok(m(post) > 0.2, `yaw ${yaw}: a post ${m(post)} m off`);
+      if (k) assert.ok(Math.abs(w - yaw) >= Math.abs(ways[k - 1] - yaw) - 1e-9, 'the nearest first');
+    });
+    assert.ok(ways.length > PANES / 3 && new Set(ways.map((w) => w.toFixed(6))).size === ways.length, `${ways.length} of them, each once`);
+    assert.ok(Math.max(...ways) - Math.min(...ways) < TAU, 'once round');
+  }
+  assert.ok(furthest < 0.55, `${furthest} m along the glass at most`);
 });
