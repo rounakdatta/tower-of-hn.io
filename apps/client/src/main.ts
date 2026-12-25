@@ -1325,7 +1325,7 @@ async function enterFloor(sid: number, push = false, listen = false) {
     }
     else if (mode === 'floor') ui.tableLabels(spots, roomY, walkToTable, bestSpot(false));
     if (mode === 'floor') prewarm(sid, 2);              // still standing here a minute on: keep the first words coming
-  });
+  }, floor.rev);
 }
 
 /** New comments on this floor, in a note: one at a time is news; a hot thread's flood is one note every 45 seconds

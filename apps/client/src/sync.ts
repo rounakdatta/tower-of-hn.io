@@ -75,6 +75,9 @@ export class LiveSync {
 
   /** watched floors whose newest version didn't come: asked for again with the next thing that changes anywhere */
   private behind = new Set<number>();
+  /** how often a floor has been asked for; and, for each watched, which of those asks the one it has now came from */
+  private asks = 0;
+  private had = new Map<number, number>();
   private polling = false;
   /** since when it hasn't answered (ms, the page's clock; 0: it did, last time), and whether that's been said */
   private silent = 0;
@@ -108,9 +111,12 @@ export class LiveSync {
     for (const [sid, cb] of this.watchers) {
       const rev = h.floors[sid], again = this.behind.delete(sid);
       if (!rev || (prev && prev.floors[sid] === rev && !again)) continue;
-      const patched = prev && gap > 0 && gap <= 20 ? this.patched(sid, prev.floors[sid], rev, deltas, h) : null;
-      if (patched) cb(patched);
-      else this.floor(sid).then((f) => { if (f) cb(f); else this.behind.add(sid); });
+      const patched = prev && gap > 0 && gap <= 20 ? this.patched(sid, prev.floors[sid], rev, deltas, h) : null, ask = ++this.asks;
+      // (asked for before the one you have, and slower to come: the room went back to how it was. Or you've gone since: it was
+      // taken for the floor you had gone to)
+      const has = (f: Floor) => { if (this.watchers.get(sid) !== cb || ask < (this.had.get(sid) ?? 0)) return; this.had.set(sid, ask); cb(f); };
+      if (patched) has(patched);
+      else this.floor(sid).then((f) => { if (f) has(f); else this.behind.add(sid); });
     }
   }
 
@@ -152,8 +158,10 @@ export class LiveSync {
     if (this.floorCache.size > 40) this.floorCache.delete(this.floorCache.keys().next().value!);   // old revisions
   }
 
-  watch(sid: number, cb: (f: Floor) => void) { this.watchers.set(sid, cb); this.coming = true; }
-  unwatch(sid: number) { this.watchers.delete(sid); }
+  /** Be told of floor `sid` as it changes, from the version you have (`rev`) on: it may have changed while that was on its way,
+   *  and nobody was told till it changed again */
+  watch(sid: number, cb: (f: Floor) => void, rev: number) { this.watchers.set(sid, cb); this.coming = true; if (this.head?.floors[sid] !== rev) this.behind.add(sid); }
+  unwatch(sid: number) { this.watchers.delete(sid); this.had.delete(sid); }
 
   sidecar(path: string): Promise<Sidecar> {
     let p = this.sideCache.get(path);
