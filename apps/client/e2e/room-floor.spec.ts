@@ -205,13 +205,17 @@ test('in a low room the camera goes from table to table, up to where you see all
   expect(hops.length, 'flights across the room').toBeGreaterThan(5);
   for (const h of hops) { past(h, `${h.far.toFixed(1)} m across`); expect(h.up, `metres up, half way (of ${h.far.toFixed(1)} m)`).toBeGreaterThan(1.95); expect(h.up, 'and under the ceiling').toBeLessThan(height - 0.25); }
   expect(hops.filter((h) => h.aside > 0.3).length, 'that went round one').toBeGreaterThan(0);
-  // (from beside each table: a hand on the line, and off it; and over to the other side of the room, by the map)
+  // (from beside each table: a hand on the line, and off it; over to the other side of the room, by the map; and, with the table
+  // between you and where you see all of it from, up there again)
   const spots = await call<{ k: number; x: number; z: number; lamp: boolean }[]>(page, 'tables');
   for (const { k, x, z } of spots) {
-    await call(page, 'goTo', k); await step(page, 150);
-    const held = await drag(page, 0.9, 0.96, 3, 0), [up] = await flights(90, 1); expect(up, `table ${k}: up to the wide shot`).toBeTruthy(); past(up, `from table ${k} up to the wide shot`);
-    await held.up(); const [on] = await flights(90, 1); expect(on, `table ${k}: on to whoever speaks`).toBeTruthy(); past(on, `from the wide shot to whoever speaks (${k})`);
-    const r = Math.hypot(x, z) || 1; await onMap(page, { x: (-x / r) * (R - 1.6), z: (-z / r) * (R - 1.6) }); const [down] = await flights(120, 1); expect(down, `table ${k}: and down on the other side`).toBeTruthy(); past(down, `down to your feet (${k})`);
+    const r = Math.hypot(x, z), out = r > 1 ? { x: x / r, z: z / r } : { x: 0.6, z: -0.8 }, wide = async (from: string) => {
+      const held = await drag(page, 0.9, 0.96, 3, 0), [up] = await flights(90, 1); expect(up, `${from}: up to the wide shot`).toBeTruthy(); past(up, `from ${from} up to the wide shot`);
+      await held.up(); const [on] = await flights(90, 1); expect(on, `${from}: on to whoever speaks`).toBeTruthy(); past(on, `from the wide shot to whoever speaks (${from})`);
+    };
+    await call(page, 'goTo', k); await step(page, 150); await wide(`table ${k}`);
+    for (const [side, m] of [['on the other side', 1.6 - R], ['by the window behind it', R - 1.6]] as const) { await onMap(page, { x: out.x * m, z: out.z * m }); const [down] = await flights(120, 1); expect(down, `table ${k}: and down ${side}`).toBeTruthy(); past(down, `down to your feet (${k}, ${side})`); }
+    await wide(`the window behind table ${k}`);
   }
 });
 

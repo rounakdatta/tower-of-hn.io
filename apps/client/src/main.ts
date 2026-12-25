@@ -1089,10 +1089,10 @@ function showFocus() {
 /** The card covers the bottom of a phone: the floor in focus sits in the middle of what's left. Where the card
  *  sits at one side instead (a wide screen, a phone on its side), the tower stands clear of it on the other. */
 function frameCard() {
-  const box = $id('focus').getBoundingClientRect();
-  const beside = box.width < innerWidth * 0.66;
-  cam.lift = beside ? 0.03 : Math.max(0.03, Math.min(0.16, (innerHeight - box.top) / innerHeight / 2));
-  cam.shift = !beside ? 0 : box.left < innerWidth * 0.3 ? 0.12 : -0.2;
+  // (its place, not where it is while it's still sliding there: the tower stood 6 px off, and jumped them when next asked)
+  const card = $id('focus'), beside = card.offsetWidth < innerWidth * 0.66;
+  cam.lift = beside ? 0.03 : Math.max(0.03, Math.min(0.16, (innerHeight - card.offsetTop) / innerHeight / 2));
+  cam.shift = !beside ? 0 : card.offsetLeft < innerWidth * 0.3 ? 0.12 : -0.2;
 }
 cam.onFocus = (rank) => {
   const sid = sync.head?.tower[rank];
@@ -1591,6 +1591,7 @@ function leaveFloor() {
   const r = Math.max(0, sync.head?.tower.indexOf(left) ?? cam.rank);
   focusSid = sync.head?.tower[r] ?? focusSid;
   if (tower.slotOf.has(left)) doorSlot = tower.slotOf.get(left)!;
+  showFocus();                                             // (come by a link, or from another floor, you had the last one's card till you were out, and a button to this)
   // backwards, the way you're facing: the room, and then the tower, are in front of you all along. (It used to be out through
   // the glass on your side of the room, and from a table by the window you looked at the night until you'd turned round)
   const p = camera.position.clone(), dir = new THREE.Vector3(p.x - look0.x, 0, p.z - look0.z);
