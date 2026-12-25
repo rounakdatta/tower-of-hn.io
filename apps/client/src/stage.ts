@@ -217,20 +217,20 @@ export class Stage {
   }
 
   /** A place at the front of `spot` for crowd person i, nearest `from`: a free one, or one made free (whoever there has
-   *  been quiet longest goes back to their place). Null: the front is full of people who all have the floor. */
-  place(spot: TableSpot, from: THREE.Vector3, i: number, now: number): THREE.Vector3 | null {
+   *  been quiet longest goes back to their place: a moment later, for somebody who's to be there `already`). Null: the front
+   *  is full of people who all have the floor. */
+  place(spot: TableSpot, from: THREE.Vector3, i: number, now: number, already = false): THREE.Vector3 | null {
     const fr = this.fronts.get(spot);
     this.homing.delete(i);
     if (!fr) return null;
     for (const f of fr) if (f.who === i) f.who = -1;
     // a full front (or a crowded one) makes room: whoever there has been quiet longest goes back to their place
     const standing = fr.reduce((n, g) => n + (g.who >= 0 ? 1 : 0), 0);
-    // (nor one somebody is standing in all the same: on their way home from it)
-    const ours = fr.filter((g) => !this.yours(g.x, g.z)), free = ours.filter((g) => !this.crowd.someone(g.x, g.z, i));
+    const ours = fr.filter((g) => !this.yours(g.x, g.z)), free = already ? ours.filter((g) => !this.crowd.someone(g.x, g.z, i)) : ours;
     let f = standing < FRONT_MAX ? nearestFree(free, from.x, from.z, 0) : null;
     if (!f) {
       const worst = this.quietest(fr, now);
-      if (worst) { this.sendHome(worst.who, now); f = nearestFree(free, from.x, from.z, 0) ?? (worst.who === -1 ? worst : null); }
+      if (worst) { this.sendHome(worst.who, now); if (worst.who === -1 && !already) f = worst; }
     }
     for (const g of [free, ours, fr]) f ??= nearestFree(g, from.x, from.z, 0) ?? nearestFree(g, from.x, from.z, 1);
     if (!f) return null;

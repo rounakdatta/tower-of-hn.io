@@ -92,7 +92,6 @@ const bodyRoom = (p: Person) => 0.215 * p.look.width + (p.pose.seated ? 0.06 : 0
 /** What a walker steers round: the wider of body and head. */
 function roomOf(p: Person) { return Math.max(bodyRoom(p), headRoom(p)); }
 const SHOVE_MAX = 0.25;           // how far someone standing steps aside for a passer-by
-const COMING = 0.2;               // somebody with less of them than this to see is only just appearing
 const HURRY = 2;                  // the fastest anybody gets out of anybody's way (m/s)
 /** lengths without Math.hypot: it's a variadic built-in that optimised code doesn't inline, so every call boxed its
  *  numbers into garbage (thousands a frame here); these compile to a few multiplies and one sqrt */
@@ -505,10 +504,10 @@ export class Crowd {
       const wn = w.n, x0 = wn[W_X0], z0 = wn[W_Z0];
       const pos = p.pose.pos, next = w.path[0];
       let moved = len(pos.x - x0, pos.z - z0);
-      // (nobody is somewhere else from one frame to the next. Setting off from against the glass, or with somebody suddenly in
-      // their way, they get clear of it within a few)
+      // (nobody you can see is somewhere else from one frame to the next. Setting off from against the glass, or with somebody
+      // suddenly in their way, they get clear of it within a few)
       const most = HURRY * dt / moved;
-      if (most < 1 && p.see > COMING) { pos.x = x0 + (pos.x - x0) * most; pos.z = z0 + (pos.z - z0) * most; moved *= most; }
+      if (most < 1 && p.see > 0.2) { pos.x = x0 + (pos.x - x0) * most; pos.z = z0 + (pos.z - z0) * most; moved *= most; }
       if (moved > 1e-4) {                                 // face the way they actually move
         const head = Math.atan2(pos.x - x0, pos.z - z0), da = Math.atan2(Math.sin(head - p.pose.facing), Math.cos(head - p.pose.facing));
         // (a body gathers way as it turns: somebody setting off home was the other way round in three frames)
@@ -595,14 +594,11 @@ export class Crowd {
           if (oh > over) { over = oh; if (hd > 1e-5) { nx = hx / hd; nz = hz / hd; } }
         }
         if (over <= 0) continue;
-        // (whoever has only just appeared there makes way for those you can see, all of it: called over as the last to speak
-        // was leaving, they pushed them a quarter of a metre aside in the frame they came)
-        const give = over * (p.see < COMING === q.see < COMING ? 0.5 : p.see < COMING ? 0 : 1);
         if (q.walk && !q.pose.seated) {                   // both moving: each gives half (someone still getting up
                                                           // out of their chair is seated until they're up)
-          pos.x += nx * (over - give); pos.z += nz * (over - give); q.pose.pos.x -= nx * give; q.pose.pos.z -= nz * give;
+          pos.x += nx * over / 2; pos.z += nz * over / 2; q.pose.pos.x -= nx * over / 2; q.pose.pos.z -= nz * over / 2;
         } else if (!q.pose.seated) {                      // standing: they shift aside, as far as they will, into free room
-          const by = q.see < COMING ? give : Math.min(give, this.sidle);
+          const by = Math.min(over / 2, this.sidle);
           let tx = sx - nx * by, tz = sz - nz * by;
           const want = len(tx, tz);
           if (want > SHOVE_MAX) { tx *= SHOVE_MAX / want; tz *= SHOVE_MAX / want; }

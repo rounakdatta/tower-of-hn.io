@@ -196,16 +196,18 @@ test('...and whoever walks up to a table comes round to it when they get there, 
 });
 
 test('...and when one after another is called over, whoever comes makes way for those who are there', async ({ page }) => {
-  // (they came in where somebody was still standing, on their way home from having had their say: who was pushed aside, by as
-  // much as half a metre, in one frame. And whoever set off from against the glass was a third of a metre in from it at once)
+  // (they came in where somebody was still standing, about to go home after having their say: who was pushed aside, by as much
+  // as half a metre, in one frame. And whoever set off from against the glass was a third of a metre in from it at once)
   await fixed(page);
   await enter(page, 'onepassword', '&t=5h');
   await watcher(page);
   const got = await page.evaluate(async () => {
-    const { __tohn: t, __watch: watch, __got: got } = window as unknown as Win, tables = t.tables() as { x: number; z: number }[], crowd = t.crowd as unknown as { people: { name: string; walk?: unknown; hidden?: boolean; pose: { pos: { x: number; z: number } } }[] };
+    const { __tohn: t, __watch: watch, __got: got } = window as unknown as Win, tables = t.tables() as { x: number; z: number }[], crowd = t.crowd as unknown as { people: { name: string; walk?: unknown; hidden?: boolean; pose: { pos: { x: number; z: number } }; shove?: { x: number; z: number }; see: number }[] };
     const by = tables.map((q, k) => ({ k, r: Math.hypot(q.x, q.z) })).sort((a, b) => a.r - b.r);
-    let called = 0, close = 0;
-    for (const { k } of [by[5], by[15], by[20], by[30], by[40], by.at(-1)!]) {
+    let called = 0, close = 0, pushed = 0, was = new Map<string, { x: number; z: number }>();
+    /** somebody goes faster than anybody walks: they're being pushed */
+    const push = () => { const now = new Map(crowd.people.filter((p) => !p.hidden && p.see > 0.3).map((p) => [p.name, { x: p.pose.pos.x + (p.shove?.x ?? 0), z: p.pose.pos.z + (p.shove?.z ?? 0) }])); for (const [n, q] of now) { const o = was.get(n); if (o && Math.hypot(q.x - o.x, q.z - o.z) > 0.027) pushed++; } was = now; };
+    for (const { k } of [10, 18, 25, 47, 50, 54].map((n) => by[n])) {
       const c = tables[k], far = Math.hypot(c.x, c.z), r = (far - 4.2) / far, hold = () => { t.lens(c.x * r, 2.1, c.z * r, c.x, 0.75, c.z, 62); };
       await watch('looking at a table', 0.3, hold);
       const near = (t.shown() as { name: string; x: number; z: number }[]).map((q) => ({ ...q, off: Math.hypot(q.x - c.x, q.z - c.z) })).filter((q) => q.off > 1.6 && q.off < 11 && t.floorPlace(q.name)?.home !== k).sort((a, b) => a.off - b.off);
@@ -216,13 +218,14 @@ test('...and when one after another is called over, whoever comes makes way for 
         // (somebody within a step of where they come in)
         const p = crowd.people.find((q) => q.name === name && !q.hidden)?.pose.pos;
         if (p && there.some((q) => Math.hypot(q.x - p.x, q.z - p.z) < 0.8)) close++;
-        await watch(`${name}, called to table ${k}`, 0.4, hold);
+        was = new Map(); await watch(`${name}, called to table ${k}`, 0.4, () => { hold(); push(); });
       }
       await watch('the last of them', 1.5, hold);
     }
-    return { ...got, called, close };
+    return { ...got, called, close, pushed };
   });
   expect(got.jumps).toEqual([]);
+  expect(got.pushed, 'times somebody was pushed along for a frame').toBeLessThan(20);
   expect(got.called, 'people called over').toBeGreaterThan(40); expect(got.close, 'of them, with somebody a step away as they came').toBeGreaterThan(8);
 });
 
@@ -430,7 +433,7 @@ test('the light in the lift\'s doorway comes up a little at a time, and the glow
   const light = all.map((q) => q.light), whole = Math.max(...light) - light[0], most = Math.max(...light.slice(1).map((v, n) => Math.abs(v - light[n]))), said = all.map((q) => `${q.lift.toFixed(2)}: ${q.light.toFixed(1)}`).join(', ');
   expect(Math.max(...all.map((q) => q.lift)), 'how far the lift\'s light came up').toBeGreaterThan(0.95);
   expect(whole, `levels of light it adds to the picture (${said})`).toBeGreaterThan(10);
-  expect(most / whole, `the most of it in one frame (${said})`).toBeLessThan(0.35);
+  expect(most / whole, `the most of it in one frame (${said})`).toBeLessThan(0.25);
 });
 
 test('nobody who comes over to say something is given the place you\'re standing in', async ({ page }) => {

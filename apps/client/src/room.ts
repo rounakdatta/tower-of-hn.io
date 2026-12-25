@@ -99,7 +99,7 @@ export class Room {
       from = this.crowd.people[i].pose.pos.clone();
       this.leave(i);
     }
-    const place = this.stage ? this.stage.place(spot, from, i, now) ?? from.clone() : this.freePlace(spot, from);
+    const place = this.stage ? this.stage.place(spot, from, i, now, stepping?.quiet) ?? from.clone() : this.freePlace(spot, from);
     // (CROWD_V2) nobody was looking (or the camera is cutting to them): they're simply there already, and say it now
     if (stepping?.quiet) {
       const p = this.crowd.people[i];
