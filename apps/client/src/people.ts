@@ -5,7 +5,8 @@
 import * as THREE from 'three/webgpu';
 import { attribute, int, ivec2, textureLoad, texture, float, vec3 } from 'three/tsl';
 import { hash32 } from './util.ts';
-import { R, ROOM } from './world.ts';
+import { R } from './city.ts';
+import { ROOM } from './world.ts';
 import { bodyGeo, headGeo, hairGeo, shadeGeo, bodyMaterial, headMaterial, hairMaterial, shadeMaterial, lookOf, writeLook, LOOK, type Look, type N, type Person as Drawn } from './figure.ts';
 import { QUICK } from './heads.ts';
 import { ask, BONES, BONE, LIMBS, SEAT_LIFT, gesturing, paceOf, restInto, restsOf, shifted, solve, stance, type Busy } from './pose.ts';

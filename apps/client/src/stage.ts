@@ -11,7 +11,7 @@ import type { Interior, TableSpot } from './interior.ts';
 import type { Room } from './room.ts';
 import type { Floor } from './sync.ts';
 import { Hall, HALL, frontPlaces, type Keep, type HallTable, type Place } from './hall.ts';
-import { R } from './world.ts';
+import { R } from './city.ts';
 import { PLAN, frontOf, type Plan } from './building.ts';
 
 /** people standing at a table's front when the room is laid (the rest of its crowd is in the audience) */

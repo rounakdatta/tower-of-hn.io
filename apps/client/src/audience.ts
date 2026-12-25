@@ -17,6 +17,7 @@ import { uTime } from './world.ts';
 import type { Place } from './hall.ts';
 import { TRAIL, silence, type Chat } from './chatter.ts';
 import { Heads } from './heads.ts';
+import { smooth01 } from './util.ts';
 
 /** people per texture row; texels per person: their look, [x y z facing], [seated, usual pose, other pose, level (the
  *  building, all on one floor: their table)] */
@@ -567,4 +568,3 @@ function restTexture() {
 const cellKey = (x: number, z: number) => (Math.floor(x) + 64) * 256 + (Math.floor(z) + 64);
 /** is this their own head, or as good as? */
 const beside = (a: THREE.Vector3, b: THREE.Vector3) => Math.abs(a.x - b.x) + Math.abs(a.z - b.z) < 0.3;
-const smooth01 = (x: number) => { const c = Math.max(0, Math.min(1, x)); return c * c * (3 - 2 * c); };

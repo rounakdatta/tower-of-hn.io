@@ -6,7 +6,7 @@
 //
 // There is deliberately no double-tap: it would hold every tap for 300 ms to see if a second one follows.
 import * as THREE from 'three/webgpu';
-import { floorY, FLOORS, FLOOR_H, LOBBY_H, TOWER_TOP } from './world.ts';
+import { above, floorY, FLOORS, FLOOR_H, LOBBY_H, TOWER_TOP } from './city.ts';
 
 /** the floor (rank) whose centre is nearest height y */
 const rankAt = (y: number, n: number) => Math.max(0, Math.min(n - 1, Math.round(FLOORS - 1 - (y - LOBBY_H - FLOOR_H / 2) / FLOOR_H)));
@@ -76,7 +76,7 @@ export class TowerCam {
   pose(rank: number, pos = new THREE.Vector3(), look = new THREE.Vector3()) {
     const y = floorY(rank), d = this.pinched ? this.dTarget : this.home();
     const viewH = 2 * d * Math.tan(THREE.MathUtils.degToRad(TowerCam.FOV / 2));
-    pos.set(Math.sin(this.theta) * d, y + d * 0.1, Math.cos(this.theta) * d);
+    pos.set(Math.sin(this.theta) * d, y + above(y, d), Math.cos(this.theta) * d);
     look.set(0, y - viewH * this.lift, 0).add(this.side(viewH));
     return { pos, look };
   }
@@ -114,7 +114,7 @@ export class TowerCam {
       this.camera.updateProjectionMatrix();
     }
     const viewH = 2 * this.d * Math.tan(THREE.MathUtils.degToRad(TowerCam.FOV / 2));
-    this.camera.position.set(Math.sin(this.theta) * this.d, this.y + this.d * 0.1, Math.cos(this.theta) * this.d);
+    this.camera.position.set(Math.sin(this.theta) * this.d, this.y + above(this.y, this.d), Math.cos(this.theta) * this.d);
     this.look.set(0, this.y - viewH * this.lift, 0).add(this.side(viewH));
     this.camera.lookAt(this.look);
   }

@@ -7,15 +7,13 @@ import {
   screenCoordinate,
 } from 'three/tsl';
 import { clamp as clampN, easeInOut } from './util.ts';
+import { blocks, FLOORS, FLOOR_H, floorY, LOBBY_H, R, TOWER_TOP } from './city.ts';
 
-export const FLOORS = 30, FLOOR_H = 2.4, R = 7, LOBBY_H = 4.2;
 /** the room you're in, inside the tower: its glass. The tower's own (R), or a FLOOR_TIMELINE hall's, wider (hallview.ts):
  *  whatever walks, stands or films in a room stays inside this */
 export const ROOM = { R: R as number };
 /** the title sign along the top of each floor: its height, and its centre above the floor's centre */
 const BAND_H = 0.56, BAND_Y = 0.84;
-export const floorY = (rank: number) => LOBBY_H + (FLOORS - 1 - rank) * FLOOR_H + FLOOR_H / 2;
-export const TOWER_TOP = LOBBY_H + FLOORS * FLOOR_H;
 
 export const uTime = uniform(0);
 export const uBeacon = uniform(0);     // 0..1, decays: a comment just landed
@@ -73,7 +71,7 @@ export function buildCity(scene: THREE.Scene) {
   ground.rotation.x = -Math.PI / 2;
   scene.add(ground);
 
-  const N = 640;
+  const all = blocks();
   const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.75, metalness: 0.25 });
   const r = randCell(tfloor(positionWorld.mul(vec3(1.9, 1.35, 1.9))));
   const bld = hash(float(instanceIndex).mul(3.7));
@@ -86,25 +84,9 @@ export function buildCity(scene: THREE.Scene) {
   const roofBlink = step(0.5, normalLocal.y).mul(step(length(positionLocal.xz), 0.06)).mul(step(0.97, bld)).mul(step(0.5, fract(uTime.mul(0.5).add(bld.mul(3)))));
   mat.colorNode = mix(vec3(0.05, 0.055, 0.07), vec3(0.08, 0.075, 0.08), bld);
   mat.emissiveNode = winCol.mul(step(float(1).sub(litFrac), r)).mul(bands).mul(walls).mul(0.95).add(vec3(1, 0.1, 0.05).mul(roofBlink).mul(3));
-  const city = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), mat, N);
+  const city = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), mat, all.length);
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
-  let seed = 11;
-  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-  for (let i = 0; i < N; i++) {
-    let x = 0, z = 0;
-    for (let tries = 0; tries < 20; tries++) {
-      // snap to blocks between streets so buildings never sit on a road
-      x = (Math.round((rnd() - 0.5) * 34) + 0.5) * 14 + (rnd() - 0.5) * 6;
-      z = (Math.round((rnd() - 0.5) * 34) + 0.5) * 14 + (rnd() - 0.5) * 6;
-      if (Math.hypot(x, z) > 30) break;
-    }
-    const d = Math.hypot(x, z);
-    const w = 5 + rnd() * 6, dd = 5 + rnd() * 6;
-    const h = 5 + Math.pow(rnd(), 2.3) * (d < 90 ? 30 : 46) + (d > 160 ? rnd() * 20 : 0);
-    q.setFromAxisAngle(up, (rnd() < 0.85 ? 0 : rnd() * 0.5));
-    m.compose(new THREE.Vector3(x, h / 2, z), q, new THREE.Vector3(w, h, dd));
-    city.setMatrixAt(i, m);
-  }
+  all.forEach((b, i) => { m.compose(new THREE.Vector3(b.x, b.h / 2, b.z), q.setFromAxisAngle(up, b.turn), new THREE.Vector3(b.w, b.h, b.d)); city.setMatrixAt(i, m); });
   scene.add(city);
 }
 

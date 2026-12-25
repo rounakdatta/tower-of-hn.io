@@ -11,6 +11,7 @@ import type { TableSpot } from './interior.ts';
 import { speech, mouth, pulse, shut, phraseAt, type Speech } from './say.ts';
 import { heated } from './pace.ts';
 import { BODY } from './pose.ts';
+import { smooth01 } from './util.ts';
 import { reach, turnsTo, COMPANY } from './view.ts';
 
 export const FACE: Record<string, Partial<Expr>> = {
@@ -45,7 +46,6 @@ export function tone(side: Sidecar) {
 }
 /** a heated speaker starts getting up this long before their first word */
 export const RISE_LEAD = 0.6;
-export const smooth01 = (x: number) => { const c = Math.max(0, Math.min(1, x)); return c * c * (3 - 2 * c); };
 const clamp = (x: number, a: number, b: number) => Math.max(a, Math.min(b, x));
 /** the same number for the same thing, 0..1 */
 const dice = (n: number) => { const x = Math.sin(n * 12.9898) * 43758.5453; return x - Math.floor(x); };

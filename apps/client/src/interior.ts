@@ -3,7 +3,8 @@
 import * as THREE from 'three/webgpu';
 import { positionWorld, cameraPosition, normalize, vec3, fract, smoothstep, abs, floor as tfloor, mix, float, uv, sin, uniform, instancedBufferAttribute, step } from 'three/tsl';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { R, FLOOR_H, uTime, rand, randCell, stars } from './world.ts';
+import { R, FLOOR_H } from './city.ts';
+import { uTime, rand, randCell, stars } from './world.ts';
 import type { Floor, Table } from './sync.ts';
 import type { Pose } from './people.ts';
 import { HALL, tierFloor } from './hall.ts';

@@ -12,7 +12,8 @@
 import * as THREE from 'three/webgpu';
 import { positionWorld, cameraPosition, normalize, vec3, fract, smoothstep, floor as tfloor, mix, float, uv, sin, uniform, instancedBufferAttribute, length, vec2, abs, min, step, positionLocal, positionGeometry, normalView } from 'three/tsl';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { FLOOR_H, uTime, R as TOWER_R, rand, randCell, stars } from './world.ts';
+import { FLOOR_H, R as TOWER_R } from './city.ts';
+import { uTime, rand, randCell, stars } from './world.ts';
 import { uLift } from './interior.ts';
 import { SHADE_Y, uBounce, uFill, bounced } from './figure.ts';
 import { SHADE_ORDER } from './people.ts';
