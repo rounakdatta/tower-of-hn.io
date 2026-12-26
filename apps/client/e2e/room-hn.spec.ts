@@ -10,10 +10,11 @@ const touch = () => !!test.info().project.use.hasTouch;
 const HN = 'https://news.ycombinator.com/';
 /** a press at a place on the screen, or on something in the page: a finger's, on a phone */
 const press = (page: Page, on: string | Spot) => (typeof on === 'string' ? (touch() ? page.tap(on) : page.click(on)) : touch() ? page.touchscreen.tap(on.x, on.y) : page.mouse.click(on.x, on.y));
-/** where that leads: the address of the tab it opens, if it opens one */
+/** where that leads: the address of the tab it opens ('' if it opens none) */
 const leads = async (page: Page, on: string | Spot) => {
-  const tab = page.context().waitForEvent('page', { timeout: 15_000 }); await press(page, on);
-  const there = await tab; await there.waitForURL(/ycombinator/); const url = there.url(); await there.close(); await page.bringToFront();
+  const tab = page.context().waitForEvent('page', { timeout: 10_000 }).catch(() => null); await press(page, on);
+  const there = await tab; if (!there) return '';
+  await there.waitForURL(/ycombinator/); const url = there.url(); await there.close(); await page.bringToFront();
   return url;
 };
 /** a picture of how it is now: what's under a finger or a mouse is what was drawn last */
@@ -40,13 +41,14 @@ test('the Y leads to Hacker News, wherever it is: at the door, in the corner, an
   expect(await leads(page, '#brand .hn'), 'in the corner').toBe(HN);
   const spot = await at(page, 0, 81.3, 0);
   expect(await leads(page, spot), 'on the roof').toBe(HN);
-  // take hold of it and turn: it's the tower you have in your hand
+  // take hold of it and turn: it's the tower you have in your hand, even if you let go where you took hold of it
   const before = (await turned(page)).you, tabs = page.context().pages().length, cdp = await page.context().newCDPSession(page), to = Math.round(spot.x - page.viewportSize()!.width * 0.25);
   const hand = (what: 'Start' | 'Move' | 'End', x: number) => touch() ? cdp.send('Input.dispatchTouchEvent', { type: `touch${what}`, touchPoints: what === 'End' ? [] : [{ x, y: spot.y, id: 1 }] })
     : cdp.send('Input.dispatchMouseEvent', { type: ({ Start: 'mousePressed', Move: 'mouseMoved', End: 'mouseReleased' } as const)[what], x, y: spot.y, button: 'left', buttons: what === 'End' ? 0 : 1, clickCount: 1 });
-  await hand('Start', spot.x); for (let k = 1; k <= 8; k++) await hand('Move', spot.x + ((to - spot.x) * k) / 8);
-  await page.waitForTimeout(200); await hand('End', to); await step(page, 2); await page.waitForTimeout(600);
+  const slide = async (from: number, to: number) => { for (let k = 1; k <= 8; k++) await hand('Move', from + ((to - from) * k) / 8); await step(page, 2); };
+  await hand('Start', spot.x); await slide(spot.x, to);
   expect(Math.abs((await turned(page)).you - before), 'round by the Y (radians)').toBeGreaterThan(0.5);
+  await slide(to, spot.x); await hand('End', spot.x); await step(page, 2); await page.waitForTimeout(600);
   expect(page.context().pages().length, 'and no tab was opened by that').toBe(tabs); expect(await call(page, 'mode')).toBe('tower');
 });
 
@@ -88,7 +90,8 @@ test('the tower stands on Hacker News: round its foot runs the bar from the top 
     if (way === 0.64) for (const to of words.keys()) if (to) seen.set(to, middle(to));
   }
   await call(page, 'orbit', 0.64, 44, 0, 5.4); await step(page, 3); await draw(page);
-  for (const [to, spot] of seen) expect(await leads(page, spot), `pressed: ${to}`).toBe(`https://${to}${to.endsWith('.com') ? '/' : ''}`);
+  const led: [string, string][] = []; for (const [to, spot] of seen) led.push([to, await leads(page, spot)]);
+  expect(led, 'each word, pressed').toEqual([...seen.keys()].map((to) => [to, `https://${to}${to.endsWith('.com') ? '/' : ''}`]));
 });
 
 test('from a floor it leads to that story\'s own thread, and to the comment you\'re hearing; and you\'re still where you were when you come back', async ({ page }) => {

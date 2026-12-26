@@ -422,8 +422,8 @@ test('the keyboard finds everything on the screen that can be pressed, and nothi
         const e = document.activeElement, t = (window as unknown as W).__tohn; if (!e || e === document.body) return null;
         /** how much of it there is to see */
         const see = () => { const b = e.getBoundingClientRect(); let s = b.right > 0 && b.bottom > 0 && b.left < innerWidth && b.top < innerHeight ? 1 : 0; for (let q: Element | null = e; q; q = q.parentElement) s *= +getComputedStyle(q).opacity; return s; };
-        // (the line's knob comes up when it's reached)
-        for (let n = 0; n < 40 && see() < 0.3; n++) { t?.frame(1 / 30, false); await new Promise((r) => setTimeout(r, 50)); }
+        // (the line's knob comes up when it's reached; the sign in the corner flickers as it's lit, and the Y with it)
+        for (let n = 0; n < 40 && see() <= 0.3; n++) { t?.frame(1 / 30, false); await new Promise((r) => setTimeout(r, 50)); }
         return { id: e.id || String(e.className) || e.tagName.toLowerCase(), name: (e.getAttribute('aria-label') ?? e.textContent ?? '').trim(), see: see() };
       });
       if (!at || out.some((o) => o.id === at.id && o.name === at.name)) break;
