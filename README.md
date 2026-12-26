@@ -43,6 +43,7 @@ open http://127.0.0.1:5288
   - Stop on a floor and someone inside is heard through the glass, muffled, before you go in.
   - The first few landings are named in a note ("cogman10 just commented on floor 7"), and so is each floor that turns heated, once. Tap a note to go there.
   - The beacon pulses for every new comment on the front page.
+- **Over to Hacker News.** Its orange Y leads there, wherever you see it. By the tower (at the door, in the corner, on the roof, and round the foot: the bar from the top of HN's own pages, each word leading where it does there) that's the front page. On a floor's card, and beside the title once you're in, it's that story's own thread, at the comment you're hearing.
 - **Floor.** A floor is one building: every table and everyone who commented on the story, in a hall as big as the floor needs. The 1Password thread's 58 tables and 356 people fill a hall 52 m across; a floor of five people is the tower's own room. You come in over the hall, and the camera goes with the conversation.
   - **Everything said is heard, in the order it was written, wherever in the hall it was written.** The camera is at each table as its comment begins, across from whoever speaks, and their words appear beside them as they say them.
   - **The camera is yours whenever you want it.** The first press counts: a drag looks round, a key or the stick walks, and you come down to your feet where you are; a tap acts on whatever it's on. At the table being heard there's always a seat (E, or the button).

@@ -12,7 +12,7 @@ const camera = (page: Page) => page.evaluate(() => {
   w.__shot = (dt = 0) => new Promise((r) => requestAnimationFrame(() => { w.__tohn.frame(dt, true); c.drawImage(canvas, 0, 0); r(c.getImageData(0, 0, canvas.width, canvas.height)); }));
 });
 
-test('whichever way you look, the city has lights in its windows, and the sky has stars; and the tower\'s lobby is lit all the way round', async ({ page }) => {
+test('whichever way you look, the city has lights in its windows, and the sky has stars; and the tower\'s foot is lit all the way round', async ({ page }) => {
   deskOnly();
   // (a graphics chip takes a random number's seed for 0 if it's below zero: half the city was dark, and half the sky bare)
   await page.goto(`/?record&manual&webgl&data=/fx/onepassword/live/&play=${PLAY}`);
@@ -34,7 +34,7 @@ test('whichever way you look, the city has lights in its windows, and the sky ha
       const stars = (x0: number, x1: number) => { let n = 0; for (let y = 2; y < 0.22 * H; y++) for (let x = Math.round(x0 * W) + 2; x < x1 * W - 2; x++) if (lum(x, y) > lum(x - 2, y) + 40 && lum(x, y) > lum(x + 2, y) + 40) n++; return n; };
       for (const [side, a, b] of [['left', 0, 0.3], ['right', 0.7, 1]] as const) out.push({ way: `${k * 45}°, ${side}`, lit: lit(a, b), stars: stars(a, b) });
     }
-    // (from by the bottom floor: a band of light across it, as wide as the lobby. It was there and inside the wall, for months)
+    // (from by the bottom floor: the lit bar round its foot, right across it. The light that was there first was inside the wall, for months)
     for (let k = 0; k < 4; k++) {
       w.__tohn.orbit((k * Math.PI) / 2 + 0.3, 44, 0, 5.4); w.__tohn.frame(1 / 30, false);
       const { data: d, width: W, height: H } = await w.__shot(1 / 30); let most = 0;
@@ -44,7 +44,7 @@ test('whichever way you look, the city has lights in its windows, and the sky ha
     return { round: out, lobby };
   });
   for (const r of round) { expect(r.lit, `how much of the city is lit, ${r.way}`).toBeGreaterThan(0.6); expect(r.stars, `stars, ${r.way}`).toBeGreaterThan(20); }
-  expect(Math.min(...lobby), `the light round the lobby, as a share of the picture's width (${lobby.map((x) => x.toFixed(2))})`).toBeGreaterThan(0.15);
+  expect(Math.min(...lobby), `the light round the foot, as a share of the picture's width (${lobby.map((x) => x.toFixed(2))})`).toBeGreaterThan(0.15);
 });
 
 test('in the hall: it snows outside and not in, the skylight shows the night\'s own stars, white hair is hair, and your lamp stays on when you get up', async ({ page }) => {
@@ -272,7 +272,7 @@ test('outside, whichever way up the phone is, and whatever its notch: the name, 
   });
   await page.goto(`/?record&manual&webgl&data=/fx/onepassword/live/&play=${PLAY}`);
   await page.waitForFunction(() => (window as unknown as W).__ready === true); await step(page, 60);
-  const cdp = await page.context().newCDPSession(page), over: string[] = []; let seen = 0;
+  const cdp = await page.context().newCDPSession(page), over: string[] = [], rows: string[] = []; let seen = 0, roomy = 0;
   for (const [width, height, top, side, bottom] of [[412, 839, 0, 0, 0], [390, 844, 47, 0, 34], [320, 568, 20, 0, 0], [844, 390, 0, 47, 21], [667, 375, 0, 0, 0], [568, 320, 0, 0, 0]]) {
     await page.setViewportSize({ width, height }); await cdp.send('Emulation.setSafeAreaInsetsOverride' as never, { insets: { top, left: side, right: side, bottom } } as never);
     for (const rank of [0, 29]) {
@@ -285,8 +285,18 @@ test('outside, whichever way up the phone is, and whatever its notch: the name, 
         for (const o of things.slice(i + 1)) if (!(a.q.startsWith('#elev') && o.q.startsWith('#elev')) && a.x < o.r && o.x < a.r && a.y < o.b && o.y < a.b) over.push(`${width} × ${height}, floor ${rank + 1}: ${a.q} and ${o.q}, by ${(Math.min(a.r, o.r) - Math.max(a.x, o.x)).toFixed(0)} × ${(Math.min(a.b, o.b) - Math.max(a.y, o.y)).toFixed(0)}`);
       }
     }
+    // in the card, side by side: the way in; how to move, until you have; and the way over to HN, there from the first if there's room
+    for (const first of [true, false]) {
+      const row = await page.evaluate((first) => {
+        const card = document.getElementById('focus')!, c = card.getBoundingClientRect(); card.classList.toggle('first', first);
+        return [...card.querySelectorAll<HTMLElement>('.act > *')].filter((e) => e.offsetWidth).map((e) => { const b = e.getBoundingClientRect(); return { id: e.id, x: b.x, r: b.right, mid: (b.y + b.bottom) / 2, whole: b.x >= c.x + 10 && b.right <= c.right - 10 && b.bottom <= c.bottom - 10 && e.scrollWidth <= e.clientWidth + 1 }; });
+      }, first);
+      expect(row.map((b) => b.id), `on the card, ${width} × ${height}`).toEqual(first ? expect.arrayContaining(['fgo', 'fhint']) : ['fgo', 'fhn']);
+      for (const [i, b] of row.entries()) if (!b.whole || (i && (b.x < row[i - 1].r + 6 || Math.abs(b.mid - row[0].mid) > 3))) rows.push(`${width} × ${height}, ${first ? 'at first' : 'after'}: #${b.id}`);
+      if (first && row.length === 3) roomy++;
+    }
   }
-  expect(seen).toBe(72); expect(over).toEqual([]);
+  expect(seen).toBe(72); expect(over).toEqual([]); expect(rows, 'on the card, not whole, or on top of each other').toEqual([]); expect(roomy, 'on its side, room for all three').toBeGreaterThan(0);
 });
 
 test('every picture is whole, at a cut, as you look round, and as somebody goes: whoever is in it is drawn, and what\'s lit is what\'s sharp, and what it\'s of', async ({ page }) => {
@@ -412,8 +422,8 @@ test('the keyboard finds everything on the screen that can be pressed, and nothi
         const e = document.activeElement, t = (window as unknown as W).__tohn; if (!e || e === document.body) return null;
         /** how much of it there is to see */
         const see = () => { const b = e.getBoundingClientRect(); let s = b.right > 0 && b.bottom > 0 && b.left < innerWidth && b.top < innerHeight ? 1 : 0; for (let q: Element | null = e; q; q = q.parentElement) s *= +getComputedStyle(q).opacity; return s; };
-        // (the line's knob comes up when it's reached)
-        for (let n = 0; n < 40 && see() < 0.3; n++) { t?.frame(1 / 30, false); await new Promise((r) => setTimeout(r, 50)); }
+        // (the line's knob comes up when it's reached; the sign in the corner flickers as it's lit, and the Y with it)
+        for (let n = 0; n < 40 && see() <= 0.3; n++) { t?.frame(1 / 30, false); await new Promise((r) => setTimeout(r, 50)); }
         return { id: e.id || String(e.className) || e.tagName.toLowerCase(), name: (e.getAttribute('aria-label') ?? e.textContent ?? '').trim(), see: see() };
       });
       if (!at || out.some((o) => o.id === at.id && o.name === at.name)) break;
@@ -426,20 +436,22 @@ test('the keyboard finds everything on the screen that can be pressed, and nothi
   const meet = async () => { await page.evaluate(() => { const t = (window as unknown as { __tohn: T }).__tohn; t.profile(t.people()[0].name); }); await expect(card).toBeVisible(); };
   await page.goto(`/?webgl&data=/fx/onepassword/live/&play=${PLAY}`);
   await expect(page.getByRole('button', { name: 'Enter the tower' })).toBeEnabled({ timeout: 60_000 });
-  expect(await stops(), 'at the door').toEqual(['enter']); await expect(map, 'no floor, no map').toHaveCount(0);
+  // (its words lead to Hacker News; the Y beside them leads there too, and isn't a second stop)
+  expect(await stops(), 'at the door').toEqual(['a', 'enter']); await expect(map, 'no floor, no map').toHaveCount(0);
   await page.goto(`/?record&manual&webgl&data=/fx/onepassword/live/&play=${PLAY}&t=3h&narrate`);
   await page.waitForFunction(() => (window as unknown as W).__ready === true); await step(page, 60);
-  expect(await stops(), 'outside').toEqual(['lean', 'fgo', 'elevator']);
+  const phone = !!test.info().project.use.hasTouch, corner = phone ? [] : ['hn'];   // (on a phone, a floor has the corner to itself)
+  expect(await stops(), 'outside').toEqual(['hn', 'lean', 'fgo', ...(phone ? [] : ['fhn']), 'elevator']);
   await call(page, 'enter', 0); await page.waitForFunction(() => (window as unknown as W).__tohn.mode() === 'floor'); await step(page, 180);
   // (the line's card is up as you arrive, where the button for a seat goes)
   await until(page, 'a seat on offer', () => document.getElementById('sitdown')!.classList.contains('show') && document.getElementById('timeline')!.dataset.state === 'rest');
-  expect(await stops(), 'on foot').toEqual(['a', 'back', 'sitdown', 'tl-knob']); await expect(map, 'the floor\'s map').toHaveCount(1);
+  expect(await stops(), 'on foot').toEqual([...corner, 'ftitle', 'back', 'sitdown', 'tl-knob']); await expect(map, 'the floor\'s map').toHaveCount(1);
   // (on a phone somebody's card has the bottom half of the screen, and the tables' signs make way for it)
   await meet(); expect(await stops(), 'somebody\'s card').toEqual(expect.arrayContaining(['x', 'back']));
   await card.getByRole('button', { name: 'Close' }).click(); await expect(card).toBeHidden();
   await call(page, 'sit'); await step(page, 90);
   const seated = await stops();
-  expect(seated, 'at a table').toEqual(['a', 'back', 'pause', 'next', 'leave', 'tl-knob']); await expect(map, 'no map there').toHaveCount(0);
+  expect(seated, 'at a table').toEqual(['ftitle', 'back', 'pause', 'next', 'leave', 'tl-knob']); await expect(map, 'no map there').toHaveCount(0);
   await meet(); await card.getByRole('button', { name: 'Close' }).click();
   expect(await stops(), 'somebody\'s card, closed').toEqual(seated);
 });

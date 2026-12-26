@@ -7,7 +7,7 @@ const PRESSED = 'button:not(#reply *), #map, #focus, #subs .who';
 export function fingersPress(page: Document = document) {
   page.addEventListener('touchstart', (e) => {
     for (const { identifier, clientX, clientY, target } of e.changedTouches) {
-      const on = (target as Element).closest<HTMLElement>(PRESSED), alone = e.touches.length < 2, lifted = new AbortController(); if (!on) continue;
+      const on = (target as Element).closest<HTMLElement>(`a, ${PRESSED}`), alone = e.touches.length < 2, lifted = new AbortController(); if (!on || on.matches('a')) continue;
       const up = (e: TouchEvent) => {
         const t = [...e.changedTouches].find((t) => t.identifier === identifier); if (!t) return;
         lifted.abort();

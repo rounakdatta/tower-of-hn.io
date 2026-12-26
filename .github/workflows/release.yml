@@ -73,7 +73,9 @@ jobs:
     timeout-minutes: 35
     strategy:
       fail-fast: false
-      matrix:   # the desktop and the phones, side by side
+      matrix:   # the desktop and the phones, five parts of each side by side (one after another they took 26 minutes)
+        on: [desktop, phones]
+        part: [1, 2, 3, 4, 5]
         include:
           - { on: desktop, projects: --project=room-desktop }
           - { on: phones, projects: --project=room-pixel --project=room-iphone }
@@ -85,11 +87,11 @@ jobs:
       - working-directory: apps/client
         run: npm ci --no-audit --no-fund && npx playwright install --with-deps chromium
       - working-directory: apps/client
-        run: npm run e2e:room -- ${{ matrix.projects }}
+        run: npm run e2e:room -- ${{ matrix.projects }} --fully-parallel --shard=${{ matrix.part }}/5   # (by test: one file has ten minutes of them)
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: room-results-${{ matrix.on }}
+          name: room-results-${{ matrix.on }}-${{ matrix.part }}
           path: apps/client/e2e/.results
           include-hidden-files: true
           retention-days: 7

@@ -35,7 +35,7 @@ import { FloorVoice } from './floorvoice.ts';
 import { HallSound } from './hallsound.ts';
 import { floorModel, type FloorModel } from './floorline.ts';
 import { tOf, uOf, latest, seatFrom, tableAt, countUpTo, saidBy, saidAfter } from './floortime.ts';
-import { clamp, count, esc, get, hash32 } from './util.ts';
+import { clamp, count, esc, get, hash32, hn } from './util.ts';
 import { sayer, type Face } from './caption.ts';
 import { DARK, Rig } from './rig.ts';
 import { UI } from './ui.ts';
@@ -813,7 +813,7 @@ room.spawn = (name, at, facing) => {
 };
 
 const cam = new TowerCam(camera, renderer.domElement);
-cam.still = reducedMotion;
+cam.still = tower.still = reducedMotion;
 const walk = new WalkCam(camera, renderer.domElement, scene);
 walk.lens = (f) => rig.lens(f);
 // what's in the way, refreshed in place (asked for every step: no new objects each frame)
@@ -1087,7 +1087,7 @@ function showFocus() {
   tower.setSelected(tower.slotOf.get(focusSid) ?? -1);
   $id('focus').classList.toggle('first', navHint);
   // while arriving, the card is filled but not shown, so the camera can frame for it and land without a jump
-  ui.focusCard({ rank: rank + 1, title: s[0], url: s[4], score: s[1], comments: s[2], act: h.act[focusSid] ?? 0, people: h.people?.[focusSid], heat: h.heat?.[focusSid] }, () => enterFloor(focusSid, true, true), !arriving);
+  ui.focusCard({ id: focusSid, rank: rank + 1, title: s[0], url: s[4], score: s[1], comments: s[2], act: h.act[focusSid] ?? 0, people: h.people?.[focusSid], heat: h.heat?.[focusSid] }, () => enterFloor(focusSid, true, true), !arriving);
   frameCard();
   if (arriving) return;
   ui.elevator(h.tower.length, rank, h.tower.map((id) => h.act[id] ?? 0), (k) => cam.focus(k), h.tower.map((id) => h.people?.[id] ?? 0), h.tower.map((id) => h.heat?.[id] ?? 0));
@@ -1109,11 +1109,13 @@ cam.onFocus = (rank) => {
   if (mode === 'tower') { audio.sfx('tick'); if (touch && cam.dragging) navigator.vibrate?.(5); }   // a detent per floor under the finger (Android)
   warmSoon(sid);
 };
-cam.onTouch = () => { if (navHint) { navHint = false; localStorage.setItem('tohn-nav', '1'); $id('focus').classList.remove('first'); } };
+cam.onTouch = () => { ui.tip(null); if (navHint) { navHint = false; localStorage.setItem('tohn-nav', '1'); $id('focus').classList.remove('first'); } };
 let navHint = !localStorage.getItem('tohn-nav');
 cam.onTap = (x, y) => {
   ptr.set((x / innerWidth) * 2 - 1, -(y / innerHeight) * 2 + 1);
   ray.setFromCamera(ptr, camera);
+  const theirs = tower.hn(ray);
+  if (theirs) { window.open(hn(theirs.to), '_blank', 'noopener'); return; }
   const slot = ray.intersectObject(tower.floors)[0]?.instanceId;
   const sid = slot !== undefined ? tower.slots[slot].sid : null;
   if (sid === null || !sync.head) return;
@@ -1691,6 +1693,9 @@ renderer.domElement.addEventListener('pointermove', (e) => {
     return;
   }
   if (mode !== 'tower' || !cam.enabled) return;
+  const theirs = tower.hn(ray);
+  tower.point(theirs);
+  if (theirs) { tower.over.project(camera); ui.tip(hn(theirs.to), (tower.over.x + 1) / 2 * innerWidth, (1 - tower.over.y) / 2 * innerHeight); renderer.domElement.style.cursor = 'pointer'; return; }
   const slot = ray.intersectObject(tower.floors)[0]?.instanceId ?? -1;
   const sid = slot >= 0 ? tower.slots[slot].sid : null;
   const h = sync.head;
@@ -1701,6 +1706,7 @@ renderer.domElement.addEventListener('pointermove', (e) => {
   } else ui.tip(null);
   renderer.domElement.style.cursor = sid !== null ? 'pointer' : 'grab';
 });
+renderer.domElement.addEventListener('pointerleave', () => { ui.tip(null); tower.point(null); });
 // (looking round isn't choosing: only walking somewhere, a sign, the map or sitting down puts "start here" away)
 renderer.domElement.addEventListener('pointerdown', (e) => { downAt = performance.now(); downXY = [e.clientX, e.clientY]; });
 // at a table, a tap on someone opens their card
@@ -2166,7 +2172,7 @@ function floorSigns(you: THREE.Vector3) {
 }
 function captionFrame(dt: number) {
   const l = mode === 'table' ? director.line : mode !== 'floor' ? null : building ? floorVoice.current() : mixer.focus ? mixer.speaking(mixer.focus) : null;
-  if (l) ui.subs.said(l.clip, audio.now() - l.start);
+  if (l) { ui.subs.said(l.clip, audio.now() - l.start); ui.at(l.turn.id); }
   const cut = rig.cuts !== cutsSeen; cutsSeen = rig.cuts;
   if (!l || l.who < 0 || !onScreen(crowd.headPos(l.who, faceAt), talker)) { ui.subs.place(null, faces, picture, dt, cut); return; }
   let n = facesSeen(faces, l.who);
@@ -2269,9 +2275,9 @@ if (recording) {
     /** a reply to you landing at the k-th table: brought to your ears wherever you stand */
     spotlight: (k: number) => { const sp = spots.filter((x) => !x.bar)[k]; const u = sp?.table.turns.find((x) => !x.v) ?? sp?.table.turns[0]; if (sp && u) mixer.spotlight(sp, u.id); },
     where: () => ({ x: +walk.pos.x.toFixed(2), z: +walk.pos.z.toFixed(2), yaw: +walk.yaw.toFixed(2), walking: walk.walking, locked: walk.locked, aim: document.getElementById('aim')?.textContent ?? '' }),
-    // (`floors`: how many of them are drawn; `faces`: which way its titles do)
+    // (`floors`: how many of them are drawn; `faces`: which way its titles do; `roof`: how far round the Y up there is)
     towerDebug: () => ({ roomY, doorSlot, hidden: tower.hidden, cam: camera.position.toArray().map((v) => +v.toFixed(2)),
-      floors: tower.slots.filter((_, i) => tower.bands.instanceMatrix.array[i * 16 + 5] > 0).length, faces: (tower as unknown as { faceYaw: number }).faceYaw,
+      floors: tower.slots.filter((_, i) => tower.bands.instanceMatrix.array[i * 16 + 5] > 0).length, faces: (tower as unknown as { faceYaw: number }).faceYaw, roof: (tower as unknown as { y: THREE.Mesh }).y.rotation.y,
       slots: tower.slots.map((sl, i) => ({ i, sid: sl.sid, rank: sync.head?.tower.indexOf(sl.sid ?? -1), y: +sl.y.toFixed(2), label: (tower as unknown as { drawn: string[] }).drawn[i] })).filter((x) => x.rank !== undefined && x.rank >= 0 && x.rank < 5) }),
     standUp: () => standUp(),
     sit: (k?: number) => sit(k === undefined ? bestSpot() : spots[k]),
@@ -2442,7 +2448,7 @@ if (recording) {
     /** where each person's place is in the building (a chair, or a place in a ring) */
     floorPlace: (name: string) => { const a = hallStage.ix.get(name), p = a === undefined ? null : floorMode.plan?.people[a]; return p ? { x: p.x, z: p.z, seated: p.seated, home: p.home, here: floorMode.here(a!) } : null; },
   };
-  document.getElementById('splash')!.classList.remove('show');   // recordings start inside
+  const door = document.getElementById('splash')!; door.classList.remove('show'); door.style.display = 'none';   // recordings start inside
   document.body.classList.remove('door');
   arrive();
   (window as any).__ready = true;
