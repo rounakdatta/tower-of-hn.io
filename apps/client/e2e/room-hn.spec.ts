@@ -71,17 +71,20 @@ test('the tower stands on Hacker News: round its foot runs the bar from the top 
   for (const way of [0.64, 2.9, -1.7]) {
     await call(page, 'orbit', way, 44, 0, 5.4); await step(page, 3); await draw(page);
     // along the middle of the bar, from one side of the tower to the other, what a mouse is told (as it is on a phone that has one)
-    const words = new Map<string, Spot[]>();
+    const words = new Map<string, Spot[]>(), cut: string[] = [];
     for (let a = -1.2; a <= 1.2; a += 0.04) {
       const p = await at(page, 8.87 * Math.sin(way + a), 2.3, 8.87 * Math.cos(way + a)); if (!p || p.x < 4 || p.x > width - 4) continue;
       await page.mouse.move(p.x, p.y);
-      const told = await page.evaluate(() => { const t = document.getElementById('tip')!; return t.classList.contains('show') ? t.textContent! : ''; });
+      const [told, whole] = await page.evaluate(() => { const t = document.getElementById('tip')!, b = t.getBoundingClientRect(); return [t.classList.contains('show') ? t.textContent! : '', b.left >= 0 && b.right <= innerWidth] as const; });
+      if (!whole) cut.push(told);
       words.set(told, [...(words.get(told) ?? []), p]);
     }
     const middle = (to: string) => { const all = words.get(to) ?? []; return all[all.length >> 1]; }, name = await at(page, 8.87 * Math.sin(way), 2.3, 8.87 * Math.cos(way));
-    expect(Math.abs(middle('news.ycombinator.com')?.x - name.x), `the name, right in front of you from ${way}`).toBeLessThan(12);
+    // (the middle of where it's pressed, which takes in half the gap before the Y: that's wider where the letters are narrower)
+    expect(Math.abs(middle('news.ycombinator.com')?.x - name.x), `the name, in front of you from ${way}`).toBeLessThan(30);
     // (a phone hasn't the width for all of it: a word either side of the name)
     expect([...words.keys()], `and round either side of it, from ${way}, as on theirs`).toEqual(expect.arrayContaining((wide ? ['jobs', 'submit', '', 'newest', 'front', 'newcomments'] : ['submit', '', 'newest']).map((w) => `news.ycombinator.com${w && `/${w}`}`)));
+    expect(cut, 'an address with a side of it off the screen').toEqual([]);
     if (way === 0.64) for (const to of words.keys()) if (to) seen.set(to, middle(to));
   }
   await call(page, 'orbit', 0.64, 44, 0, 5.4); await step(page, 3); await draw(page);

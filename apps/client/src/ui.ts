@@ -95,13 +95,15 @@ export class UI {
 
   /** The floor the mouse is on, beside it; or, over what it's on (x, y), the address that leads to. */
   tip(d: { rank: number; title: string; url: string; score: number; comments: number; act: number } | string | null, x = 0, y = 0) {
-    const el = $('tip');
+    const el = $('tip'), way = typeof d === 'string';
     if (!d) { el.classList.remove('show'); return; }
-    const dom = typeof d === 'string' ? d.replace(/^https:\/\/|\/$/g, '') : domainOf(d.url);
-    el.innerHTML = typeof d === 'string' ? esc(dom) : `<div class="rank">${d.rank}</div><div class="body"><div class="t">${esc(d.title)}</div>`
+    const dom = way ? d.replace(/^https:\/\/|\/$/g, '') : domainOf(d.url);
+    el.innerHTML = way ? esc(dom) : `<div class="rank">${d.rank}</div><div class="body"><div class="t">${esc(d.title)}</div>`
       + `<div class="m">${dom ? esc(dom) + ' · ' : ''}${count(d.score, 'point')} · ${count(d.comments, 'comment')}${d.act ? ` · <b>${d.act} new in 15 min</b>` : ''}</div></div>`;
-    el.style.transform = typeof d === 'string' ? `translate(${x}px, ${y}px) translate(-50%, -100%)` : `translate(${Math.min(x + 18, innerWidth - 380)}px, ${Math.max(12, y - 24)}px)`;
-    el.classList.toggle('way', typeof d === 'string'); el.classList.add('show');
+    el.classList.toggle('way', way);
+    if (way) { const half = el.offsetWidth / 2 + 8; x = Math.max(half, Math.min(innerWidth - half, x)); }      // (whole, by the edge of a narrow window)
+    el.style.transform = way ? `translate(${x}px, ${y}px) translate(-50%, -100%)` : `translate(${Math.min(x + 18, innerWidth - 380)}px, ${Math.max(12, y - 24)}px)`;
+    el.classList.add('show');
   }
 
   /** The floor in focus on the tower: its title big enough to read on a phone, and the one thing to do next. */
