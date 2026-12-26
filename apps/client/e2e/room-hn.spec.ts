@@ -69,13 +69,14 @@ test('a mouse on the Y on the roof is told where it leads, over it and not on it
 
 test('the tower stands on Hacker News: round its foot runs the bar from the top of every page of theirs, the name in front of you from any side, and each word leads where it does there', async ({ page }) => {
   await outside(page);
-  const { width } = page.viewportSize()!, wide = width > 600, seen = new Map<string, Spot>();
+  // (a finger close by the line of floors is taken for one on it)
+  const { width } = page.viewportSize()!, wide = width > 600, till = touch() ? (await page.locator('#elevator').boundingBox())!.x - 16 : width - 4, seen = new Map<string, Spot>();
   for (const way of [0.64, 2.9, -1.7]) {
     await call(page, 'orbit', way, 44, 0, 5.4); await step(page, 3); await draw(page);
     // along the middle of the bar, from one side of the tower to the other, what a mouse is told (as it is on a phone that has one)
     const words = new Map<string, Spot[]>(), cut: string[] = [];
     for (let a = -1.2; a <= 1.2; a += 0.04) {
-      const p = await at(page, 8.87 * Math.sin(way + a), 2.3, 8.87 * Math.cos(way + a)); if (!p || p.x < 4 || p.x > width - 4) continue;
+      const p = await at(page, 8.87 * Math.sin(way + a), 2.3, 8.87 * Math.cos(way + a)); if (!p || p.x < 4 || p.x > till) continue;
       await page.mouse.move(p.x, p.y);
       const [told, whole] = await page.evaluate(() => { const t = document.getElementById('tip')!, b = t.getBoundingClientRect(); return [t.classList.contains('show') ? t.textContent! : '', b.left >= 0 && b.right <= innerWidth] as const; });
       if (!whole) cut.push(told);
