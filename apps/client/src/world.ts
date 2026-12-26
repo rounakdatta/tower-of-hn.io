@@ -70,7 +70,7 @@ export function buildCity(scene: THREE.Scene) {
   gmat.colorNode = mix(vec3(0.03, 0.035, 0.05), vec3(0.055, 0.05, 0.05), max(roadX, roadZ));
   gmat.emissiveNode = vec3(1.0, 0.55, 0.22).mul(max(roadX, roadZ).mul(0.025))
     .add(vec3(1.0, 0.82, 0.55).mul(carsX.add(carsZ)).mul(0.22)).mul(nearTower)
-    .add(HN_LIGHT.mul(pow(smoothstep(21, R + 2, dist), 2)).mul(0.08));          // (the light of the bar round the tower's foot)
+    .add(HN_LIGHT.mul(pow(smoothstep(21, R + 2, dist), 2)).mul(0.1));          // (the light of the bar round the tower's foot)
   const ground = new THREE.Mesh(new THREE.CircleGeometry(700, 96), gmat);
   ground.rotation.x = -Math.PI / 2;
   scene.add(ground);

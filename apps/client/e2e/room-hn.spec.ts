@@ -16,10 +16,12 @@ const leads = async (page: Page, on: string | Spot) => {
   const there = await tab; await there.waitForURL(/ycombinator/); const url = there.url(); await there.close(); await page.bringToFront();
   return url;
 };
+/** a picture of how it is now: what's under a finger or a mouse is what was drawn last */
+const draw = (page: Page) => page.evaluate(() => (window as unknown as W).__tohn.frame(1 / 30, true));
 /** outside, by the tower: a picture at a time */
 const outside = async (page: Page, more = '') => {
   await page.goto(`/?record&manual&webgl&data=/fx/onepassword/live/&play=${PLAY}${more}`);
-  await page.waitForFunction(() => (window as unknown as W).__ready === true); await step(page, 90);
+  await page.waitForFunction(() => (window as unknown as W).__ready === true); await step(page, 90); await draw(page);
 };
 /** where on the screen a place in the city is (m: from the middle of the tower, and up from the street) */
 const at = (page: Page, x: number, y: number, z: number) => page.evaluate(([x, y, z]) => { const t = (window as unknown as { __tohn: T }).__tohn; return t.project(x, y - t.towerDebug().roomY, z); }, [x, y, z]) as Promise<Spot>;
@@ -67,7 +69,7 @@ test('the tower stands on Hacker News: round its foot runs the bar from the top 
   await outside(page);
   const { width } = page.viewportSize()!, wide = width > 600, seen = new Map<string, Spot>();
   for (const way of [0.64, 2.9, -1.7]) {
-    await call(page, 'orbit', way, 44, 0, 5.4); await step(page, 3);
+    await call(page, 'orbit', way, 44, 0, 5.4); await step(page, 3); await draw(page);
     // along the middle of the bar, from one side of the tower to the other, what a mouse is told (as it is on a phone that has one)
     const words = new Map<string, Spot[]>();
     for (let a = -1.2; a <= 1.2; a += 0.04) {
@@ -82,7 +84,7 @@ test('the tower stands on Hacker News: round its foot runs the bar from the top 
     expect([...words.keys()], `and round either side of it, from ${way}, as on theirs`).toEqual(expect.arrayContaining((wide ? ['jobs', 'submit', '', 'newest', 'front', 'newcomments'] : ['submit', '', 'newest']).map((w) => `news.ycombinator.com${w && `/${w}`}`)));
     if (way === 0.64) for (const to of words.keys()) if (to) seen.set(to, middle(to));
   }
-  await call(page, 'orbit', 0.64, 44, 0, 5.4); await step(page, 3);
+  await call(page, 'orbit', 0.64, 44, 0, 5.4); await step(page, 3); await draw(page);
   for (const [to, spot] of seen) expect(await leads(page, spot), `pressed: ${to}`).toBe(`https://${to}${to.endsWith('.com') ? '/' : ''}`);
 });
 
@@ -93,7 +95,7 @@ test('from a floor it leads to that story\'s own thread, and to the comment you\
   await expect(page.locator('#fhint')).toBeVisible();
   if (touch()) {
     await expect(card).toBeHidden();
-    await page.touchscreen.tap(page.viewportSize()!.width * 0.1, page.viewportSize()!.height * 0.4); await expect(page.locator('#fhint')).toBeHidden();
+    await page.touchscreen.tap(page.viewportSize()!.width * 0.1, page.viewportSize()!.height * 0.2); await expect(page.locator('#fhint'), '(the sky, beside the roof)').toBeHidden();
   }
   await expect(card).toHaveAccessibleName(/^Read on HN: .*1Password/);
   expect(await leads(page, '#fhn'), 'the floor\'s card').toBe(thread);

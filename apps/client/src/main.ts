@@ -2448,7 +2448,7 @@ if (recording) {
     /** where each person's place is in the building (a chair, or a place in a ring) */
     floorPlace: (name: string) => { const a = hallStage.ix.get(name), p = a === undefined ? null : floorMode.plan?.people[a]; return p ? { x: p.x, z: p.z, seated: p.seated, home: p.home, here: floorMode.here(a!) } : null; },
   };
-  document.getElementById('splash')!.classList.remove('show');   // recordings start inside
+  const door = document.getElementById('splash')!; door.classList.remove('show'); door.style.display = 'none';   // recordings start inside
   document.body.classList.remove('door');
   arrive();
   (window as any).__ready = true;
