@@ -107,8 +107,6 @@ const CSS = `<style>
 #credit .gifts .gift::after{top:auto;bottom:calc(100% + 6px);transform:translate(-50%, 3px)}
 #credit .gifts .gift:hover::after,#credit .gifts .gift:focus-visible::after{transform:translate(-50%, 0)}
 @media (hover: none) { .gifts .gift::after { display:none } }
-body.door #brand .gifts,body[data-mode="table"] #brand .gifts{visibility:hidden}
-@media (max-width: 700px), (hover: none) { body:not([data-mode="tower"]) #brand .gifts { visibility:hidden } }
 @media not all and (max-width: 1180px) { body[data-mode="table"]:not(.reply-open) #credit { visibility:visible; opacity:1; transition:opacity .6s .5s } }
 @media (max-height: 420px) { #splash #give { display:none } }
 @media (prefers-reduced-motion: reduce) { #credit, body[data-mode="table"]:not(.reply-open) #credit { transition:none } .gift svg, .gifts .gift, .gifts .gift::after { transition:none } }

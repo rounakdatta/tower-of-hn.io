@@ -98,16 +98,12 @@ test('readable, reachable and calm: no hiding from screen readers, a focus ring,
 
 test('the corner\'s icons go when the corner does: a name made transparent must not leave links to tap or Tab into', () => {
   const css = withSupport(INDEX, both).match(/<style>\n#splash[\s\S]*?<\/style>/)![0];
-  // every state in which the page hides the corner (it only fades it: opacity), the icons are hidden outright
-  assert.match(INDEX, /body\.door :is\(#brand, #lean\) \{ opacity:0/);
-  assert.match(INDEX, /body\[data-mode="table"\] #brand \{ opacity:0 \}/);
-  // (the media block it sits in: the nearest opening line above it)
-  const at = INDEX.indexOf('body:not([data-mode="tower"]) #brand, body:not([data-mode="tower"]) #scrim { opacity:0 }');
-  assert.ok(at > 0);
-  const opener = INDEX.slice(0, at).split('\n').reverse().find((l) => /^\s*@media .*\{\s*$/.test(l))!;
-  const narrow = /@media (.*?)\s*\{\s*$/.exec(opener)![1];
-  assert.ok(css.includes('body.door #brand .gifts,body[data-mode="table"] #brand .gifts{visibility:hidden}'));
-  assert.ok(css.includes(`@media ${narrow.trim()} { body:not([data-mode="tower"]) #brand .gifts { visibility:hidden } }`), narrow);
+  // the page takes the corner away outright (it used to fade it, no more), and all that's in it with it: at the door, at a table, and
+  // on a phone's floors, where the title bar has its place
+  assert.match(INDEX, /body\.door :is\(#brand, #lean\) \{ opacity:0; visibility:hidden/);
+  assert.match(INDEX, /body\[data-mode="table"\] #brand \{ opacity:0; visibility:hidden \}/);
+  assert.match(INDEX, /@media \(max-width: 700px\), \(hover: none\) \{[^@]*body:not\(\[data-mode="tower"\]\) :is\(#brand, #scrim\) \{ opacity:0; visibility:hidden \}/);
+  assert.ok(!/\.gifts?\b[^{}]*\{[^}]*visibility:visible/.test(css), 'and the icons don\'t show themselves again');
   // a finger finds them: each target at least 24 px (WCAG 2.2, 2.5.8), a little air between the two
   const icon = Number(/\.gift svg\{width:(\d+)px/.exec(css)![1]), pad = Number(/\.gifts \.gift\{[^}]*padding:(\d+)px/.exec(css)![1]);
   assert.ok(icon + 2 * pad >= 24, `${icon + 2 * pad} px`);
