@@ -19,8 +19,9 @@ export const uTime = uniform(0);
 export const uBeacon = uniform(0);     // 0..1, decays: a comment just landed
 /** the neon sign on the crown: the name, and its orange "of" (which buzzes on its own now and then) */
 export const uNeon = uniform(0), uNeonOf = uniform(0);
-/** the light Hacker News's orange throws on what's round it */
-const HN_LIGHT = vec3(1.0, 0.16, 0.015);
+/** the light Hacker News's orange throws on what's round it (more green in it than in the orange itself: the picture's curve
+ *  takes that out of a dim light, and what should have been lit orange glowed red) */
+const HN_LIGHT = vec3(1.0, 0.33, 0.035);
 /** where it doesn't snow: this far from the middle (x), under this height (y). The tower; or the hall you're in, all of it */
 export const uDry = uniform(new THREE.Vector2(R, TOWER_TOP));
 
@@ -69,7 +70,7 @@ export function buildCity(scene: THREE.Scene) {
   gmat.colorNode = mix(vec3(0.03, 0.035, 0.05), vec3(0.055, 0.05, 0.05), max(roadX, roadZ));
   gmat.emissiveNode = vec3(1.0, 0.55, 0.22).mul(max(roadX, roadZ).mul(0.025))
     .add(vec3(1.0, 0.82, 0.55).mul(carsX.add(carsZ)).mul(0.22)).mul(nearTower)
-    .add(HN_LIGHT.mul(pow(smoothstep(21, R + 2, dist), 2)).mul(0.07));          // (the light of the bar round the tower's foot)
+    .add(HN_LIGHT.mul(pow(smoothstep(21, R + 2, dist), 2)).mul(0.08));          // (the light of the bar round the tower's foot)
   const ground = new THREE.Mesh(new THREE.CircleGeometry(700, 96), gmat);
   ground.rotation.x = -Math.PI / 2;
   scene.add(ground);
@@ -366,7 +367,7 @@ export class Tower {
     const on = ray.intersectObject(this.foot.wall)[0], ways = this.foot.ways;
     // (just above and just below it too: a finger is as wide as the bar is high)
     if (!on || on.face!.normal.y > 0.5 || Math.abs(on.uv!.y * LOBBY_H - BAR_Y) > BAR_H / 2 + 0.5) return null;
-    this.over.copy(on.point).y = BAR_Y + BAR_H / 2 + 0.15;
+    this.over.copy(on.point).y = BAR_Y + BAR_H / 2 + 0.45;                 // (clear of the bar where it comes round, too)
     const at = (on.uv!.x * 2) % 1;
     return ways.find((w, i) => i === ways.length - 1 || at < (w.till + ways[i + 1].from) / 2)!;
   }
@@ -484,7 +485,7 @@ function foundation() {
   const lit = step(word.x, at).mul(step(at, word.y)).mul(float(1).sub(face.r));
   const off = abs(up).sub(BAR_H / 2), bar = smoothstep(0.02, -0.02, off), spill = pow(smoothstep(1.9, 0.0, off), 2);        // (and its light on the wall)
   mat.colorNode = mix(vec3(0.01, 0.011, 0.018), vec3(0), bar);
-  mat.emissiveNode = mix(HN_LIGHT.mul(spill).mul(0.18), mix(face, vec3(1), lit).mul(0.92), bar).mul(step(abs(normalLocal.y), 0.5));
+  mat.emissiveNode = mix(HN_LIGHT.mul(spill).mul(0.15), mix(face, vec3(1), lit).mul(0.92), bar).mul(step(abs(normalLocal.y), 0.5));
   const wall = new THREE.Mesh(new THREE.CylinderGeometry(R + 1.6, R + 2.2, LOBBY_H, 72), mat);
   wall.position.y = LOBBY_H / 2;
   return { wall, word, ways, /** the middle of the name, as a share of a copy */ name: (ways[0].from + ways[0].till) / 2 };

@@ -5,70 +5,96 @@ import { test, expect, type Page } from '@playwright/test';
 import { FX, PLAY, step, call, enter, until, type W } from './room/drive.ts';
 
 type T = Record<string, (...a: any[]) => any>;
+type Spot = { x: number; y: number };
 const touch = () => !!test.info().project.use.hasTouch;
 const HN = 'https://news.ycombinator.com/';
 /** a press at a place on the screen, or on something in the page: a finger's, on a phone */
-const press = (page: Page, on: string | { x: number; y: number }) => (typeof on === 'string' ? (touch() ? page.tap(on) : page.click(on)) : touch() ? page.touchscreen.tap(on.x, on.y) : page.mouse.click(on.x, on.y));
+const press = (page: Page, on: string | Spot) => (typeof on === 'string' ? (touch() ? page.tap(on) : page.click(on)) : touch() ? page.touchscreen.tap(on.x, on.y) : page.mouse.click(on.x, on.y));
 /** where that leads: the address of the tab it opens, if it opens one */
-const leads = async (page: Page, on: string | { x: number; y: number }) => {
+const leads = async (page: Page, on: string | Spot) => {
   const tab = page.context().waitForEvent('page', { timeout: 15_000 }); await press(page, on);
   const there = await tab; await there.waitForURL(/ycombinator/); const url = there.url(); await there.close(); await page.bringToFront();
   return url;
 };
+/** outside, by the tower: a picture at a time */
+const outside = async (page: Page, more = '') => {
+  await page.goto(`/?record&manual&webgl&data=/fx/onepassword/live/&play=${PLAY}${more}`);
+  await page.waitForFunction(() => (window as unknown as W).__ready === true); await step(page, 90);
+};
+/** where on the screen a place in the city is (m: from the middle of the tower, and up from the street) */
+const at = (page: Page, x: number, y: number, z: number) => page.evaluate(([x, y, z]) => { const t = (window as unknown as { __tohn: T }).__tohn; return t.project(x, y - t.towerDebug().roomY, z); }, [x, y, z]) as Promise<Spot>;
+/** which way round the tower you are, and which way the Y on the roof is turned (radians) */
+const turned = (page: Page) => page.evaluate(() => { const t = (window as unknown as { __tohn: T }).__tohn, c = t.scene().cam; return { you: Math.atan2(c[0], c[2]), roof: t.towerDebug().roof }; }) as Promise<{ you: number; roof: number }>;
 test.beforeEach(({ context }) => context.route(`${HN}**`, (r) => r.fulfill({ contentType: 'text/html', body: '<title>Hacker News</title>' })));
 
 test('the Y leads to Hacker News, wherever it is: at the door, in the corner, and on the roof, where a hand that turns the tower by it goes nowhere', async ({ page }) => {
   await page.goto(`/?webgl&data=/fx/onepassword/live/&play=${PLAY}`);
   await expect(page.getByRole('button', { name: 'Enter the tower' })).toBeEnabled({ timeout: 60_000 });
   await expect(page.getByRole('link', { name: 'Hacker News front page' }), 'said in words, too').toBeVisible();
-  for (const at of ['#splash p a', '#splash h1 a']) expect(await leads(page, at), `at the door (${at})`).toBe(HN);
+  for (const on of ['#splash p a', '#splash h1 a']) expect(await leads(page, on), `at the door (${on})`).toBe(HN);
   await expect(page.locator('#splash'), 'and the door is still there to go in by').toHaveClass(/show/);
 
-  await page.goto(`/?record&manual&webgl&data=/fx/onepassword/live/&play=${PLAY}`);
-  await page.waitForFunction(() => (window as unknown as W).__ready === true); await step(page, 90);
+  await outside(page);
   expect(await leads(page, '#brand .hn'), 'in the corner').toBe(HN);
-  /** the middle of the Y on the roof, as you see it; and which way it and you are turned */
-  const roof = () => page.evaluate(() => { const t = (window as unknown as { __tohn: T }).__tohn, c = t.scene().cam; return { ...t.project(0, 81.3, 0), way: Math.atan2(c[0], c[2]), y: t.towerDebug().y }; }) as Promise<{ x: number; y: number; way: number }>;
-  const spot = await page.evaluate(() => (window as unknown as { __tohn: T }).__tohn.project(0, 81.3, 0)) as { x: number; y: number };
+  const spot = await at(page, 0, 81.3, 0);
   expect(await leads(page, spot), 'on the roof').toBe(HN);
   // take hold of it and turn: it's the tower you have in your hand
-  const before = (await roof()).way, tabs = page.context().pages().length, cdp = await page.context().newCDPSession(page), to = Math.round(spot.x - page.viewportSize()!.width * 0.25);
+  const before = (await turned(page)).you, tabs = page.context().pages().length, cdp = await page.context().newCDPSession(page), to = Math.round(spot.x - page.viewportSize()!.width * 0.25);
   const hand = (what: 'Start' | 'Move' | 'End', x: number) => touch() ? cdp.send('Input.dispatchTouchEvent', { type: `touch${what}`, touchPoints: what === 'End' ? [] : [{ x, y: spot.y, id: 1 }] })
     : cdp.send('Input.dispatchMouseEvent', { type: ({ Start: 'mousePressed', Move: 'mouseMoved', End: 'mouseReleased' } as const)[what], x, y: spot.y, button: 'left', buttons: what === 'End' ? 0 : 1, clickCount: 1 });
   await hand('Start', spot.x); for (let k = 1; k <= 8; k++) await hand('Move', spot.x + ((to - spot.x) * k) / 8);
   await page.waitForTimeout(200); await hand('End', to); await step(page, 2); await page.waitForTimeout(600);
-  expect(Math.abs((await roof()).way - before), 'round by the Y (radians)').toBeGreaterThan(0.5);
+  expect(Math.abs((await turned(page)).you - before), 'round by the Y (radians)').toBeGreaterThan(0.5);
   expect(page.context().pages().length, 'and no tab was opened by that').toBe(tabs); expect(await call(page, 'mode')).toBe('tower');
 });
 
+test('a mouse on the Y on the roof is told where it leads, over it and not on it; and the Y brings its next side round, unless less motion was asked for', async ({ page }) => {
+  test.skip(touch(), 'a mouse\'s');
+  for (const reducedMotion of ['no-preference', 'reduce'] as const) {
+    await page.emulateMedia({ reducedMotion }); await outside(page);
+    const spot = await at(page, 0, 81.3, 0), top = await at(page, 0, 83.1, 0), tip = page.locator('#tip'), before = (await turned(page)).roof;
+    await page.mouse.move(spot.x, spot.y);
+    await expect(tip).toHaveClass(/show/); await expect(tip).toHaveText('news.ycombinator.com');
+    const label = (await tip.boundingBox())!;
+    expect(label.y + label.height, 'over it').toBeLessThanOrEqual(top.y); expect(Math.abs(label.x + label.width / 2 - spot.x), 'and in the middle').toBeLessThan(3);
+    await step(page, 60);
+    expect((await turned(page)).roof - before, `the Y (${reducedMotion})`).toBeCloseTo(reducedMotion === 'reduce' ? 0 : Math.PI / 2, 1);
+    await page.mouse.move(8, spot.y); await expect(tip, 'gone with the mouse').not.toHaveClass(/show/);
+  }
+});
+
 test('the tower stands on Hacker News: round its foot runs the bar from the top of every page of theirs, the name in front of you from any side, and each word leads where it does there', async ({ page }) => {
-  await page.goto(`/?record&manual&webgl&data=/fx/onepassword/live/&play=${PLAY}`);
-  await page.waitForFunction(() => (window as unknown as W).__ready === true); await step(page, 60);
-  const { width } = page.viewportSize()!, LEADS = { [HN]: '', new: 'newest', past: 'front', comments: 'newcomments', ask: 'ask', show: 'show', jobs: 'jobs', submit: 'submit' };
+  await outside(page);
+  const { width } = page.viewportSize()!, wide = width > 600, seen = new Map<string, Spot>();
   for (const way of [0.64, 2.9, -1.7]) {
     await call(page, 'orbit', way, 44, 0, 5.4); await step(page, 3);
-    // along the middle of the bar, what a mouse is told (it's told the same on a phone that has one)
-    const row = (await call<{ y: number }>(page, 'project', 8.9 * Math.sin(way), 2.3, 8.9 * Math.cos(way))).y, told: { x: number; to: string }[] = [];
-    for (let x = 6; x < width - 4; x += width > 600 ? 10 : 6) { await page.mouse.move(x, row); told.push({ x, to: await page.evaluate(() => { const t = document.getElementById('tip')!; return t.classList.contains('show') ? t.textContent!.replace(/ ↗$/, '') : ''; }) }); }
-    const words = new Map<string, number[]>(); for (const { x, to } of told) if (to.startsWith('news.ycombinator.com')) words.set(to, [...(words.get(to) ?? []), x]);
-    const middle = (to: string) => { const xs = words.get(to)!; return (xs[0] + xs[xs.length - 1]) / 2; }, seen = [...words.keys()];
-    expect(Math.abs(middle('news.ycombinator.com') - width / 2), `the name in front of you, from ${way}`).toBeLessThan(width > 600 ? 200 : 20);
-    expect(seen, `and round either side of it, from ${way}`).toEqual(expect.arrayContaining(['news.ycombinator.com/newest', 'news.ycombinator.com/front', 'news.ycombinator.com/submit']));
-    expect(new Set(seen).size, 'each word once, in front').toBe(seen.length);
-    if (way === 0.64) for (const to of seen) expect(await leads(page, { x: middle(to), y: row }), `pressed: ${to}`).toBe(`https://${to}${to.endsWith('.com') ? '/' : ''}`);
-    expect(Object.values(LEADS)).toEqual(expect.arrayContaining(seen.map((s) => s.slice('news.ycombinator.com/'.length))));
+    // along the middle of the bar, from one side of the tower to the other, what a mouse is told (as it is on a phone that has one)
+    const words = new Map<string, Spot[]>();
+    for (let a = -1.2; a <= 1.2; a += 0.04) {
+      const p = await at(page, 8.87 * Math.sin(way + a), 2.3, 8.87 * Math.cos(way + a)); if (!p || p.x < 4 || p.x > width - 4) continue;
+      await page.mouse.move(p.x, p.y);
+      const told = await page.evaluate(() => { const t = document.getElementById('tip')!; return t.classList.contains('show') ? t.textContent! : ''; });
+      words.set(told, [...(words.get(told) ?? []), p]);
+    }
+    const middle = (to: string) => { const all = words.get(to) ?? []; return all[all.length >> 1]; }, name = await at(page, 8.87 * Math.sin(way), 2.3, 8.87 * Math.cos(way));
+    expect(Math.abs(middle('news.ycombinator.com')?.x - name.x), `the name, right in front of you from ${way}`).toBeLessThan(12);
+    // (a phone hasn't the width for all of it: a word either side of the name)
+    expect([...words.keys()], `and round either side of it, from ${way}, as on theirs`).toEqual(expect.arrayContaining((wide ? ['jobs', 'submit', '', 'newest', 'front', 'newcomments'] : ['submit', '', 'newest']).map((w) => `news.ycombinator.com${w && `/${w}`}`)));
+    if (way === 0.64) for (const to of words.keys()) if (to) seen.set(to, middle(to));
   }
+  await call(page, 'orbit', 0.64, 44, 0, 5.4); await step(page, 3);
+  for (const [to, spot] of seen) expect(await leads(page, spot), `pressed: ${to}`).toBe(`https://${to}${to.endsWith('.com') ? '/' : ''}`);
 });
 
 test('from a floor it leads to that story\'s own thread, and to the comment you\'re hearing; and you\'re still where you were when you come back', async ({ page }) => {
   const { sid } = FX.onepassword, thread = `${HN}item?id=${sid}`, card = page.locator('#fhn'), title = page.locator('#ftitle');
-  await page.goto(`/?record&manual&webgl&data=/fx/onepassword/live/&play=${PLAY}&narrate`);
-  await page.waitForFunction(() => (window as unknown as W).__ready === true); await step(page, 60); await page.waitForTimeout(500);
+  await outside(page, '&narrate'); await page.waitForTimeout(500);
   // (a phone's card has room for two things: until you've had hold of the tower, that's how to; then it's this)
+  await expect(page.locator('#fhint')).toBeVisible();
   if (touch()) {
-    await expect(page.locator('#fhint')).toBeVisible(); await expect(card).toBeHidden();
+    await expect(card).toBeHidden();
     await page.touchscreen.tap(page.viewportSize()!.width * 0.1, page.viewportSize()!.height * 0.4); await expect(page.locator('#fhint')).toBeHidden();
-  } else await expect(page.locator('#fhint')).toBeVisible();
+  }
   await expect(card).toHaveAccessibleName(/^Read on HN: .*1Password/);
   expect(await leads(page, '#fhn'), 'the floor\'s card').toBe(thread);
   await step(page, 30); expect(await call(page, 'mode'), 'the card itself takes you in; that didn\'t').toBe('tower');

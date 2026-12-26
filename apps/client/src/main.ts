@@ -2275,9 +2275,9 @@ if (recording) {
     /** a reply to you landing at the k-th table: brought to your ears wherever you stand */
     spotlight: (k: number) => { const sp = spots.filter((x) => !x.bar)[k]; const u = sp?.table.turns.find((x) => !x.v) ?? sp?.table.turns[0]; if (sp && u) mixer.spotlight(sp, u.id); },
     where: () => ({ x: +walk.pos.x.toFixed(2), z: +walk.pos.z.toFixed(2), yaw: +walk.yaw.toFixed(2), walking: walk.walking, locked: walk.locked, aim: document.getElementById('aim')?.textContent ?? '' }),
-    // (`floors`: how many of them are drawn; `faces`: which way its titles do)
+    // (`floors`: how many of them are drawn; `faces`: which way its titles do; `roof`: how far round the Y up there is)
     towerDebug: () => ({ roomY, doorSlot, hidden: tower.hidden, cam: camera.position.toArray().map((v) => +v.toFixed(2)),
-      floors: tower.slots.filter((_, i) => tower.bands.instanceMatrix.array[i * 16 + 5] > 0).length, faces: (tower as unknown as { faceYaw: number }).faceYaw,
+      floors: tower.slots.filter((_, i) => tower.bands.instanceMatrix.array[i * 16 + 5] > 0).length, faces: (tower as unknown as { faceYaw: number }).faceYaw, roof: (tower as unknown as { y: THREE.Mesh }).y.rotation.y,
       slots: tower.slots.map((sl, i) => ({ i, sid: sl.sid, rank: sync.head?.tower.indexOf(sl.sid ?? -1), y: +sl.y.toFixed(2), label: (tower as unknown as { drawn: string[] }).drawn[i] })).filter((x) => x.rank !== undefined && x.rank >= 0 && x.rank < 5) }),
     standUp: () => standUp(),
     sit: (k?: number) => sit(k === undefined ? bestSpot() : spots[k]),
