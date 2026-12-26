@@ -35,7 +35,7 @@ import { FloorVoice } from './floorvoice.ts';
 import { HallSound } from './hallsound.ts';
 import { floorModel, type FloorModel } from './floorline.ts';
 import { tOf, uOf, latest, seatFrom, tableAt, countUpTo, saidBy, saidAfter } from './floortime.ts';
-import { clamp, count, esc, get, hash32 } from './util.ts';
+import { clamp, count, esc, get, hash32, hn } from './util.ts';
 import { sayer, type Face } from './caption.ts';
 import { DARK, Rig } from './rig.ts';
 import { UI } from './ui.ts';
@@ -813,7 +813,7 @@ room.spawn = (name, at, facing) => {
 };
 
 const cam = new TowerCam(camera, renderer.domElement);
-cam.still = reducedMotion;
+cam.still = tower.still = reducedMotion;
 const walk = new WalkCam(camera, renderer.domElement, scene);
 walk.lens = (f) => rig.lens(f);
 // what's in the way, refreshed in place (asked for every step: no new objects each frame)
@@ -1087,7 +1087,7 @@ function showFocus() {
   tower.setSelected(tower.slotOf.get(focusSid) ?? -1);
   $id('focus').classList.toggle('first', navHint);
   // while arriving, the card is filled but not shown, so the camera can frame for it and land without a jump
-  ui.focusCard({ rank: rank + 1, title: s[0], url: s[4], score: s[1], comments: s[2], act: h.act[focusSid] ?? 0, people: h.people?.[focusSid], heat: h.heat?.[focusSid] }, () => enterFloor(focusSid, true, true), !arriving);
+  ui.focusCard({ id: focusSid, rank: rank + 1, title: s[0], url: s[4], score: s[1], comments: s[2], act: h.act[focusSid] ?? 0, people: h.people?.[focusSid], heat: h.heat?.[focusSid] }, () => enterFloor(focusSid, true, true), !arriving);
   frameCard();
   if (arriving) return;
   ui.elevator(h.tower.length, rank, h.tower.map((id) => h.act[id] ?? 0), (k) => cam.focus(k), h.tower.map((id) => h.people?.[id] ?? 0), h.tower.map((id) => h.heat?.[id] ?? 0));
@@ -1114,6 +1114,8 @@ let navHint = !localStorage.getItem('tohn-nav');
 cam.onTap = (x, y) => {
   ptr.set((x / innerWidth) * 2 - 1, -(y / innerHeight) * 2 + 1);
   ray.setFromCamera(ptr, camera);
+  const theirs = tower.hn(ray);
+  if (theirs) { window.open(hn(theirs.to), '_blank', 'noopener'); return; }
   const slot = ray.intersectObject(tower.floors)[0]?.instanceId;
   const sid = slot !== undefined ? tower.slots[slot].sid : null;
   if (sid === null || !sync.head) return;
@@ -1691,6 +1693,9 @@ renderer.domElement.addEventListener('pointermove', (e) => {
     return;
   }
   if (mode !== 'tower' || !cam.enabled) return;
+  const theirs = tower.hn(ray);
+  tower.point(theirs);
+  if (theirs) { ui.tip(hn(theirs.to), e.clientX, e.clientY); renderer.domElement.style.cursor = 'pointer'; return; }
   const slot = ray.intersectObject(tower.floors)[0]?.instanceId ?? -1;
   const sid = slot >= 0 ? tower.slots[slot].sid : null;
   const h = sync.head;
@@ -2166,7 +2171,7 @@ function floorSigns(you: THREE.Vector3) {
 }
 function captionFrame(dt: number) {
   const l = mode === 'table' ? director.line : mode !== 'floor' ? null : building ? floorVoice.current() : mixer.focus ? mixer.speaking(mixer.focus) : null;
-  if (l) ui.subs.said(l.clip, audio.now() - l.start);
+  if (l) { ui.subs.said(l.clip, audio.now() - l.start); ui.at(l.turn.id); }
   const cut = rig.cuts !== cutsSeen; cutsSeen = rig.cuts;
   if (!l || l.who < 0 || !onScreen(crowd.headPos(l.who, faceAt), talker)) { ui.subs.place(null, faces, picture, dt, cut); return; }
   let n = facesSeen(faces, l.who);

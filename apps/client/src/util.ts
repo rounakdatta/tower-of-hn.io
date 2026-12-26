@@ -49,6 +49,8 @@ export const HAIR = ['#1b1714', '#2c211b', '#4a3122', '#6b4528', '#8c5a2e', '#b7
 export function esc(s: string) {
   return s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 }
+/** A page of Hacker News's: a story's thread, by its number, or one of its lists by name ('newest'; '' is the front page) */
+export const hn = (page: number | string) => `https://news.ycombinator.com/${typeof page === 'number' ? `item?id=${page}` : page}`;
 /** How many of something there are, as it's said: "1 comment", "1,204 comments" */
 export const count = (n: number, one: string, more = `${one}s`) => `${n.toLocaleString('en-US')} ${n === 1 ? one : more}`;
 export function domainOf(url: string) {

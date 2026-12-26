@@ -191,18 +191,17 @@ export class Tower {
   /** which way the title signs face: a copy of each title is always square to whoever is looking at the tower */
   private faceYaw = 0.64;
   private sign!: THREE.Group;
+  private foot!: ReturnType<typeof foundation>;
+  private y!: THREE.Mesh;
+  /** as little motion as may be: the Y on the roof doesn't turn */
+  still = false;
   private qFace = new THREE.Quaternion();
   private yAxis = new THREE.Vector3(0, 1, 0);
   onMove: () => void = () => {};
 
   constructor(scene: THREE.Scene) {
-    // lobby and crown
+    // foot and crown
     const stone = new THREE.MeshStandardNodeMaterial({ color: 0x1a1c24, roughness: 0.6, metalness: 0.3 });
-    // (its light is the wall's own: on a drum of its own it stood inside the lobby's slanting wall, and nobody ever saw it)
-    const lit = new THREE.MeshStandardNodeMaterial({ color: 0x1a1c24, roughness: 0.6, metalness: 0.3 });
-    lit.emissiveNode = vec3(1.0, 0.68, 0.38).mul(smoothstep(0.15, 0.0, abs(uv().y.sub(0.35))).mul(0.9)).mul(step(abs(normalLocal.y), 0.5));
-    const lobby = new THREE.Mesh(new THREE.CylinderGeometry(R + 1.6, R + 2.2, LOBBY_H, 72), lit);
-    lobby.position.y = LOBBY_H / 2;
     const crown = new THREE.Mesh(new THREE.CylinderGeometry(R - 1.2, R + 0.2, 1.2, 72), stone);
     crown.position.y = TOWER_TOP + 0.6;
     const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.32, 9, 12), new THREE.MeshStandardNodeMaterial({ color: 0x2a2d38, metalness: 0.9, roughness: 0.25 }));
@@ -212,9 +211,10 @@ export class Tower {
     const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.42, 20, 14), beaconMat);
     beacon.position.y = TOWER_TOP + 1.2 + 9.2;
     this.sign = neonSign();
-    const y = yBlock();
-    scene.add(lobby, crown, spire, beacon, this.sign, y);
-    this.shell = [lobby, crown, spire, beacon, this.sign, y];
+    this.foot = foundation();
+    this.y = yBlock();
+    this.shell = [this.foot.wall, crown, spire, beacon, this.sign, this.y];
+    scene.add(...this.shell);
 
     // floors: one instanced draw for all thirty
     const geo = new THREE.CylinderGeometry(R, R, FLOOR_H * 0.94, 96, 1);
@@ -356,6 +356,25 @@ export class Tower {
     this.aState.needsUpdate = true;
   }
 
+  /** What of Hacker News's own a ray meets, and where that leads: the Y on the roof, a word on the bar round the foot. */
+  hn(ray: THREE.Raycaster): Way | null {
+    if (ray.intersectObject(this.y).length) return ROOF;
+    const on = ray.intersectObject(this.foot.wall)[0], ways = this.foot.ways;
+    // (just above and just below it too: a finger is as wide as the bar is high)
+    if (!on || on.face!.normal.y > 0.5 || Math.abs(on.uv!.y * LOBBY_H - BAR_Y) > BAR_H / 2 + 0.5) return null;
+    const at = (on.uv!.x * 2) % 1;
+    return ways.find((w, i) => i === ways.length - 1 || at < (w.till + ways[i + 1].from) / 2)!;
+  }
+  private pointed: Way | null = null;
+  private turned = 0;
+  /** A mouse on it, or gone again (null): the word lights up; the Y on the roof brings its next side round. */
+  point(at: Way | null) {
+    if (at === this.pointed) return;
+    this.pointed = at;
+    this.foot.word.value.set(at?.from ?? -1, at?.till ?? -1);
+    if (at === ROOF && !this.still) this.turned++;
+  }
+
   /** `eye`: where it's seen from */
   update(now: number, dt: number, eye: THREE.Vector3) {
     // (in it, you see none of them. They turned only while the tower's own camera had the picture: ride out on another side
@@ -367,6 +386,8 @@ export class Tower {
     // three copies round each band: copy 0 is centred at 60°; the sign's two copies at 90°
     this.qFace.setFromAxisAngle(this.yAxis, this.faceYaw - Math.PI / 3);
     this.sign.rotation.y = this.faceYaw - Math.PI / 2;
+    this.foot.wall.rotation.y = this.faceYaw - this.foot.name * Math.PI;
+    this.y.rotation.y += (Y_YAW + this.turned * Math.PI / 2 - this.y.rotation.y) * (1 - Math.exp(-dt * 6));
     for (let i = 0; i < FLOORS; i++) {
       const s = this.slots[i];
       if (s.anim) {
@@ -401,22 +422,78 @@ export class Tower {
   }
 }
 
+/** Hacker News's Y, as on news.ycombinator.com: the orange square, its white border and its Y (the page's own drawing of it,
+ *  18 units wide) */
+function drawY(g: CanvasRenderingContext2D, x: number, y: number, size: number) {
+  g.save();
+  g.translate(x, y); g.scale(size / 18, size / 18);
+  g.fillStyle = '#ff6600'; g.fillRect(0, 0, 18, 18);
+  g.strokeStyle = g.fillStyle = '#ffffff'; g.strokeRect(0.5, 0.5, 17, 17);
+  g.beginPath();
+  for (const [px, py] of [[4.8, 4], [6.9, 4], [9, 8.2], [11.1, 4], [13.2, 4], [10, 10], [10, 14], [8, 14], [8, 10]]) g.lineTo(px, py);
+  g.closePath(); g.fill();
+  g.restore();
+}
+
+/** Something of Hacker News's own on the tower: the page of theirs it leads to, and which stretch of a copy of the bar it is */
+export interface Way { to: string; from: number; till: number }
+const ROOF: Way = { to: '', from: -1, till: -1 };
+/** the bar round the foot: how high it is, and how high up its middle (m); the words on it, and where each leads, as on theirs */
+const BAR_H = 1.35, BAR_Y = 2.3;
+const BAR = [['Hacker News', ''], ['new', 'newest'], ['past', 'front'], ['comments', 'newcomments'], ['ask', 'ask'], ['show', 'show'], ['jobs', 'jobs'], ['submit', 'submit']];
+
 /**
- * Hacker News's Y on the roof: a lit block on the spire, above the neon name (the orange square with its white border
- * and its Y, as on news.ycombinator.com), the Y on all four sides so it reads from wherever the camera is.
+ * What it all stands on: Hacker News. Round the tower's foot runs the bar from the top of every page of theirs, lit from inside:
+ * the Y, the name, and the words, each leading where it does there (Tower.hn). Twice round, turned so that the name is always
+ * in front of whoever is looking (as a floor's title is).
+ */
+function foundation() {
+  const W = 2048, H = 128, c = document.createElement('canvas'), g = c.getContext('2d')!;
+  c.width = W; c.height = H;
+  // (in the units of their page, where the bar is 24 high; the wall leans in as it goes up)
+  const wide = 24 * Math.PI * (R + 2.2 - 0.6 * BAR_Y / LOBBY_H) / BAR_H;
+  g.scale(W / wide, H / 24);
+  g.fillStyle = '#ff6600'; g.fillRect(0, 0, wide, 24);
+  g.textBaseline = 'middle';
+  const font = (bold: boolean) => { g.font = `${bold ? '700' : '400'} 13.33px Verdana, Geneva, "DejaVu Sans", sans-serif`; };
+  const long = BAR.map(([word], i) => { font(!i); return g.measureText(word).width; });
+  const gap = g.measureText(' | ').width, all = 25 + 9 + gap * (BAR.length - 2) + long.reduce((a, b) => a + b, 0);
+  let x = (wide - all) / 2;
+  drawY(g, x, 2, 20);
+  g.fillStyle = '#1c0d04';
+  const ways: Way[] = BAR.map(([word, to], i) => {
+    const from = i ? x : x - 25;
+    if (!i) x += 25;
+    font(!i); g.fillText(word, x, 12.6);
+    const till = (x += long[i]);
+    if (i && i < BAR.length - 1) { g.fillText(' | ', x, 12.6); x += gap; } else x += 9;
+    return { to, from: from / wide, till: till / wide };
+  });
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; t.wrapS = THREE.RepeatWrapping;
+
+  const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.6, metalness: 0.3 });
+  const word = uniform(new THREE.Vector2(-1, -1));                   // the one a mouse is on: its letters light up
+  const up = uv().y.mul(LOBBY_H).sub(BAR_Y), at = fract(uv().x.mul(2)), face = texture(t, vec2(uv().x.mul(2), up.div(BAR_H).add(0.5))).rgb;
+  const lit = step(word.x, at).mul(step(at, word.y)).mul(float(1).sub(face.r));
+  const off = abs(up).sub(BAR_H / 2), bar = smoothstep(0.02, -0.02, off), spill = pow(smoothstep(1.9, 0.0, off), 2);
+  mat.colorNode = mix(vec3(0.01, 0.011, 0.018), vec3(0), bar);
+  mat.emissiveNode = mix(vec3(1.0, 0.16, 0.015).mul(spill).mul(0.3), mix(face, vec3(1), lit).mul(0.92), bar).mul(step(abs(normalLocal.y), 0.5));
+  const wall = new THREE.Mesh(new THREE.CylinderGeometry(R + 1.6, R + 2.2, LOBBY_H, 72), mat);
+  wall.position.y = LOBBY_H / 2;
+  return { wall, word, ways, /** the middle of the name, as a share of a copy */ name: (ways[0].from + ways[0].till) / 2 };
+}
+
+/** how far round the Y on the roof is turned: a face square to where you first see the tower from */
+const Y_YAW = 0.64;
+/**
+ * Hacker News's Y on the roof: a lit block on the spire, above the neon name, the Y on all four sides so it reads from
+ * wherever the camera is.
  */
 function yBlock() {
   const c = document.createElement('canvas');
   c.width = c.height = 256;
-  const g = c.getContext('2d')!;
-  const k = 256 / 18;
-  g.fillStyle = '#ff6600'; g.fillRect(0, 0, 256, 256);
-  g.strokeStyle = '#ffffff'; g.lineWidth = k; g.strokeRect(k / 2, k / 2, 256 - k, 256 - k);
-  // (the same Y as the page's header, from its 18-unit drawing)
-  g.fillStyle = '#ffffff';
-  g.beginPath();
-  for (const [x, yy] of [[4.8, 4], [6.9, 4], [9, 8.2], [11.1, 4], [13.2, 4], [10, 10], [10, 14], [8, 14], [8, 10]]) g.lineTo(x * k, yy * k);
-  g.closePath(); g.fill();
+  drawY(c.getContext('2d')!, 0, 0, 256);
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
   const face = new THREE.MeshBasicNodeMaterial({ map: t, fog: false });
@@ -425,7 +502,7 @@ function yBlock() {
   // (a box's faces: +x, -x, +y, -y, +z, -z)
   const block = new THREE.Mesh(new THREE.BoxGeometry(3.6, 3.6, 3.6), [face, face, cap, cap, face, face]);
   block.position.y = TOWER_TOP + 1.2 + 1.9 + 0.2 + 1.8;      // just above the neon name (its top is 1.9 m over the roof)
-  block.rotation.y = 0.64;                                  // a face square to where you first see the tower from
+  block.rotation.y = Y_YAW;
   return block;
 }
 

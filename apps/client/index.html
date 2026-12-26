@@ -39,8 +39,18 @@
   @keyframes ignite { 0% { opacity:.12 } 8% { opacity:1 } 14% { opacity:.2 } 22% { opacity:.9 } 27% { opacity:.3 } 40%, 100% { opacity:1 } }
   @keyframes buzz { 0%, 91% { opacity:1 } 92% { opacity:.25 } 93% { opacity:1 } 94.5% { opacity:.35 } 95.5%, 100% { opacity:1 } }
   @media (prefers-reduced-motion: reduce) { #brand .w, #brand .w i { animation:none } }
-  /* Hacker News's Y, before the name, as on news.ycombinator.com */
-  #brand .w .y { width:18px; height:18px; margin-right:8px; vertical-align:-3px; filter:drop-shadow(0 0 6px rgba(255,102,0,.45)) }
+  /* Hacker News's Y, before the name, as on news.ycombinator.com; and, wherever it is, the way there: from the corner to the
+     front page, from a floor to its thread (and from the tower itself: Tower.hn) */
+  .hn { position:relative; text-decoration:none } .hn .y { flex:none; width:15px; height:15px; filter:drop-shadow(0 0 6px rgba(255,102,0,.45)); transition:filter .2s }
+  .hn:hover .y { filter:drop-shadow(0 0 7px rgba(255,102,0,.95)) }
+  .hn:focus-visible { outline:2px solid #fff; outline-offset:3px; border-radius:4px }
+  .hn[data-tip]::after { content:attr(data-tip); content:attr(data-tip) / ""; position:absolute; left:0; top:calc(100% + 8px); padding:4px 9px; border-radius:7px; background:#0b0e18f0; color:var(--ink);
+                         font-size:12px; font-weight:500; line-height:1.45; letter-spacing:0; white-space:nowrap; text-shadow:none; opacity:0; pointer-events:none; transition:opacity .15s }
+  .hn:is(:hover, :focus-visible)::after { opacity:1 }
+  @media (hover: none) { .hn::after { display:none } }
+  #brand .hn { display:inline-block; margin-right:8px; vertical-align:-3px; line-height:0; pointer-events:auto }
+  #brand .hn::before { content:''; position:absolute; inset:-11px }      /* (a finger's width) */
+  #brand .y { width:18px; height:18px }
   /* one line, never under Lean back (the padding keeps the dot's pulse inside the clip) */
   #live { margin:-4px 0 -7px -7px; padding:7px 0 7px 7px; font-size:12px; color:var(--mute); font-variant-numeric:tabular-nums; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
   #live.off::before { background:var(--mute); animation:none }
@@ -81,6 +91,12 @@
   #focus .act .go { margin-top:0 }
   #focus .fhint { display:none; color:var(--mute); font-size:12px; line-height:1.3 }
   #focus.first .fhint { display:block }
+  #focus .hn { flex:none; display:flex; align-items:center; align-self:stretch; gap:7px; color:var(--mute); font-size:13px; font-weight:600; white-space:nowrap } #focus .hn:hover { color:var(--ink) }
+  #focus .hn i { font-style:normal }
+  /* (a phone's card has no room for all three: how to get about comes first, and once you know, the way to Hacker News) */
+  #focus .body { container-type:inline-size }
+  @container (max-width: 340px) { #focus.first .hn { display:none } }
+  @container (max-width: 240px) { #focus .hn i { display:none } }
   #focus:hover .go, #focus .go:focus-visible { background:#fff }
   #elevator { position:fixed; right:max(6px, env(safe-area-inset-right)); top:max(96px, 15vh); bottom:calc(168px + env(safe-area-inset-bottom)); width:34px; display:flex; flex-direction:column; justify-content:space-between;
               align-items:flex-end; padding:2px 8px 2px 0; z-index:3; touch-action:none; cursor:ns-resize; opacity:0; visibility:hidden; transition:opacity .4s, visibility .4s; outline:none }
@@ -118,9 +134,9 @@
               padding:9px 10px 9px 16px; border-radius:999px; background:var(--glass); border:1px solid var(--line);
               opacity:0; visibility:hidden; pointer-events:none; transition:opacity .4s, transform .4s, visibility .4s }
   #floorbar.show { opacity:1; visibility:visible; transform:none; pointer-events:auto }
-  #ftitle { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-weight:600 }
+  #ftitle { display:flex; align-items:center; align-self:stretch; gap:9px; min-width:0; font-weight:600 }
+  #ftitle > span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis } #ftitle:hover > span { text-decoration:underline } #ftitle .rank { display:inline-block }
   #ftitle .only { color:var(--hn); font-weight:700 } #ftitle .nth { color:var(--mute); font-weight:500; margin-left:.5em; font-variant-numeric:tabular-nums }
-  #ftitle a { text-decoration:none } #ftitle a:hover { text-decoration:underline }
   .pill { flex:none; border:1px solid var(--line); background:rgba(255,255,255,.06); border-radius:999px; padding:6px 13px; cursor:pointer; font-size:13px }
   .pill:hover { background:rgba(255,255,255,.12) }
 
@@ -161,7 +177,7 @@
   #lbt { top:0 } #lbb { bottom:0 }
   body[data-mode="table"] .lb { height:8.5vh }
   @media (max-aspect-ratio: 4/5) { body[data-mode="table"] .lb { height:6.5vh } }
-  #brand { transition:opacity .6s } body[data-mode="table"] #brand { opacity:0 }
+  #brand { transition:opacity .6s, visibility .6s } body[data-mode="table"] #brand { opacity:0; visibility:hidden }
   body[data-mode="table"] #floorbar { top:calc(8.5vh / 2 - 17px); padding:4px 5px 4px 14px; font-size:13px }
   body[data-mode="table"] #floorbar .pill { padding:4px 11px; font-size:12px }
 
@@ -355,7 +371,7 @@
   @media (max-width: 700px), (hover: none) {
     body[data-mode="table"] #hint { display:none }
     #hint { white-space:normal; width:min(92vw, 520px); text-align:center; line-height:1.4 }
-    body:not([data-mode="tower"]) #brand, body:not([data-mode="tower"]) #scrim { opacity:0 }   /* the floor's own title bar takes the top */
+    body:not([data-mode="tower"]) :is(#brand, #scrim) { opacity:0; visibility:hidden }   /* the floor's own title bar takes the top */
     #controls { right:50%; transform:translateX(50%) }
     #floorbar { padding-left:12px; gap:8px } #back { padding:6px 10px }
     #brand .w { font-size:15px }
@@ -368,6 +384,7 @@
   #splash h1 { margin:0; font-size:clamp(34px, 6vw, 58px); font-weight:700; letter-spacing:-1px }
   #splash h1 i { font-style:normal; color:var(--hn) }
   #splash h1 .y { width:.74em; height:.74em; margin-right:.24em; vertical-align:-.06em; filter:drop-shadow(0 0 14px rgba(255,102,0,.35)) }
+  #splash p a { color:var(--ink); text-decoration-color:#efe9e059; text-underline-offset:3px } #splash p a:hover { text-decoration-color:currentColor }
   #splash p { color:#c8c1b6; font-size:clamp(14px, 1.8vw, 17px); margin:14px auto 28px; max-width:520px }
   #stats { margin:-12px 0 24px; color:#ffb27a; font-size:13px; font-variant-numeric:tabular-nums; letter-spacing:.2px }
   #enter { border:0; border-radius:999px; padding:13px 26px; background:var(--ink); color:#111; font-weight:700; font-size:15px; cursor:pointer; box-shadow:0 10px 40px rgba(255,140,60,.25) }
@@ -383,14 +400,15 @@
 </style><!--support:head-->
 </head>
 <body data-mode="tower" class="door">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="y" viewBox="0 0 18 18"><rect x=".5" y=".5" width="17" height="17" fill="#ff6600" stroke="#fff"/><path d="M4.8 4h2.1L9 8.2 11.1 4h2.1L10 10v4H8v-4z" fill="#fff"/></symbol></svg>
 <div id="scrim"></div>
-<div id="brand"><div class="w"><svg class="y" viewBox="0 0 18 18" aria-hidden="true" focusable="false"><rect x=".5" y=".5" width="17" height="17" fill="#ff6600" stroke="#fff"/><path d="M4.8 4h2.1L9 8.2 11.1 4h2.1L10 10v4H8v-4z" fill="#fff"/></svg>Tower <i>of</i> HN<!--support:brand--></div><div id="live">connecting to Hacker News…</div></div>
+<div id="brand"><div class="w"><a class="hn" href="https://news.ycombinator.com/" target="_blank" rel="noopener" aria-label="Hacker News" data-tip="news.ycombinator.com"><svg class="y" aria-hidden="true" focusable="false"><use href="#y"/></svg></a>Tower <i>of</i> HN<!--support:brand--></div><div id="live">connecting to Hacker News…</div></div>
 <button class="pill" id="lean" title="Hands-free: the liveliest floors and tables, one after another"><svg viewBox="0 0 16 16" aria-hidden="true" style="width:10px;height:10px;margin-right:6px;vertical-align:-1px"><path d="M4 2.5v11l9-5.5z" fill="currentColor"/></svg>Lean back</button>
 <div id="tip"></div>
 <div id="focus" role="group" aria-label="Floor in focus"><div class="rank" id="frank"></div><div class="body"><div class="t" id="fname"></div><div class="m" id="fmeta"></div>
-  <div class="act"><button class="go" id="fgo" type="button">Listen in <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4"/></svg></button><span class="fhint" id="fhint"></span></div></div></div>
+  <div class="act"><button class="go" id="fgo" type="button">Listen in <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4"/></svg></button><a class="hn" id="fhn" target="_blank" rel="noopener"><svg class="y" aria-hidden="true" focusable="false"><use href="#y"/></svg><span>Read<i> on HN</i></span></a><span class="fhint" id="fhint"></span></div></div></div>
 <div id="elevator" role="slider" tabindex="0" aria-label="Floor" aria-valuemin="1"></div>
-<div id="floorbar"><div id="ftitle"></div><button class="pill" id="back">Back</button></div>
+<div id="floorbar"><a class="hn" id="ftitle" target="_blank" rel="noopener" data-tip="Read along on Hacker News"><span></span><svg class="y" aria-hidden="true" focusable="false"><use href="#y"/></svg></a><button class="pill" id="back">Back</button></div>
 <div id="labels"></div>
 <div class="lb" id="lbt"></div><div class="lb" id="lbb"></div>
 <div id="subs"></div>
@@ -406,8 +424,8 @@
 <div id="profile" role="dialog" aria-label="Commenter"></div>
 <div id="controls"><button class="pill" id="answer" title="Answer whoever is speaking (R)">Reply</button><button class="pill" id="pause">Pause</button><button class="pill" id="next">Next table</button><button class="pill" id="leave">Stand up</button></div><!--support:table-->
 <div id="splash" class="show"><div class="inner">
-  <h1><svg class="y" viewBox="0 0 18 18" aria-hidden="true" focusable="false"><rect x=".5" y=".5" width="17" height="17" fill="#ff6600" stroke="#fff"/><path d="M4.8 4h2.1L9 8.2 11.1 4h2.1L10 10v4H8v-4z" fill="#fff"/></svg>Tower <i>of</i> HN</h1>
-  <p>The Hacker News front page, as a living tower. Every floor is a story, every table a thread. Walk in and hear the comments read aloud, in their own words, as they land.</p>
+  <h1><a href="https://news.ycombinator.com/" target="_blank" rel="noopener" tabindex="-1" aria-hidden="true"><svg class="y" aria-hidden="true" focusable="false"><use href="#y"/></svg></a>Tower <i>of</i> HN</h1>
+  <p>The <a href="https://news.ycombinator.com/" target="_blank" rel="noopener">Hacker News front page</a>, as a living tower. Every floor is a story, every table a thread. Walk in and hear the comments read aloud, in their own words, as they land.</p>
   <div id="stats"></div>
   <button id="enter" disabled>Waking the tower…</button>
 </div><!--support:door--></div>

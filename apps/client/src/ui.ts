@@ -1,6 +1,6 @@
 // The overlay: a thin DOM layer over the scene. Quiet by default; cinematic at a table.
 import * as THREE from 'three/webgpu';
-import { count, dedent, domainOf, esc } from './util.ts';
+import { count, dedent, domainOf, esc, hn } from './util.ts';
 import { lookOf } from './people.ts';
 import type { TableSpot } from './interior.ts';
 import type { Line } from './performer.ts';
@@ -93,18 +93,19 @@ export class UI {
   /** under the aiming dot (first person at a desk): what a click would do */
   aim(text: string) { const el = $('aim'); if (el.textContent !== text) el.textContent = text; el.classList.toggle('show', !!text); }
 
-  tip(d: { rank: number; title: string; url: string; score: number; comments: number; act: number } | null, x = 0, y = 0) {
+  /** beside the mouse: the floor it's on, or the address it leads to */
+  tip(d: { rank: number; title: string; url: string; score: number; comments: number; act: number } | string | null, x = 0, y = 0) {
     const el = $('tip');
     if (!d) { el.classList.remove('show'); return; }
-    const dom = domainOf(d.url);
-    el.innerHTML = `<div class="rank">${d.rank}</div><div class="body"><div class="t">${esc(d.title)}</div>`
+    const dom = typeof d === 'string' ? d.replace(/^https:\/\/|\/$/g, '') : domainOf(d.url);
+    el.innerHTML = typeof d === 'string' ? `<div class="t">${esc(dom)} ↗</div>` : `<div class="rank">${d.rank}</div><div class="body"><div class="t">${esc(d.title)}</div>`
       + `<div class="m">${dom ? esc(dom) + ' · ' : ''}${count(d.score, 'point')} · ${count(d.comments, 'comment')}${d.act ? ` · <b>${d.act} new in 15 min</b>` : ''}</div></div>`;
     el.style.transform = `translate(${Math.min(x + 18, innerWidth - 380)}px, ${Math.max(12, y - 24)}px)`;
     el.classList.add('show');
   }
 
   /** The floor in focus on the tower: its title big enough to read on a phone, and the one thing to do next. */
-  focusCard(f: { rank: number; title: string; url: string; score: number; comments: number; act: number; people?: number; heat?: number } | null, onGo?: () => void, show = true) {
+  focusCard(f: { id: number; rank: number; title: string; url: string; score: number; comments: number; act: number; people?: number; heat?: number } | null, onGo?: () => void, show = true) {
     const el = $('focus');
     if (!f) { el.classList.remove('show'); return; }
     const dom = domainOf(f.url);
@@ -122,7 +123,10 @@ export class UI {
     const go = f.people === 0 ? 'Look in' : 'Listen in';
     $('fgo').firstChild!.textContent = `${go} `;
     $('fgo').setAttribute('aria-label', `${go} on floor ${f.rank}: ${f.title}`);
-    if (onGo) el.onclick = (e) => { e.stopPropagation(); onGo(); };
+    const there = $('fhn') as HTMLAnchorElement;
+    there.href = hn(f.id);
+    there.setAttribute('aria-label', `Read on HN: ${f.title}`);
+    if (onGo) el.onclick = (e) => { e.stopPropagation(); if (!there.contains(e.target as Node)) onGo(); };
     el.classList.toggle('show', show);
   }
 
@@ -228,16 +232,20 @@ export class UI {
     const back = $('back');
     back.textContent = p ? 'Everyone' : 'Back';
     if (p) back.setAttribute('aria-label', 'Hear everyone again'); else back.removeAttribute('aria-label');
-    if (p) $('ftitle').innerHTML = `<span class="only">Only</span> ${esc(p.name)} <span class="nth">${p.at} of ${p.of}</span>`;
+    if (p) $('ftitle').firstElementChild!.innerHTML = `<span class="only">Only</span> ${esc(p.name)} <span class="nth">${p.at} of ${p.of}</span>`;
     else if (this.header) this.floorHeader(this.header);
   }
   floorHeader(f: { rank: number; title: string; id: number; url?: string } | null) {
     const el = $('floorbar');
     this.header = f;
     if (!f) { el.classList.remove('show'); return; }
-    $('ftitle').innerHTML = `<span class="rank">${f.rank}</span> <a href="https://news.ycombinator.com/item?id=${f.id}" target="_blank" rel="noopener">${esc(f.title)}</a>`;
+    $('ftitle').firstElementChild!.innerHTML = `<span class="rank">${f.rank}</span> ${esc(f.title)}`;
+    ($('ftitle') as HTMLAnchorElement).href = hn(f.id); this.heard = 0;
     el.classList.add('show');
   }
+  private heard = 0;
+  /** A comment is being heard: the title leads to it, in the floor's thread on Hacker News. */
+  at(comment: number) { if (comment !== this.heard) ($('ftitle') as HTMLAnchorElement).hash = String(this.heard = comment); }
 
   /**
    * Signs over the tables near you, to find your way and choose where to stand: what each table is about (the first
