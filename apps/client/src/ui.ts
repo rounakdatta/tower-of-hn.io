@@ -93,15 +93,15 @@ export class UI {
   /** under the aiming dot (first person at a desk): what a click would do */
   aim(text: string) { const el = $('aim'); if (el.textContent !== text) el.textContent = text; el.classList.toggle('show', !!text); }
 
-  /** beside the mouse: the floor it's on, or the address it leads to */
+  /** The floor the mouse is on, beside it; or, over what it's on (x, y), the address that leads to. */
   tip(d: { rank: number; title: string; url: string; score: number; comments: number; act: number } | string | null, x = 0, y = 0) {
     const el = $('tip');
     if (!d) { el.classList.remove('show'); return; }
     const dom = typeof d === 'string' ? d.replace(/^https:\/\/|\/$/g, '') : domainOf(d.url);
-    el.innerHTML = typeof d === 'string' ? `<div class="t">${esc(dom)} ↗</div>` : `<div class="rank">${d.rank}</div><div class="body"><div class="t">${esc(d.title)}</div>`
+    el.innerHTML = typeof d === 'string' ? esc(dom) : `<div class="rank">${d.rank}</div><div class="body"><div class="t">${esc(d.title)}</div>`
       + `<div class="m">${dom ? esc(dom) + ' · ' : ''}${count(d.score, 'point')} · ${count(d.comments, 'comment')}${d.act ? ` · <b>${d.act} new in 15 min</b>` : ''}</div></div>`;
-    el.style.transform = `translate(${Math.min(x + 18, innerWidth - 380)}px, ${Math.max(12, y - 24)}px)`;
-    el.classList.add('show');
+    el.style.transform = typeof d === 'string' ? `translate(${x}px, ${y}px) translate(-50%, -100%)` : `translate(${Math.min(x + 18, innerWidth - 380)}px, ${Math.max(12, y - 24)}px)`;
+    el.classList.toggle('way', typeof d === 'string'); el.classList.add('show');
   }
 
   /** The floor in focus on the tower: its title big enough to read on a phone, and the one thing to do next. */
@@ -239,7 +239,7 @@ export class UI {
     const el = $('floorbar');
     this.header = f;
     if (!f) { el.classList.remove('show'); return; }
-    $('ftitle').firstElementChild!.innerHTML = `<span class="rank">${f.rank}</span> ${esc(f.title)}`;
+    $('ftitle').firstElementChild!.innerHTML = `<span class="rank">${f.rank} </span>${esc(f.title)}`;
     ($('ftitle') as HTMLAnchorElement).href = hn(f.id); this.heard = 0;
     el.classList.add('show');
   }

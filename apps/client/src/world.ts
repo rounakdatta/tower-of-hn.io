@@ -19,6 +19,8 @@ export const uTime = uniform(0);
 export const uBeacon = uniform(0);     // 0..1, decays: a comment just landed
 /** the neon sign on the crown: the name, and its orange "of" (which buzzes on its own now and then) */
 export const uNeon = uniform(0), uNeonOf = uniform(0);
+/** the light Hacker News's orange throws on what's round it */
+const HN_LIGHT = vec3(1.0, 0.16, 0.015);
 /** where it doesn't snow: this far from the middle (x), under this height (y). The tower; or the hall you're in, all of it */
 export const uDry = uniform(new THREE.Vector2(R, TOWER_TOP));
 
@@ -66,7 +68,8 @@ export function buildCity(scene: THREE.Scene) {
   const carsZ = step(0.975, fract(p.x.div(5).sub(uTime.mul(0.7)).add(rand(tfloor(p.y.div(14)).add(3)).mul(7)))).mul(roadZ);
   gmat.colorNode = mix(vec3(0.03, 0.035, 0.05), vec3(0.055, 0.05, 0.05), max(roadX, roadZ));
   gmat.emissiveNode = vec3(1.0, 0.55, 0.22).mul(max(roadX, roadZ).mul(0.025))
-    .add(vec3(1.0, 0.82, 0.55).mul(carsX.add(carsZ)).mul(0.22)).mul(nearTower);
+    .add(vec3(1.0, 0.82, 0.55).mul(carsX.add(carsZ)).mul(0.22)).mul(nearTower)
+    .add(HN_LIGHT.mul(pow(smoothstep(21, R + 2, dist), 2)).mul(0.07));          // (the light of the bar round the tower's foot)
   const ground = new THREE.Mesh(new THREE.CircleGeometry(700, 96), gmat);
   ground.rotation.x = -Math.PI / 2;
   scene.add(ground);
@@ -356,15 +359,18 @@ export class Tower {
     this.aState.needsUpdate = true;
   }
 
-  /** What of Hacker News's own a ray meets, and where that leads: the Y on the roof, a word on the bar round the foot. */
+  /** What of Hacker News's own a ray meets, and where that leads: the Y on the roof, a word on the bar round the foot. (`over`: the
+   *  top of it, for its address to stand on) */
   hn(ray: THREE.Raycaster): Way | null {
-    if (ray.intersectObject(this.y).length) return ROOF;
+    if (ray.intersectObject(this.y).length) { this.over.copy(this.y.position).y += 2.1; return ROOF; }
     const on = ray.intersectObject(this.foot.wall)[0], ways = this.foot.ways;
     // (just above and just below it too: a finger is as wide as the bar is high)
     if (!on || on.face!.normal.y > 0.5 || Math.abs(on.uv!.y * LOBBY_H - BAR_Y) > BAR_H / 2 + 0.5) return null;
+    this.over.copy(on.point).y = BAR_Y + BAR_H / 2 + 0.15;
     const at = (on.uv!.x * 2) % 1;
     return ways.find((w, i) => i === ways.length - 1 || at < (w.till + ways[i + 1].from) / 2)!;
   }
+  readonly over = new THREE.Vector3();
   private pointed: Way | null = null;
   private turned = 0;
   /** A mouse on it, or gone again (null): the word lights up; the Y on the roof brings its next side round. */
@@ -476,9 +482,9 @@ function foundation() {
   const word = uniform(new THREE.Vector2(-1, -1));                   // the one a mouse is on: its letters light up
   const up = uv().y.mul(LOBBY_H).sub(BAR_Y), at = fract(uv().x.mul(2)), face = texture(t, vec2(uv().x.mul(2), up.div(BAR_H).add(0.5))).rgb;
   const lit = step(word.x, at).mul(step(at, word.y)).mul(float(1).sub(face.r));
-  const off = abs(up).sub(BAR_H / 2), bar = smoothstep(0.02, -0.02, off), spill = pow(smoothstep(1.9, 0.0, off), 2);
+  const off = abs(up).sub(BAR_H / 2), bar = smoothstep(0.02, -0.02, off), spill = pow(smoothstep(1.9, 0.0, off), 2);        // (and its light on the wall)
   mat.colorNode = mix(vec3(0.01, 0.011, 0.018), vec3(0), bar);
-  mat.emissiveNode = mix(vec3(1.0, 0.16, 0.015).mul(spill).mul(0.3), mix(face, vec3(1), lit).mul(0.92), bar).mul(step(abs(normalLocal.y), 0.5));
+  mat.emissiveNode = mix(HN_LIGHT.mul(spill).mul(0.18), mix(face, vec3(1), lit).mul(0.92), bar).mul(step(abs(normalLocal.y), 0.5));
   const wall = new THREE.Mesh(new THREE.CylinderGeometry(R + 1.6, R + 2.2, LOBBY_H, 72), mat);
   wall.position.y = LOBBY_H / 2;
   return { wall, word, ways, /** the middle of the name, as a share of a copy */ name: (ways[0].from + ways[0].till) / 2 };

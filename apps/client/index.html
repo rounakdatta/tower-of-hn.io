@@ -44,8 +44,8 @@
   .hn { position:relative; text-decoration:none } .hn .y { flex:none; width:15px; height:15px; filter:drop-shadow(0 0 6px rgba(255,102,0,.45)); transition:filter .2s }
   .hn:hover .y { filter:drop-shadow(0 0 7px rgba(255,102,0,.95)) }
   .hn:focus-visible { outline:2px solid #fff; outline-offset:3px; border-radius:4px }
-  .hn[data-tip]::after { content:attr(data-tip); content:attr(data-tip) / ""; position:absolute; left:0; top:calc(100% + 8px); padding:4px 9px; border-radius:7px; background:#0b0e18f0; color:var(--ink);
-                         font-size:12px; font-weight:500; line-height:1.45; letter-spacing:0; white-space:nowrap; text-shadow:none; opacity:0; pointer-events:none; transition:opacity .15s }
+  .hn[data-tip]::after, #tip.way { padding:4px 9px; border:0; border-radius:7px; background:#0b0e18; color:var(--ink); font-size:12px; font-weight:500; line-height:1.45; letter-spacing:0; white-space:nowrap; text-shadow:none }
+  .hn[data-tip]::after { content:attr(data-tip); content:attr(data-tip) / ""; position:absolute; left:0; top:calc(100% + 8px); opacity:0; pointer-events:none; transition:opacity .15s }
   .hn:is(:hover, :focus-visible)::after { opacity:1 }
   @media (hover: none) { .hn::after { display:none } }
   #brand .hn { display:inline-block; margin-right:8px; vertical-align:-3px; line-height:0; pointer-events:auto }
@@ -91,7 +91,7 @@
   #focus .act .go { margin-top:0 }
   #focus .fhint { display:none; color:var(--mute); font-size:12px; line-height:1.3 }
   #focus.first .fhint { display:block }
-  #focus .hn { flex:none; display:flex; align-items:center; align-self:stretch; gap:7px; color:var(--mute); font-size:13px; font-weight:600; white-space:nowrap } #focus .hn:hover { color:var(--ink) }
+  #focus .hn { flex:none; display:flex; align-items:center; align-self:stretch; gap:7px; margin-left:auto; color:var(--mute); font-size:13px; font-weight:600; white-space:nowrap } #focus .hn:hover { color:var(--ink) }
   #focus .hn i { font-style:normal }
   /* (a phone's card has no room for all three: how to get about comes first, and once you know, the way to Hacker News) */
   #focus .body { container-type:inline-size }
@@ -135,7 +135,7 @@
               opacity:0; visibility:hidden; pointer-events:none; transition:opacity .4s, transform .4s, visibility .4s }
   #floorbar.show { opacity:1; visibility:visible; transform:none; pointer-events:auto }
   #ftitle { display:flex; align-items:center; align-self:stretch; gap:9px; min-width:0; font-weight:600 }
-  #ftitle > span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis } #ftitle:hover > span { text-decoration:underline } #ftitle .rank { display:inline-block }
+  #ftitle > span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis } #ftitle:hover > span { text-decoration:underline } #ftitle .rank { display:inline-block; white-space:pre }
   #ftitle .only { color:var(--hn); font-weight:700 } #ftitle .nth { color:var(--mute); font-weight:500; margin-left:.5em; font-variant-numeric:tabular-nums }
   .pill { flex:none; border:1px solid var(--line); background:rgba(255,255,255,.06); border-radius:999px; padding:6px 13px; cursor:pointer; font-size:13px }
   .pill:hover { background:rgba(255,255,255,.12) }
@@ -406,7 +406,7 @@
 <button class="pill" id="lean" title="Hands-free: the liveliest floors and tables, one after another"><svg viewBox="0 0 16 16" aria-hidden="true" style="width:10px;height:10px;margin-right:6px;vertical-align:-1px"><path d="M4 2.5v11l9-5.5z" fill="currentColor"/></svg>Lean back</button>
 <div id="tip"></div>
 <div id="focus" role="group" aria-label="Floor in focus"><div class="rank" id="frank"></div><div class="body"><div class="t" id="fname"></div><div class="m" id="fmeta"></div>
-  <div class="act"><button class="go" id="fgo" type="button">Listen in <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4"/></svg></button><a class="hn" id="fhn" target="_blank" rel="noopener"><svg class="y" aria-hidden="true" focusable="false"><use href="#y"/></svg><span>Read<i> on HN</i></span></a><span class="fhint" id="fhint"></span></div></div></div>
+  <div class="act"><button class="go" id="fgo" type="button">Listen in <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4"/></svg></button><span class="fhint" id="fhint"></span><a class="hn" id="fhn" target="_blank" rel="noopener"><svg class="y" aria-hidden="true" focusable="false"><use href="#y"/></svg><span>Read<i> on HN</i></span></a></div></div></div>
 <div id="elevator" role="slider" tabindex="0" aria-label="Floor" aria-valuemin="1"></div>
 <div id="floorbar"><a class="hn" id="ftitle" target="_blank" rel="noopener" data-tip="Read along on Hacker News"><span></span><svg class="y" aria-hidden="true" focusable="false"><use href="#y"/></svg></a><button class="pill" id="back">Back</button></div>
 <div id="labels"></div>

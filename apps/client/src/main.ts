@@ -1109,7 +1109,7 @@ cam.onFocus = (rank) => {
   if (mode === 'tower') { audio.sfx('tick'); if (touch && cam.dragging) navigator.vibrate?.(5); }   // a detent per floor under the finger (Android)
   warmSoon(sid);
 };
-cam.onTouch = () => { if (navHint) { navHint = false; localStorage.setItem('tohn-nav', '1'); $id('focus').classList.remove('first'); } };
+cam.onTouch = () => { ui.tip(null); if (navHint) { navHint = false; localStorage.setItem('tohn-nav', '1'); $id('focus').classList.remove('first'); } };
 let navHint = !localStorage.getItem('tohn-nav');
 cam.onTap = (x, y) => {
   ptr.set((x / innerWidth) * 2 - 1, -(y / innerHeight) * 2 + 1);
@@ -1695,7 +1695,7 @@ renderer.domElement.addEventListener('pointermove', (e) => {
   if (mode !== 'tower' || !cam.enabled) return;
   const theirs = tower.hn(ray);
   tower.point(theirs);
-  if (theirs) { ui.tip(hn(theirs.to), e.clientX, e.clientY); renderer.domElement.style.cursor = 'pointer'; return; }
+  if (theirs) { tower.over.project(camera); ui.tip(hn(theirs.to), (tower.over.x + 1) / 2 * innerWidth, (1 - tower.over.y) / 2 * innerHeight); renderer.domElement.style.cursor = 'pointer'; return; }
   const slot = ray.intersectObject(tower.floors)[0]?.instanceId ?? -1;
   const sid = slot >= 0 ? tower.slots[slot].sid : null;
   const h = sync.head;
@@ -1706,6 +1706,7 @@ renderer.domElement.addEventListener('pointermove', (e) => {
   } else ui.tip(null);
   renderer.domElement.style.cursor = sid !== null ? 'pointer' : 'grab';
 });
+renderer.domElement.addEventListener('pointerleave', () => { ui.tip(null); tower.point(null); });
 // (looking round isn't choosing: only walking somewhere, a sign, the map or sitting down puts "start here" away)
 renderer.domElement.addEventListener('pointerdown', (e) => { downAt = performance.now(); downXY = [e.clientX, e.clientY]; });
 // at a table, a tap on someone opens their card
