@@ -64,8 +64,13 @@ export class Find {
       else if (step) { e.preventDefault(); (at + step < 0 ? this.field : all[Math.min(all.length - 1, at + step)])?.focus(); }
       else if (e.key === 'Enter' && document.activeElement === this.field && this.q && all.length) { e.preventDefault(); this.pick(0); }
     };
-    // (and wherever the keyboard is, no key is the room's while this is open: Esc puts it away, and left the floor instead)
-    addEventListener('keydown', (e) => { if (!this.open || e.key === 'Tab' || el.contains(e.target as Node)) return; e.stopPropagation(); if (e.key === 'Escape') { e.preventDefault(); this.close(); } }, true);
+    // (and wherever the keyboard is, no key is the room's while this is open: Esc puts it away, and left the floor instead. The line's
+    // own keys, on its knob, are the line's)
+    addEventListener('keydown', (e) => {
+      const on = e.target as HTMLElement;
+      if (!this.open || e.key === 'Tab' || el.contains(on) || (/^(Arrow|Home|End|Page)/.test(e.key) && on.matches?.('[role=slider]'))) return;
+      e.stopPropagation(); if (e.key === 'Escape') { e.preventDefault(); this.close(); }
+    }, true);
     // (a press anywhere else puts it away, as it would a menu, and in the room that's all it does: nobody's off to a table for it)
     addEventListener('pointerdown', (e) => { if (this.open && !el.contains(e.target as Node) && !button.contains(e.target as Node)) { this.close(false); e.stopPropagation(); } }, true);
     document.body.append(el);

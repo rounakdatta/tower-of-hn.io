@@ -228,7 +228,7 @@ floorVoice.onEnd = () => {
     const { by, done, said, then } = only, next = saidAfter(floorMode.clock!, said[said.length - 1]), n = floorVoice.unsaid;
     hearEveryone();
     ui.toast(`${by && n >= said.length ? `<b>${esc(by)}</b>’s ${n > 1 ? 'comments aren’t' : 'comment isn’t'} voiced yet` : `${done}${n ? ` (${n} not voiced yet)` : ''}`}. ${then ? 'Back to where you were' : 'Everyone again'}`);
-    if (then) then();
+    if (then) then(false);
     else if (builtFloor && next < floorMode.clock!.comments.length) floorVoice.start(builtFloor, floorMode.clock!, spots, next);
     return;
   }
@@ -379,11 +379,11 @@ let liftTill = -1e9;
 const floorPlaying = () => (mode === 'table' ? director.playing && !director.paused : floorVoice.playing && !floorVoice.paused);
 /** where the room was when a drag began (its moment, and the comment being said), and how it was being watched: a drag
  *  that ends without a seek goes back there */
-let floorBefore: { t: number; k: number; playing: boolean; over: boolean; paused: boolean; walking: boolean; pos: THREE.Vector3; yaw: number } | null = null;
+let floorBefore: { t: number; k: number; playing: boolean; over: boolean; unheard: number; paused: boolean; walking: boolean; pos: THREE.Vector3; yaw: number } | null = null;
 let floorNoted = !!localStorage.getItem('tohn-floor-note');
 function floorScrubbing(on: boolean) {
   if (on) {
-    floorBefore = { t: floorMode.t, k: floorVoice.at, playing: floorVoice.playing, over: liveOn() && floorVoice.over, paused: floorVoice.paused, walking: walk.enabled, pos: walk.pos.clone(), yaw: walk.yaw };
+    floorBefore = { t: floorMode.t, k: floorVoice.at, playing: floorVoice.playing, over: liveOn() && floorVoice.over, unheard: floorVoice.unheard, paused: floorVoice.paused, walking: walk.enabled, pos: walk.pos.clone(), yaw: walk.yaw };
     if (mode === 'table') { director.hold(true); director.establish(clock); }
     else { floorVoice.stop(); overview(); }
     // (the line keeps a rule HN doesn't: when people leave. Said where it shows, the first time someone scrubs)
@@ -402,7 +402,7 @@ function floorScrubbing(on: boolean) {
     // (from the comment, not the moment: hearing one person, the clock may be minutes past what they were saying)
     // (and if it had all been said, you're up to date still: what lands next is said)
     if ((!b.playing && !b.over) || !builtFloor || !floorMode.clock) return;
-    if (b.playing) floorVoice.start(builtFloor, floorMode.clock, spots, b.k); else floorVoice.rest(builtFloor, floorMode.clock, spots);
+    if (b.playing) floorVoice.start(builtFloor, floorMode.clock, spots, b.k); else floorVoice.rest(builtFloor, floorMode.clock, spots, b.unheard);
     if (b.paused) floorVoice.togglePause();
     if (!b.walking) startFollow();
   }, 0);
@@ -417,7 +417,7 @@ function floorScrub(u: number, k: number) {
 }
 /** Let go (or the keys settled) at comment k: the room is at its moment, and it plays from there. On foot you land
  *  beside its table, facing whoever says it; seated, your table plays its comment there (the line only offers yours). */
-function floorSeek(k: number) {
+function floorSeek(k: number, led = true) {
   const c = floorMode.clock;
   if (!c || !builtFloor || !c.comments[k]) return;
   floorBefore = null;
@@ -429,7 +429,7 @@ function floorSeek(k: number) {
   if (mode === 'table') { director.seek(seatIndex(k), clock); return; }
   floorVoice.start(builtFloor, c, spots, k);
   captionAhead(k);
-  startFollow();
+  if (led) startFollow();
 }
 /** Comment k's caption at once (its words were fetched while a finger rested on it, or the one before was said): the voice
  *  follows a moment later. */
@@ -689,8 +689,8 @@ interface Hearing {
   key: string; name: string;
   /** one person's: whose */
   by?: string;
-  /** what's said once they've all been heard; and what comes then (else the floor goes on from the last of them) */
-  done: string; then?: () => void;
+  /** what's said once they've all been heard; and what comes then, asked for or not (else the floor goes on from the last of them) */
+  done: string; then?: (asked: boolean) => void;
   /** which comment you were at when you left the floor for these, to go back there after */
   from?: number;
 }
@@ -699,14 +699,14 @@ let only: (Hearing & { said: ArrayLike<number>; /** where they're saying it */ t
 let hearNext: (() => void) | null = null;
 /** Once you're on your feet (out as standing up is: Back still leads where it did). */
 function onFoot(go: () => void) { if (mode === 'table') { hearNext = go; stepOut(1); } else if (mode === 'floor') go(); }
-function hear(what: Hearing, st: Strand | null, from = st?.said[0]) {
+function hear(what: Hearing, st: Strand | null, from = st?.said[0], led = true) {
   if (building && st?.said.length) onFoot(() => {
     if (!builtFloor) return;
     leanBack = false; chose = ui.chosen = true;
     only = { ...what, said: st.said, table: -1 }; floorVoice.only = st;
     showFloorLine();
     onlyAt(from!);
-    floorSeek(from!);
+    floorSeek(from!, led);
   });
 }
 function hearOnly(name: string) {
@@ -754,7 +754,7 @@ function hearEveryone() {
   if (mode === 'floor') showFloorLine();
 }
 /** Enough of these (the bar's button, or Esc): everyone again from here; or, off only to hear what's new, back to where you were. */
-function heardEnough() { const then = only?.then; hearEveryone(); then?.(); }
+function heardEnough() { const then = only?.then; hearEveryone(); then?.(true); }
 /** Everyone, asked for by name (the sheet): from here, or from where you were; at a table, up from it, and from its moment on. */
 function askEveryone() {
   const from = mode === 'table' ? latest(floorMode.clock!, floorMode.t) : only?.from;
@@ -807,17 +807,18 @@ function floorGrow() {
     else news(x.by, x.id);
   }
 }
-/** What has just landed, now; and then on from where you were: the comment that was being said; at your table, if you were at one. */
+/** What has just landed, now; and then on from where you were: the comment that was being said, or was next; at your table, if you
+ *  were at one. (Up to date, and only paused, there's nothing to go back to: it used to be the last comment, heard already) */
 function hearNew(ids: number[]) {
   const c = floorMode.clock, st = c && strandOf(c, ids), was = only, them = floorVoice.only, sp = mode === 'table' ? director.spot : null;
   if (!st) return;
-  const at = sp ? c.byId.get(sp.table.turns[director.position()!.k].id)! : floorVoice.at;
-  hear({ key: 'new', name: 'Just in', done: DONE.new, from: at, then: () => {
-    const now = floorMode.clock;
-    if (sp && now) { floorJumpAt = clock; floorShow(now.comments[at].at, true); sit(sp); }
-    else if (was) hear(was, was.by && now ? saidBy(now, was.by) : them, at);   // (they may have said more meanwhile)
-    else floorSeek(at);
-  } }, st);
+  const at = sp ? c.byId.get(sp.table.turns[director.position()!.k].id)! : floorVoice.due;
+  hear({ key: 'new', name: 'Just in', done: DONE.new, ...(sp || (at < c.comments.length && !ids.includes(c.comments[at].id)) ? { from: at, then: (asked) => {
+    const now = floorMode.clock, led = follow;           // (off on a walk by now: the camera is theirs, and nobody sits them back down)
+    if (sp && now && (led || asked)) { floorJumpAt = clock; floorShow(now.comments[at].at, true); sit(sp); }
+    else if (was) hear(was, was.by && now ? saidBy(now, was.by) : them, at, led);   // (they may have said more meanwhile)
+    else floorSeek(at, led);
+  } } : {}) }, st);
 }
 /** Is crowd person i in the middle of a comment, or on their feet only just done with it? They stay, though hours may go by
  *  to the next one meanwhile (they used to vanish when their hour was up, their voice still going; and as you got up from

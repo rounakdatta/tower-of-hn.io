@@ -22,8 +22,20 @@ const next = (page: Page, was: number, secs = 12) => until(page, 'the next comme
 
 /** until comment `id` is being said, and by whoever wrote it: them, there, not a voice from an empty place at the table */
 const heard = (page: Page, id: number, secs = 12) => until(page, 'them, saying it themselves', (t, id) => { const s = t.saying(); return s?.id === id && s.mouth === s.by; }, id, secs, 1 / 30);
+/** whoever is speaking, as soon as anybody is: which comment (between two of them, the one you'd be back at is the next) */
+const speaking = (page: Page) => until(page, 'somebody speaking', (t) => t.floorSpeaking()?.id as number | undefined, 0, 12, 1 / 30);
+/** all that's heard from here on, till there's nothing left to say: which comments, one after another */
+const rest = (page: Page) => until(page, 'the end of it', (t) => {
+  const w = globalThis as { __ids?: number[] }, ids = (w.__ids ??= []), s = t.floorSpeaking();
+  if (s && ids[ids.length - 1] !== s.id) ids.push(s.id);
+  if (t.floor().playing) return null;
+  delete w.__ids; return ids;
+}, 0, 90, 1 / 30);
+const following = async (page: Page) => (await call<{ following: boolean }>(page, 'floorView')).following;
+/** until a note offers what they've just said */
+const offered = (page: Page, by: string) => expect.poll(async () => { await step(page, 30); return page.locator('#toast').textContent(); }, { timeout: 60_000 }).toMatch(new RegExp(`^${by} just commented: hear it now`));
 /** everything a key could have changed */
-const state = async (page: Page) => { const f = await floor(page); return { mode: f.mode, playing: f.playing, said: f.said, following: (await call<{ following: boolean }>(page, 'floorView')).following, hearing: await call(page, 'hearing'), pause: await page.locator('#pause').textContent() }; };
+const state = async (page: Page) => { const f = await floor(page); return { mode: f.mode, playing: f.playing, said: f.said, following: await following(page), hearing: await call(page, 'hearing'), pause: await page.locator('#pause').textContent() }; };
 /** which table you're at (where it is) */
 const table = async (page: Page) => JSON.stringify((await call<{ table: { pos: number[] } }>(page, 'scene')).table.pos);
 
@@ -202,7 +214,7 @@ test('with hours still to hear, what lands is a note to press: that, now, and th
   await next(page, 0);
   const [id] = await hn.land([{ by: 'latecomer', to: all[2].id }]);
   await expect.poll(async () => { await step(page, 4); return note.textContent(); }, { timeout: 15_000 }).toMatch(/^latecomer just commented: hear it now/);
-  const was = (await call<{ id: number }>(page, 'floorSpeaking'))?.id ?? all[(await floor(page)).said].id;
+  const was = await speaking(page);
   await press(note); await step(page, 4);
   await expect(bar).toHaveText(/^Just in\s+1 of 1$/); await expect(page.locator('#back')).toHaveText('Resume'); await expect(page.locator('#back')).toHaveAccessibleName('Resume where you were');
   await until(page, 'them, heard', (t, id) => t.floorSpeaking()?.id === id, id, 12);
@@ -215,16 +227,45 @@ test('enough of what\'s new before it\'s over: back where you were all the same;
   const hn = await landing(page, 'n50');
   await enter(page, 'n50', ',live&narrate&t=1h'); await named(page);
   const all = await comments(page), note = page.locator('#toast'), back = page.locator('#back');
-  const offered = (by: string) => expect.poll(async () => { await step(page, 30); return note.textContent(); }, { timeout: 60_000 }).toMatch(new RegExp(`^${by} just commented: hear it now`));
-  await next(page, 0); const [one] = await hn.land([{ by: 'latecomer', to: all[2].id }]); await offered('latecomer');
-  const was = (await call<{ id: number } | null>(page, 'floorSpeaking'))?.id ?? all[(await floor(page)).said].id;
+  await next(page, 0); const [one] = await hn.land([{ by: 'latecomer', to: all[2].id }]); await offered(page, 'latecomer');
+  const was = await speaking(page);
   await press(note); await heard(page, one); if (phone()) await press(back); else await page.keyboard.press('Escape');
   await step(page, 2); expect(await call(page, 'hearing')).toBeNull(); await expect(back).toHaveText('Back'); expect((await next(page, one)).id, 'where you were').toBe(was);
   // (nobody is told of the next one for a while)
-  await call(page, 'sit'); await step(page, 90); const [two] = await hn.land([{ by: 'straggler' }]); await offered('straggler');
+  await call(page, 'sit'); await step(page, 90); const [two] = await hn.land([{ by: 'straggler' }]); await offered(page, 'straggler');
   const at = async () => (await call<{ id: number }[]>(page, 'turns'))[(await call<{ k: number }>(page, 'position')).k].id, here = await table(page), left = await at();
   await press(note); await step(page, 4); expect((await floor(page)).mode, 'up, to hear them').toBe('floor'); await heard(page, two);
   await until(page, 'down again', (t) => t.mode() === 'table', 0, 40, 1 / 30); await step(page, 2); expect(await table(page)).toBe(here); expect(await at(), 'the comment you left').toBe(left);
+});
+
+test('off on a walk while what\'s new is said, from your feet or from a table: the camera stays yours, nobody sits you back down, and what you hear goes on from where you were', async ({ page }) => {
+  test.skip(phone(), 'a keyboard');
+  const hn = await landing(page, 'n50');
+  await enter(page, 'n50', ',live&narrate&t=1h'); await named(page);
+  const off = async (id: number) => {
+    await page.locator('#toast').click(); await heard(page, id); expect(await following(page)).toBe(true);
+    await page.keyboard.press('w'); expect(await following(page), 'taken').toBe(false);
+    await until(page, 'that said', (t) => !t.hearing(), 0, 40, 1 / 30); await step(page, 2);
+    expect(await following(page), 'and kept').toBe(false); expect((await floor(page)).mode).toBe('floor');
+    return (await next(page, id)).id;
+  };
+  await next(page, 0); const [one] = await hn.land([{ by: 'latecomer' }]); await offered(page, 'latecomer');
+  const was = await speaking(page); expect(await off(one), 'where you were').toBe(was);
+  await call(page, 'sit'); await step(page, 90); const [two] = await hn.land([{ by: 'straggler' }]); await offered(page, 'straggler');
+  const left = (await call<{ id: number }[]>(page, 'turns'))[(await call<{ k: number }>(page, 'position')).k].id; expect(await off(two), 'the comment you left').toBe(left);
+});
+
+test('paused when you were up to date, what lands is heard as you ask for it, once, and there\'s nothing to go back to but what else has landed', async ({ page }) => {
+  const hn = await landing(page, 'n50');
+  await enter(page, 'n50', ',live&narrate&t=2h'); await named(page);
+  const pause = page.locator('#pause'), note = page.locator('#toast'), back = page.locator('#back'), live = page.getByRole('button', { name: 'Live' });
+  const old = (await comments(page)).map((c) => c.id); await press(live); await rest(page);
+  await press(pause); const [one] = await hn.land([{ by: 'first' }]); await offered(page, 'first');
+  await press(note); await step(page, 1); await expect(back).toHaveText('Everyone'); expect(await rest(page), 'them, and nobody you had heard').toEqual([one]);
+  await step(page, 1); await expect(live, 'up to date again').toHaveAttribute('aria-pressed', 'true');
+  // two of them, and it's the second you're told of last: the first is still to be heard
+  await press(pause); const [two] = await hn.land([{ by: 'second' }]); await offered(page, 'second'); const [three] = await hn.land([{ by: 'third' }]); await offered(page, 'third');
+  await press(note); const ids = await rest(page); expect(ids.slice(0, 2)).toEqual([three, two]); expect(ids.filter((id) => old.includes(id) || id === one)).toEqual([]);
 });
 
 test('what lands while the last of those you chose is said isn\'t one of them, unless it is', async ({ page }) => {
@@ -248,6 +289,13 @@ test('up to date and paused, Live plays it again; and a drag along the line that
   if (!phone()) return;                                    // (a second finger)
   const hand = await drag(page, 0.9, 0.5); await hand.pinch(); await step(page, 4); await expect(live).toHaveAttribute('aria-pressed', 'true');
   const [two] = await hn.land([{ by: 'second' }]); await heard(page, two, 20);
+});
+
+test('up to date but for somebody with no voice yet, a drag along the line that comes to nothing doesn\'t lose them: they\'re heard as it lands', async ({ page }) => {
+  test.skip(!phone(), 'a second finger');
+  const hn = await landing(page, 'n50', 1);
+  await enter(page, 'n50', ',live&narrate&t=2h'); await press(page.getByRole('button', { name: 'Live' })); const ids = await rest(page), last = (await comments(page)).pop()!.id; expect(ids).not.toContain(last);
+  const hand = await drag(page, 0.9, 0.5); await hand.pinch(); await step(page, 4); expect(await hn.voices()).toEqual([last]); await heard(page, last, 20);
 });
 
 test('an answer that lands at the table you sit at is said there, once the others have had their say', async ({ page }) => {
@@ -299,9 +347,9 @@ test('the sheet says what there is to hear and how long it takes; the top commen
   await press(open); await expect(row(/^Top comments/)).toHaveAttribute('aria-pressed', 'true'); await press(row(/^Everyone/)); await step(page, 4);
   expect(await call(page, 'hearing')).toBeNull(); await expect(bar).toContainText('1Password');
   // a press in the room puts it away, and that's all it does: the camera was following, and still is
-  const following = async () => (await call<{ following: boolean }>(page, 'floorView')).following, { width, height } = page.viewportSize()!; expect(await following()).toBe(true);
+  const { width, height } = page.viewportSize()!; expect(await following(page)).toBe(true);
   await press(open); await expect(sheet).toBeVisible(); if (phone()) await page.touchscreen.tap(width / 2, height * 0.7); else await page.mouse.click(width / 2, height * 0.8);
-  await expect(sheet).toBeHidden(); await step(page, 10); expect(await following()).toBe(true);
+  await expect(sheet).toBeHidden(); await step(page, 10); expect(await following(page)).toBe(true);
 });
 
 test('a word or a person looked for, by the keyboard: whoever is called that, and every comment with it in; one of them is gone to; and Esc only puts the sheet away', async ({ page }) => {
@@ -340,6 +388,10 @@ test('the sheet keeps the keyboard: on the same row as the words come in, and wh
   await page.keyboard.press('Escape'); await expect(sheet).toBeHidden(); await step(page, 2); expect({ ...(await state(page)), said: 0 }).toEqual({ ...was, said: 0 });
   // (and closed, the keys are the room's again)
   await page.keyboard.press(' '); await step(page, 1); expect((await state(page)).pause).toBe('Play');
+  // the line isn't under it: with the keyboard on its knob the arrows are the line's, sheet or no sheet; and J is nobody's
+  await page.keyboard.press('/'); await expect(sheet).toBeVisible(); const knob = page.getByRole('slider', { name: /^Floor timeline/ }), at = () => knob.getAttribute('aria-valuenow'), here = await at();
+  await knob.focus(); await page.keyboard.press('ArrowRight'); const there2 = await at(); expect(Number(there2)).toBeGreaterThan(Number(here)); await page.waitForTimeout(420); await step(page, 3);
+  const now = await state(page); await page.keyboard.press('j'); await step(page, 1); expect(await state(page)).toMatchObject({ said: now.said, playing: now.playing }); await expect(sheet).toBeVisible();
 });
 
 test('at a table nothing in the sheet is what you\'re hearing; and Everyone has you up from it, the whole floor to hear', async ({ page }) => {

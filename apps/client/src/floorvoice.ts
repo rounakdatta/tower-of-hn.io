@@ -100,8 +100,9 @@ export class FloorVoice {
     this.playing = c.comments.length > 0;
   }
 
-  /** ...or nothing: you've heard all there is, and what comes after it is said as it does. */
-  rest(floor: Floor, c: FloorClock, spots: TableSpot[]) { this.open(floor, c, spots, c.comments.length); this.over = true; }
+  /** ...or nothing: you've heard all there is, and what comes after it is said as it does; and what there was from `unheard` on, as
+   *  it finds its voice. */
+  rest(floor: Floor, c: FloorClock, spots: TableSpot[], unheard: number) { this.open(floor, c, spots, c.comments.length); this.over = true; this.unheard = unheard; }
 
   /** Whoever was at the table you've just got up from: at their ease, there a little longer, and then back too. (What
    *  they had still to say there is off: they're free to be called to another) */
@@ -144,7 +145,7 @@ export class FloorVoice {
   /** everything there was to say has been said */
   over = false;
   /** the first of the comments passed over since the last one said: they had no voice yet */
-  private unheard = 0;
+  unheard = 0;
   /** you caught up with the floor before this comment (it, and what's after it, had no voice then, or hadn't been written): its
    *  writer comes in at once, and is waited for */
   private fresh = Infinity;
@@ -176,13 +177,17 @@ export class FloorVoice {
     this.goTo(k);
   }
 
+  /** what's being said or, with nobody speaking, lined up to be */
+  private get line() { return this.current() ?? this.sched.find((s) => s.start > this.audio.now()); }
+  /** ...or the comment that's next (the floor's length: there's none) */
+  get due() { return this.line?.i ?? this.k; }
   /** comment i can be heard: it has a voice */
   voiced(i: number) { return !!this.turnOf.get(this.c?.comments[i]?.id ?? -1)?.v; }
   /** Where a skip goes, on (1) or back (-1), of what's being heard (pace.ts). -1, or the floor's length: there's nothing that way. */
   skipTo(by: 1 | -1): number {
     if (!this.c) return -1;
-    const now = this.audio.now(), line = this.current() ?? this.sched.find((s) => s.start > now), at = line?.i ?? this.k, s0 = this.spans.find((x) => x.i === at)?.s0 ?? Infinity;
-    return skipTo(by, at, this.c.comments.length, now >= s0 ? now - s0 : null, !!line, (i) => this.after(i), (i) => saidBefore(i, this.only), (i) => this.voiced(i));
+    const now = this.audio.now(), at = this.due, s0 = this.spans.find((x) => x.i === at)?.s0 ?? Infinity;
+    return skipTo(by, at, this.c.comments.length, now >= s0 ? now - s0 : null, !!this.line, (i) => this.after(i), (i) => saidBefore(i, this.only), (i) => this.voiced(i));
   }
   /** On to comment k, in the middle of whatever is being said: whoever was saying it leaves it there, as if that had been all. */
   hop(k: number) {
