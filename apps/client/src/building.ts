@@ -9,7 +9,7 @@
 //
 // The plan is a pure function of the floor's structure (who spoke first where, in what order the tables opened):
 // the same floor always gets the same building, and nothing in it depends on the moment being shown. People and tables
-// that arrive while you're there are added (add*) without moving anyone already placed. Pure numbers, no three.js.
+// that arrive while you're there are added (growPlan) without moving anyone already placed. Pure numbers, no three.js.
 import { POSTS } from './city.ts';
 import { smooth01 } from './util.ts';
 
@@ -81,6 +81,8 @@ export interface PlanPerson {
 export interface Plan {
   /** the glass */
   R: number;
+  /** how far it has been turned since it was laid out (the caller's: a building faces the way you came in) */
+  yaw: number;
   tables: PlanTable[];
   people: PlanPerson[];
 }
@@ -214,18 +216,22 @@ export function posts(w: number, R: number, put: (turn: number, thick: number) =
 /** The places along the glass for high tables, an aisle from the conversations, clear of the lift (at -x) and, in a small
  *  room, of where we land (+z): in the order they're taken, each in the widest gap. */
 function alongGlass(R: number, tables: readonly PlanTable[]): { x: number; z: number }[] {
+  const all = windowsOf(R).filter(({ x, z }) => tables.every((t) => Math.hypot(t.x - x, t.z - z) >= t.foot + TALL_FOOT + PLAN.AISLE));
+  return Array.from(spread(all.length), (k) => all[k]);
+}
+/** every place along the glass a high table could have, whatever else is in the hall */
+function windowsOf(R: number) {
   const rr = R - PLAN.WINDOW, n = Math.floor((TAU * rr) / PLAN.APART), all: { x: number; z: number }[] = [];
   for (let k = 0; k < n; k++) {
     const a = ((k + 0.5) / n) * TAU, x = Math.sin(a) * rr, z = Math.cos(a) * rr;
-    if (Math.hypot(x + rr, z) < 1.9 || (R < 9 && Math.hypot(x, z - rr) < 1.7)) continue;
-    if (tables.every((t) => Math.hypot(t.x - x, t.z - z) >= t.foot + TALL_FOOT + PLAN.AISLE)) all.push({ x, z });
+    if (Math.hypot(x + rr, z) >= 1.9 && (R >= 9 || Math.hypot(x, z - rr) >= 1.7)) all.push({ x, z });
   }
-  return Array.from(spread(all.length), (k) => all[k]);
+  return all;
 }
 
 /** The building for a floor: every table and every person placed, and the hall round them. */
 export function planFloor(f: PlanIn): Plan {
-  const plan: Plan = { R: PLAN.MIN_R, tables: [], people: f.people.map((p) => ({ name: p.name, home: p.home, x: 0, z: 0, facing: 0, seated: false, own: false })) };
+  const plan: Plan = { R: PLAN.MIN_R, yaw: 0, tables: [], people: f.people.map((p) => ({ name: p.name, home: p.home, x: 0, z: 0, facing: 0, seated: false, own: false })) };
   // the tables in the order they opened (ties: the floor's own order)
   const order = f.tables.map((t, k) => k).sort((a, b) => (f.tables[a].open - f.tables[b].open) || a - b);
   // each table's own people: those whose first comment on the floor was there, in the order they first spoke there
@@ -265,6 +271,52 @@ export function planFloor(f: PlanIn): Plan {
   plan.tables = tables;
   for (let k = 0; k < tables.length; k++) seatTable(plan, tables[k], own[k]);
   return plan;
+}
+
+/**
+ * Whoever and whatever has come since (`f`: the floor as it is now, everybody and every table it had first, in the same
+ * order): they get places, and nobody who has one moves. Someone new at a table stands round it, in the next place there is;
+ * at a high table, beside whoever is at it. A new conversation begins as a high table by the glass, or, with no window free,
+ * wherever there's the most room. `keep`: where nobody is to stand (you, for one: a head that comes up in front of the lens
+ * is no welcome).
+ */
+export function growPlan(plan: Plan, f: PlanIn, keep: readonly { x: number; z: number; r: number }[] = []) {
+  const cos = Math.cos(plan.yaw), sin = Math.sin(plan.yaw), turned = ({ x, z }: { x: number; z: number }) => ({ x: x * cos + z * sin, z: z * cos - x * sin });
+  /** how far it is from (x, z) to the nearest of these, past what each of them takes up */
+  const clear = <T extends { x: number; z: number }>(list: readonly T[], x: number, z: number, takes: (o: T) => number) => list.reduce((m, o) => Math.min(m, Math.hypot(o.x - x, o.z - z) - takes(o)), Infinity);
+  /** ...and to the nearest of anybody, if that's within 2 m (there may be thousands of them: by the metre they stand in) */
+  const cells = new Map<number, PlanPerson[]>(), cell = (x: number, z: number) => (Math.floor(x) + 4096) * 8192 + Math.floor(z) + 4096;
+  const add = (p: PlanPerson) => { const k = cell(p.x, p.z); (cells.get(k) ?? cells.set(k, []).get(k)!).push(p); };
+  const alone = (x: number, z: number) => { let m = 2; for (let a = -2; a <= 2; a++) for (let b = -2; b <= 2; b++) for (const p of cells.get(cell(x + a, z + b)) ?? []) m = Math.min(m, Math.hypot(p.x - x, p.z - z)); return m; };
+  plan.people.forEach(add);
+  for (let k = plan.tables.length; k < f.tables.length; k++) {
+    const room = ({ x, z }: { x: number; z: number }) => Math.min(alone(x, z) - TALL_FOOT - 0.3, clear(keep, x, z, (o) => o.r + TALL_FOOT), clear(plan.tables, x, z, (t) => (t.tall ? PLAN.APART - 0.1 : t.foot + TALL_FOOT + PLAN.AISLE)));
+    const open = windowsOf(plan.R).map(turned).filter((q) => room(q) >= 0);
+    let at = open[Math.floor(open.length * dice(k + 17))], most = -Infinity;
+    if (!at) for (let r = plan.R - PLAN.WINDOW; r >= 0; r -= 0.7) for (let j = 0, n = Math.max(1, Math.floor((TAU * r) / 0.7)); j < n; j++) {
+      const q = { x: Math.cos((j / n) * TAU) * r, z: Math.sin((j / n) * TAU) * r }, m = room(q);
+      if (m > most) { most = m; at = q; }
+    }
+    plan.tables.push({ index: k, x: at.x, z: at.z, r: PLAN.TALL, foot: TALL_FOOT, tall: true, seats: [], rings: 0 });
+  }
+  for (let i = plan.people.length; i < f.people.length; i++) {
+    const { name, home } = f.people[i], t = plan.tables[home], p: PlanPerson = { name, home, x: 0, z: 0, facing: 0, seated: false, own: false };
+    if (t.tall && !t.seats.length) { plan.people.push(p); seatTable(plan, t, [i]); add(p); continue; }
+    let best = -Infinity;
+    /** is there room for them here? (kept in mind: the best of the places that aren't quite) */
+    const good = (a: number, r: number, lean: number, own: boolean) => {
+      const x = t.x + Math.cos(a) * r, z = t.z + Math.sin(a) * r;
+      const m = Math.min(plan.R - 0.6 - Math.hypot(x, z), alone(x, z) - 0.52, clear(keep, x, z, (o) => o.r),
+        clear(plan.tables, x, z, (o) => (o === t ? 0 : o.r + (o.tall ? PLAN.STAND + 0.3 : PLAN.FRONT + PLAN.LANE + 0.05))));
+      if (m > best) { best = m; Object.assign(p, { x, z, facing: Math.atan2(t.x - x, t.z - z) + lean, own }); }
+      return m >= 0;
+    };
+    // the places at a high table's edge, to either side of whoever is at it; then the rings, in the order they fill
+    const first = t.seats[0], turn = t.tall ? Math.atan2(first.z - t.z, first.x - t.x) : ((t.index * 0.7) % TAU) - plan.yaw;
+    if (!t.tall || ![1.75, -1.75].some((a) => good(turn + a, t.r + PLAN.STAND, 0, true)))
+      for (let j = 0; best < 0 && ringR(t.r, j) < 2 * plan.R; j++) ringPlaces(t.r, j).some((s) => good(turn + (j % 2) * 0.11 + s.a, ringR(t.r, j) + s.dr, s.lean, false));
+    plan.people.push(p); add(p);
+  }
 }
 
 /** chairs round the table for its first few, the rest standing round them; at a high table, its one person */

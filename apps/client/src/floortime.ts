@@ -194,6 +194,36 @@ export function floorClock(floor: TFloor, now?: number): FloorClock | null {
   return { comments, people, tables, byName, last, end: axisT[n - 1], enters, leaves, opens, axisT, axisU, byId };
 }
 
+/**
+ * A floor (`was`, whose clock is `c`) with what has landed on it since, as it is `now`. Every comment that was there keeps
+ * its moment, its number and its table, whatever has become of the thread meanwhile: nobody loses their place in it. The new
+ * ones come after all of those, in the order they were written, at their own times; one that turns up late (it was dead, and
+ * somebody vouched for it) as if it had just been said: the past isn't rewritten behind whoever has heard it. A reply is at
+ * the table of what it answers; new conversations are new tables, after the rest, up to `most` of them (past that, a comment
+ * waits for your next visit). Null: nothing has landed.
+ */
+export function grown<F extends TFloor>(was: F, c: FloorClock, now: TFloor, most = Infinity): F | null {
+  const fresh = now.tables.flatMap((t) => t.turns.filter((u) => !c.byId.has(u.id)).map((u) => ({ t, u })));
+  const when = (u: TTurn) => (typeof u.at === 'number' && Number.isFinite(u.at) ? u.at : Infinity);
+  fresh.sort((a, b) => (when(a.u) === when(b.u) ? a.u.id - b.u.id : when(a.u) - when(b.u)));
+  const tables = was.tables.map((t) => ({ ...t, turns: t.turns.map((u): TTurn => ({ ...u, at: c.comments[c.byId.get(u.id)!].at })) }));
+  const byRoot = new Map(was.tables.map((t, k) => [t.root, k])), at = new Map<number, number>();
+  let last = c.last;
+  for (const { t, u } of fresh) {
+    if (at.has(u.id)) continue;
+    const to = u.replyTo ?? -1, known = c.byId.get(to);
+    let k = at.get(to) ?? (known === undefined ? undefined : c.comments[known].table) ?? byRoot.get(t.root);
+    if (k === undefined) {
+      if (tables.length >= most) continue;
+      k = tables.length; byRoot.set(t.root, k); tables.push({ ...t, turns: [] });
+    }
+    last = Math.max(last + 0.001, Number.isFinite(when(u)) ? u.at! : 0);
+    tables[k].turns.push({ ...u, at: last });
+    at.set(u.id, k);
+  }
+  return at.size ? { ...was, tables } as F : null;
+}
+
 /** how many of the sorted `xs` are ≤ x */
 export function countUpTo(xs: ArrayLike<number>, x: number): number {
   let lo = 0, hi = xs.length;
@@ -309,6 +339,11 @@ export function saidBy(c: FloorClock, name: string): Strand | null {
   if (p === undefined) return null;
   const mine = c.comments.filter((x) => x.person === p);
   return { said: Int32Array.from(mine, (x) => x.i), times: Float64Array.from(mine, (x) => x.at) };
+}
+/** These comments (by id, in any order), in the order they were written. Null: none of them is on the floor. */
+export function strandOf(c: FloorClock, ids: Iterable<number>): Strand | null {
+  const said = Int32Array.from(new Set([...ids].map((id) => c.byId.get(id) ?? -1).filter((i) => i >= 0))).sort();
+  return said.length ? { said, times: Float64Array.from(said, (i) => c.comments[i].at) } : null;
 }
 /** The comment after comment i: on the whole floor, or of a strand. The floor's length: there's none. */
 export function saidAfter(c: FloorClock, i: number, only?: Strand | null): number {
