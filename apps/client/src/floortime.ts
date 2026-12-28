@@ -390,11 +390,12 @@ export function flowIn(c: FloorClock, n: number): { enters: Uint16Array; leaves:
 
 /** The comment a seat at a table would play from (or following one person would), for a moment t on the floor: its
  *  comment at t, or (before it opened) its first; the comment's index in `comments`. -1: nothing was said there. `has`: it
- *  can be heard. If that one can't and one of the few before it can, that's where: nobody sits down to a silence. */
-export function seatFrom(only: Strand, t: number, has: (i: number) => boolean = () => true): number {
+ *  can be heard. If that one can't and one of the few before it can, that's where: nobody sits down to a silence. (As long as
+ *  whoever wrote each of them from there on is `here`: they're all still to be said, and not by an empty chair) */
+export function seatFrom(only: Strand, t: number, has: (i: number) => boolean = () => true, here: (i: number) => boolean = () => true): number {
   if (!only.said.length) return -1;
   const k = Math.max(0, countUpTo(only.times, t) - 1);
-  for (let j = k; j >= 0 && j >= k - NEAR; j--) if (has(only.said[j])) return only.said[j];
+  for (let j = k; j >= 0 && j >= k - NEAR && here(only.said[j]); j--) if (has(only.said[j])) return only.said[j];
   return only.said[k];
 }
 

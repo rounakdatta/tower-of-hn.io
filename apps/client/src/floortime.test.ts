@@ -182,6 +182,9 @@ test('the keys step one comment (or ten), on the floor or at one table, and neve
   const few = { said: [2, 5, 6, 9, 14, 20], times: [1, 2, 3, 4, 5, 6] }, from = (t: number, ...voiced: number[]) => seatFrom(few, t, (i) => voiced.includes(i));
   assert.equal(from(9, 5, 6, 9), 9); assert.equal(from(9, 6), 6); assert.equal(from(9, 2, 5), 20, 'too long ago'); assert.equal(from(9), 20);
   assert.equal(from(4, 14, 20), 9, 'never one that has yet to be said'); assert.equal(from(0, 20), 2);
+  // (nor to an empty chair: whoever has left would have had to say theirs once it's their turn)
+  const without = (gone: number) => seatFrom(few, 9, (i) => i <= 9, (i) => i !== gone);
+  assert.equal(without(6), 9); assert.equal(without(9), 20); assert.equal(without(14), 20); assert.equal(without(20), 20);
 });
 
 test('what the slider says aloud, and the line\'s histogram counts every arrival once', () => {
