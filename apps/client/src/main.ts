@@ -745,6 +745,7 @@ const hearSome = (w: Choice) => { if (floorMode.clock) hear({ key: w.key, name: 
 function hearLatest() {
   if (!building || !floorMode.clock?.comments.length) return;
   if (floorVoice.live && !only && mode === 'floor') { if (floorVoice.paused) floorVoice.togglePause(); ui.toast('You’re up to date. New comments are said as they land'); return; }
+  sync.coming = true;                                     // (it's worth one wait, whatever came of the last: as when you sit down)
   hearFrom(Math.max(0, floorVoice.newest));
 }
 function hearEveryone() {
@@ -816,7 +817,7 @@ function hearNew(ids: number[]) {
   const at = sp ? c.byId.get(sp.table.turns[director.position()!.k].id)! : floorVoice.due, heard = floorVoice.heard;
   hear({ key: 'new', name: 'Just in', done: DONE.new, ...(sp || (at < c.comments.length && !ids.includes(c.comments[at].id)) ? { from: at, then: (asked) => {
     const now = floorMode.clock, led = follow;           // (off on a walk by now: the camera is theirs, and nobody sits them back down)
-    if (sp && now && (led || asked)) { floorJumpAt = clock; floorShow(now.comments[at].at, true); sit(sp); }
+    if (sp && now && (led || asked)) { floorJumpAt = clock; floorShow(now.comments[at].at, true); sit(sp, false, at); }
     else if (was) hear(was, was.by && now ? saidBy(now, was.by) : them, at, led);   // (they may have said more meanwhile)
     else {
       floorSeek(at, led);
@@ -1613,7 +1614,8 @@ function standAt(sp: TableSpot, from: THREE.Vector3) {
   return p;
 }
 
-function sit(s: TableSpot | undefined, push = false) {
+/** `back`: to the comment that was being said, or waited for, as you left (an index into the floor's) */
+function sit(s: TableSpot | undefined, push = false, back?: number) {
   if (!s || !activeFloor) return;
   const fromFloor = mode === 'floor';
   chose = true;
@@ -1629,13 +1631,16 @@ function sit(s: TableSpot | undefined, push = false) {
   if (building && !s.bar && floorMode.clock) {
     const c = floorMode.clock, tb = c.tables[s.index], byId = new Map(s.table.turns.map((u) => [u.id, u]));
     s.table = { ...s.table, turns: Array.from(tb.said, (i) => byId.get(c.comments[i].id)!).filter(Boolean) };
-    let i = seatFrom(tb, floorMode.t);
+    // (the newest have no voice yet, more often than not: whoever spoke just before them does. Somebody you've just seen waited
+    // for there still is)
+    const here = (k: number) => floorMode.here(c.comments[k].person);
+    let i = back ?? seatFrom(tb, floorMode.t, (k) => (floorVoice.playing && k === floorVoice.at) || !!byId.get(c.comments[k].id)?.v, here);
     // (whoever is at your table already stays, and whoever is on their way there comes: turned back half way as you sat down,
     // they'd be called over again a moment later. The rest go back to theirs)
     floorVoice.stop(crowd.shown().filter((i) => room.bound(i) === s)); hearEveryone(); floorBefore = null; follow = false; overhead = false;
     // whoever would be speaking isn't in the room (this table's talk is over and they've gone, or it hasn't begun): the
     // room goes to where it began, and you hear it from the start. A table of empty chairs never talks
-    if (i >= 0 && !floorMode.here(c.comments[i].person)) { i = tb.said[0]; floorShow(c.comments[i].at, true); }
+    if (i >= 0 && !here(i)) { i = tb.said[0]; floorShow(c.comments[i].at, true); }
     floorFrom = Math.max(0, i >= 0 ? s.table.turns.findIndex((u) => u.id === c.comments[i].id) : 0);
     seatLead = floorMode.t;
     seatActors(s);

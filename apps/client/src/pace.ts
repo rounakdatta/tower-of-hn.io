@@ -20,7 +20,7 @@ export const HUSH = 8;
 /** ...and the longest when there's little to wait for: one close by can be heard now, or voices aren't being made */
 export const BEAT = 2;
 /** how many comments on is close by: they were as good as said together */
-const NEAR = 3;
+export const NEAR = 3;
 
 /**
  * Comment `i` is next, and its voice hasn't come. Where the talk goes on instead: the next comment that has one, `n` when

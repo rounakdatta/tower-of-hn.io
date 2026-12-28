@@ -96,6 +96,8 @@ async function landing(page: Page, fx: string, mute = 0) {
     },
   };
 }
+/** the last comment on a floor as it came */
+const newest = (all: Turn[]) => all.reduce((a, b) => (b.at > a.at ? b : a)).id;
 /** where everybody has their place, by name */
 const places = (page: Page, names: string[]) => page.evaluate((names) => { const t = (window as unknown as { __tohn: T }).__tohn; return names.map((n) => { const p = t.floorPlace(n); return p && [p.x, p.z]; }); }, names);
 
@@ -211,6 +213,34 @@ test('the newest comments have no voice yet: Live is the newest that can be hear
   for (const id of await hn.voices()) { await until(page, 'them, heard', (t, id) => t.floorSpeaking()?.id === id, last = id, 40, 1 / 30); await says(true, 'as their voices land'); }
   const ids = await hn.land(Array.from({ length: 6 }, (_, n) => ({ by: `burst${n}` })));
   await says(false, 'six behind'); await press(live); await says(true, 'caught up again'); expect((await next(page, last)).id).toBe(ids[5]);
+});
+
+test('none of the newest can be heard yet: Live goes to whoever wrote the last of them, and they\'re seen to be waited for, and again if you come back to it; sit down there and they still are, though somebody just before them can be heard; and they\'re heard as their voice lands', async ({ page }) => {
+  const hn = await landing(page, 'n50'), [one] = hn.put([{ by: 'first', to: newest(hn.all) }]); hn.put(Array.from({ length: 12 }, () => ({ by: 'first', mute: true }))); const [two] = hn.put([{ by: 'second', to: one, mute: true }]);
+  await enter(page, 'n50', ',live&narrate&t=1h');
+  const live = page.getByRole('button', { name: 'Live' }), waited = async () => { await until(page, 'about to say something', () => document.getElementById('waiting')!.classList.contains('show'), 0, 4, 1 / 30); expect((await floor(page)).by).toBe('second'); };
+  await press(live); await waited();
+  await step(page, 90); await expect(page.locator('#waiting'), 'the camera is with them').toBeInViewport(); expect(await following(page)).toBe(true);
+  // in vain; and asked for again
+  expect(await rest(page)).toEqual([]); await call(page, 'skip', -1); expect(await speaking(page)).toBe(one); await press(live); await waited();
+  if (!phone()) { await call(page, 'sit', (await comments(page)).pop()!.table); await step(page, 60); expect((await call<{ id: number }[]>(page, 'turns'))[(await call<{ k: number }>(page, 'position')).k].id).toBe(two); }
+  await hn.voice(two); await heard(page, two);
+});
+
+test('sitting down where the last of them has no voice yet, you hear whoever spoke just before; off to hear what\'s new as they\'re waited for, and down again, they still are, and nobody says the last thing twice; and they\'re heard as theirs lands', async ({ page }) => {
+  const hn = await landing(page, 'n50'), [one] = hn.put([{ by: 'first', to: newest(hn.all) }]), [two] = hn.put([{ by: 'second', to: one, mute: true }]);
+  await enter(page, 'n50', ',live&narrate&t=2h'); await named(page); await press(page.getByRole('button', { name: 'Live' })); await rest(page);
+  await call(page, 'sit', (await comments(page)).find((c) => c.id === one)!.table); await until(page, 'somebody speaking there', (t, id) => t.saying()?.id === id, one, 5, 1 / 30);
+  await until(page, 'whoever is next', (t, id) => t.turns()[t.position().k].id === id, two, 30);
+  const [three] = await hn.land([{ by: 'third' }]); await offered(page, 'third'); await press(page.locator('#toast')); await heard(page, three);
+  await until(page, 'down again', (t) => t.mode() === 'table', 0, 40, 1 / 30); await hn.voice(two); expect((await next(page, three)).id).toBe(two); await heard(page, two);
+});
+
+test('sitting down where whoever spoke last has left, though somebody from just before them is still about: you hear it from the start, with everybody there', async ({ page }) => {
+  const hn = await landing(page, 'n50'), [one] = hn.put([{ by: 'first', to: newest(hn.all) }]), [two] = hn.put([{ by: 'second', to: one, mute: true }]); hn.put(Array.from({ length: 7 }, () => ({ by: 'first' })));
+  await enter(page, 'n50', ',live&narrate&t=2h'); await press(page.getByRole('button', { name: 'Live' })); await speaking(page);
+  await call(page, 'sit', (await comments(page)).find((c) => c.id === two)!.table); await step(page, 2); expect((await call<{ k: number }>(page, 'position')).k).toBe(0);
+  const s = await until(page, 'somebody speaking there', (t) => t.saying(), 0, 12, 1 / 30); expect(s.mouth, 'not an empty chair').toBe(s.by);
 });
 
 test('up to date, and voices are slow to come, and not in the order people wrote: each is heard as theirs does, once, whatever has been said since; asked for till then; and the room doesn\'t go back in time for them', async ({ page }) => {

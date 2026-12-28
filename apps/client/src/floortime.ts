@@ -25,6 +25,8 @@
 // Pure: no DOM, no three.js. Built once per floor revision in O(n log n); every question after that is a binary
 // search (O(log n)) or, for a table, a prefix sum.
 
+import { NEAR } from './pace.ts';
+
 /** what the clock needs of a turn (sync.ts's Turn has it all) */
 export interface TTurn { id: number; by: string; at?: number; replyTo?: number }
 export interface TTable { root: number; turns: readonly TTurn[] }
@@ -387,11 +389,14 @@ export function flowIn(c: FloorClock, n: number): { enters: Uint16Array; leaves:
 }
 
 /** The comment a seat at a table would play from (or following one person would), for a moment t on the floor: its
- *  comment at t, or (before it opened) its first; the comment's index in `comments`. -1: nothing was said there. */
-export function seatFrom(only: Strand, t: number): number {
+ *  comment at t, or (before it opened) its first; the comment's index in `comments`. -1: nothing was said there. `has`: it
+ *  can be heard. If that one can't and one of the few before it can, that's where: nobody sits down to a silence. (As long as
+ *  whoever wrote each of them from there on is `here`: they're all still to be said, and not by an empty chair) */
+export function seatFrom(only: Strand, t: number, has: (i: number) => boolean = () => true, here: (i: number) => boolean = () => true): number {
   if (!only.said.length) return -1;
-  const k = countUpTo(only.times, t) - 1;
-  return only.said[Math.max(0, k)];
+  const k = Math.max(0, countUpTo(only.times, t) - 1);
+  for (let j = k; j >= 0 && j >= k - NEAR && here(only.said[j]); j--) if (has(only.said[j])) return only.said[j];
+  return only.said[k];
 }
 
 /**

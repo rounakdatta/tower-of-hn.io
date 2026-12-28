@@ -449,7 +449,10 @@ export class FloorVoice {
   private announce(i: number) { if (this.announced !== i) { this.announced = i; if (i >= this.fresh) this.top = Math.max(this.top, i); this.onComment(i); } }
   private goTo(k: number) {
     this.k = k; this.done = 0; this.stage = '';
-    if (!this.only && this.sync.play('live') && k >= this.newest) this.fresh = Math.min(this.fresh, this.newest + 1);
+    // (none of the last few can be heard yet: the last of them all is gone to, and seen to be waited for. On one floor in five Live
+    // was a silence at the table you happened to be at, and nothing to say whose)
+    const last = this.newest;
+    if (!this.only && this.sync.play('live') && k >= last) this.fresh = Math.min(this.fresh, this.voiced(last) ? last + 1 : Math.max(0, last));
     this.prefetch();
   }
   /** this one has been said: on to the next */
