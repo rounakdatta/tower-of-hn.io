@@ -18,7 +18,7 @@ import { uTime, rand, randCell, stars } from './world.ts';
 import { uLift } from './interior.ts';
 import { SHADE_Y, uBounce, uFill, bounced } from './figure.ts';
 import { SHADE_ORDER } from './people.ts';
-import { MOST_POSTS, posts, type Plan } from './building.ts';
+import { MOST_POSTS, posts, type Plan, type PlanTable } from './building.ts';
 import { Shared } from './util.ts';
 
 /** towerd's floors have at most 60 tables */
@@ -198,39 +198,40 @@ export class HallView {
     // than the tower's own room
     this.height = Math.max(LOW, Math.min(11, plan.R * 0.3));
     this.group.position.y = this.glow.position.y = roomY;
-    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
-    let chair = 0, shade = 0;
-    const n = Math.min(HALL_TABLES, plan.tables.length);
-    const dark = (x: number, z: number, a: number, w: number, d: number) => { q.setFromAxisAngle(Y_AXIS, a); this.shades.setMatrixAt(shade++, m.compose(p.set(x, SHADE_Y - 0.002, z), q, s.set(w, 1, d))); };
-    for (let k = 0; k < n; k++) {
-      const t = plan.tables[k];
-      // (a high table stands at the elbow, with a little lamp on it instead of one over it)
-      this.tables.setMatrixAt(k, m.compose(p.set(t.x, 0, t.z), q.identity(), s.set(t.r, t.tall ? TALL_TOP / TABLE_TOP : 1, t.r)));
-      this.lamps.setMatrixAt(k, m.compose(p.set(t.x, t.tall ? TALL_TOP + 0.13 - LAMP_Y * 0.32 : 0, t.z), q.identity(), t.tall ? s.set(0.32, 0.32, 0.32) : s.set(1, 1, 1)));
-      const pr = t.tall ? 1.5 : t.r + 2.2;
-      this.pools.setMatrixAt(k, m.compose(p.set(t.x, 0.025, t.z), q.identity(), s.set(pr * 2, 1, pr * 2)));
-      for (const st of t.tall ? [] : t.seats) {
-        if (chair >= HALL_CHAIRS) break;
-        q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), st.facing);
-        // (the chair sits a little back from where its sitter's body is: the seat under them, the back behind)
-        const bx = st.x - Math.sin(st.facing) * 0.02, bz = st.z - Math.cos(st.facing) * 0.02;
-        this.chairs.setMatrixAt(chair, m.compose(p.set(bx, 0, bz), q, s.set(1, 1, 1)));
-        this.chairOf[chair++] = k;
-        const away = Math.atan2(st.x - t.x, st.z - t.z);
-        dark(st.x + Math.sin(away) * 0.13, st.z + Math.cos(away) * 0.13, away, 0.62, 0.92);
-      }
-      const under = t.tall ? 0.8 : t.r * (LAMP_Y / (LAMP_Y - 0.74)) * 2;
-      dark(t.x, t.z, 0, under * 1.12, under * 1.12);
-      this.aTable.setXYZW(k, 0, 0, 0, t.r);
-    }
-    for (const im of [this.tables, this.lamps, this.pools]) { im.count = n; im.instanceMatrix.needsUpdate = true; }
-    this.chairs.count = chair; this.chairs.instanceMatrix.needsUpdate = true;
-    this.shades.count = shade; this.shades.instanceMatrix.needsUpdate = true;
+    for (const im of [this.tables, this.lamps, this.pools, this.chairs, this.shades]) im.count = 0;
     (this.aChair.array as Float32Array).fill(0);
-    this.aTable.needsUpdate = true; this.aChair.needsUpdate = true;
+    for (const t of plan.tables) this.add(t);
     this.postsAt = -1;
     this.warm3.clear();                                  // (a new floor: the lights start dark, over nothing)
     this.group.visible = true;
+  }
+
+  /** One table more, dark till its first comment (one that opens while you're here is a high one: building.ts, growPlan). */
+  add(t: PlanTable) {
+    const k = this.tables.count, { m, q, s, p } = this.tmp;
+    if (k >= HALL_TABLES) return;
+    const dark = (x: number, z: number, a: number, w: number, d: number) => { q.setFromAxisAngle(Y_AXIS, a); this.shades.setMatrixAt(this.shades.count++, m.compose(p.set(x, SHADE_Y - 0.002, z), q, s.set(w, 1, d))); };
+    // (a high table stands at the elbow, with a little lamp on it instead of one over it)
+    this.tables.setMatrixAt(k, m.compose(p.set(t.x, 0, t.z), q.identity(), s.set(t.r, t.tall ? TALL_TOP / TABLE_TOP : 1, t.r)));
+    this.lamps.setMatrixAt(k, m.compose(p.set(t.x, t.tall ? TALL_TOP + 0.13 - LAMP_Y * 0.32 : 0, t.z), q.identity(), t.tall ? s.set(0.32, 0.32, 0.32) : s.set(1, 1, 1)));
+    const pr = t.tall ? 1.5 : t.r + 2.2;
+    this.pools.setMatrixAt(k, m.compose(p.set(t.x, 0.025, t.z), q.identity(), s.set(pr * 2, 1, pr * 2)));
+    for (const st of t.tall ? [] : t.seats) {
+      const chair = this.chairs.count;
+      if (chair >= HALL_CHAIRS) break;
+      q.setFromAxisAngle(Y_AXIS, st.facing);
+      // (the chair sits a little back from where its sitter's body is: the seat under them, the back behind)
+      this.chairs.setMatrixAt(chair, m.compose(p.set(st.x - Math.sin(st.facing) * 0.02, 0, st.z - Math.cos(st.facing) * 0.02), q, s.set(1, 1, 1)));
+      this.chairOf[chair] = k; this.chairs.count++;
+      const away = Math.atan2(st.x - t.x, st.z - t.z);
+      dark(st.x + Math.sin(away) * 0.13, st.z + Math.cos(away) * 0.13, away, 0.62, 0.92);
+    }
+    const under = t.tall ? 0.8 : t.r * (LAMP_Y / (LAMP_Y - 0.74)) * 2;
+    dark(t.x, t.z, 0, under * 1.12, under * 1.12);
+    this.aTable.setXYZW(k, 0, 0, 0, t.r);
+    this.tables.count = this.lamps.count = this.pools.count = k + 1;
+    for (const im of [this.tables, this.lamps, this.pools, this.chairs, this.shades]) im.instanceMatrix.needsUpdate = true;
+    this.aTable.needsUpdate = this.aChair.needsUpdate = true;
   }
 
   /** Every frame, the tables as they are now (what the floor's clock says, eased by the caller). */

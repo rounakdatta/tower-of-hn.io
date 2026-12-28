@@ -12,7 +12,7 @@ import type { Room } from './room.ts';
 import type { Floor } from './sync.ts';
 import { Hall, HALL, frontPlaces, type Keep, type HallTable, type Place } from './hall.ts';
 import { R } from './city.ts';
-import { PLAN, frontOf, type Plan } from './building.ts';
+import { PLAN, frontOf, type Plan, type PlanPerson } from './building.ts';
 
 /** people standing at a table's front when the room is laid (the rest of its crowd is in the audience) */
 const FRONT_START = 4;
@@ -56,24 +56,25 @@ export class Stage {
   build(plan: Plan, spots: TableSpot[], roomY: number) {
     this.plan = plan; this.R = plan.R;
     this.spots = spots; this.fronts.clear(); this.homing.clear(); this.atTable = new Set(); this.hall = null;
-    this.tables = spots.map((s) => ({ x: s.pos.x, z: s.pos.z, r: s.radius }));
-    const names: string[] = [], places: Place[] = [];
+    this.tables = [];
     this.ix.clear(); this.homes = [];
-    // (the plan is in world space: turned to face the way we came in)
-    plan.people.forEach((p, i) => {
-      this.ix.set(p.name, i); names.push(p.name); this.homes.push(p.home);
-      places.push({ x: p.x, z: p.z, y: 0, level: 0, facing: p.facing, sit: p.seated, table: p.home });
-    });
-    this.people = names.length;
-    this.audience.set(names, places);
+    this.audience.set(plan.people.map((p, i) => { this.ix.set(p.name, i); this.homes.push(p.home); return p.name; }), plan.people.map(asPlace));
     this.audience.group.position.y = roomY;
-    // each table's front: between its chairs, and a second ring inside the lane for a busy moment (inside its own lane:
-    // a building's tables are an aisle apart, so no front ever reaches another table)
-    spots.forEach((sp, k) => {
-      const t = this.tables[k], none: Keep[] = [];
-      const ring = frontOf(plan.tables[k]), wide = frontPlaces(this.R, { ...t, r: t.r + 0.58 }, this.tables, none);
-      this.fronts.set(sp, [...ring.map((q) => ({ ...q, who: -1, ring: 0 })), ...wide.map((q) => ({ ...q, who: -1, ring: 1 }))]);
-    });
+    this.grow();
+  }
+  /** Whoever and whatever the plan has that we don't (all of its tables, laid out; later, what came while you were here):
+   *  the people in the audience, at their places, and each table's front: between its chairs, and a second ring inside the
+   *  lane for a busy moment (inside its own lane: a building's tables are an aisle apart, so no front ever reaches another). */
+  grow() {
+    const plan = this.plan!;
+    for (const p of plan.people.slice(this.homes.length)) { this.ix.set(p.name, this.audience.append(p.name, asPlace(p))); this.homes.push(p.home); }
+    this.people = this.homes.length;
+    const had = this.tables.length;
+    for (const s of this.spots.slice(had)) this.tables.push({ x: s.pos.x, z: s.pos.z, r: s.radius });
+    for (let k = had; k < this.tables.length; k++) {
+      const t = this.tables[k], ring = frontOf(plan.tables[k]), wide = frontPlaces(this.R, { ...t, r: t.r + 0.58 }, this.tables, []);
+      this.fronts.set(this.spots[k], [...ring.map((q) => ({ ...q, who: -1, ring: 0 })), ...wide.map((q) => ({ ...q, who: -1, ring: 1 }))]);
+    }
   }
 
   /**
@@ -422,6 +423,9 @@ export class Stage {
   /** where crowd person i's audience place is (world), for a glance home */
   placeOf(name: string) { const a = this.ix.get(name); return a === undefined ? null : this.audience.places[a]; }
 }
+
+/** someone's place in a building, as the audience has it (the plan is in world space: turned to face the way we came in) */
+const asPlace = (p: PlanPerson): Place => ({ x: p.x, z: p.z, y: 0, level: 0, facing: p.facing, sit: p.seated, table: p.home });
 
 function nearestFree(fr: Front[], x: number, z: number, ring = 0) {
   let best: Front | null = null, bd = Infinity;

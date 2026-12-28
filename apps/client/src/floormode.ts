@@ -7,9 +7,9 @@
 // toward that state and settles on it.
 import * as THREE from 'three/webgpu';
 import { floorClock, tableAt, latest, presentAt, uOf, RoomAt, type FloorClock, type TableNow } from './floortime.ts';
-import { planFloor, type Plan } from './building.ts';
+import { growPlan, planFloor, type Plan } from './building.ts';
 import { R, windows } from './city.ts';
-import type { HallView, TableLook } from './hallview.ts';
+import { HALL_TABLES, type HallView, type TableLook } from './hallview.ts';
 import type { Audience } from './audience.ts';
 import type { Floor } from './sync.ts';
 import type { TableSpot } from './interior.ts';
@@ -72,20 +72,44 @@ export class FloorMode {
     const world = (x: number, z: number) => ({ x: x * c + z * s, z: -x * s + z * c });
     for (const t of plan.tables) { const w = world(t.x, t.z); t.x = w.x; t.z = w.z; for (const st of t.seats) { const q = world(st.x, st.z); st.x = q.x; st.z = q.z; st.facing += yaw; } }
     for (const p of plan.people) { const w = world(p.x, p.z); p.x = w.x; p.z = w.z; p.facing += yaw; }
-    this.spots = plan.tables.map((t) => ({ index: t.index, table: floor.tables[t.index], pos: new THREE.Vector3(t.x, 0, t.z), radius: t.r, seats: [], bar: false }));
-    this.room = new RoomAt(clock); this.company = new Uint16Array(clock.tables.length);
+    plan.yaw = yaw;
+    const most = Math.max(HALL_TABLES, clock.tables.length);   // (as many as there can be: tables open while you're here)
+    this.room = new RoomAt(clock); this.company = new Uint16Array(most);
+    this.spots = []; this.now = []; this.looks = []; this.chats = []; this.places = []; this.lookIn = 0;
+    this.settle(floor);
+    this.audience.tables(most);
+    this.hall.build(plan, roomY);
+    return this.spots;
+  }
+  /** Every table of the floor has a spot (the ones that had one keep it: everybody holds these) with its comments as they are
+   *  now, and everyone has a place at one. */
+  private settle(floor: Floor) {
+    const plan = this.plan!, c = this.clock!, had = this.places.reduce((n, l) => n + l.length, 0);
+    plan.tables.forEach((t, k) => {
+      if (this.spots[k]) { this.spots[k].table = floor.tables[k]; return; }
+      this.spots.push({ index: k, table: floor.tables[k], pos: new THREE.Vector3(t.x, 0, t.z), radius: t.r, seats: [], bar: false });
+      this.now.push({ open: false, turns: 0, last: -1, glow: 0, talking: false }); this.looks.push({ lit: 0, glow: 0, focus: 0 });
+      this.chats.push(silence()); this.places.push([]);
+    });
+    c.people.slice(had).forEach((p, i) => this.places[p.home].push(had + i));
     // (reduced motion: everyone at once, a fade and no ripple)
     this.delays = Float32Array.from(plan.people, (p) => {
       const t = plan.tables[p.home];
       return !this.ripple || p.seated || !t ? 0 : Math.max(0, Math.min(RIPPLE_MAX, Math.hypot(p.x - t.x, p.z - t.z) * RIPPLE - (t.r + 2) * RIPPLE));
     });
-    this.now = clock.tables.map(() => ({ open: false, turns: 0, last: -1, glow: 0, talking: false }));
-    this.looks = clock.tables.map(() => ({ lit: 0, glow: 0, focus: 0 }));
-    this.chats = clock.tables.map(silence); this.places = clock.tables.map(() => []); this.lookIn = 0;
-    clock.people.forEach((p, i) => this.places[p.home]?.push(i));
-    this.audience.tables(clock.tables.length);
-    this.hall.build(plan, roomY);
-    return this.spots;
+  }
+  /**
+   * The floor with what has landed on it since (`floor`: the one we have, grown: floortime.ts), while you're in it. Its clock
+   * goes on from the one we had, whoever and whatever is new gets a place (`keep`: where nobody may stand), and the room
+   * stays at its moment. The caller has the stage take them in (Stage.grow), and then shows that moment again.
+   */
+  grow(floor: Floor, nowUnix: number, keep: { x: number; z: number; r: number }[]) {
+    const plan = this.plan!, tables = plan.tables.length;
+    this.clock = floorClock(floor, this.storyTime ? nowUnix - this.storyTime : undefined)!;
+    growPlan(plan, this.clock, keep);
+    for (const t of plan.tables.slice(tables)) this.hall.add(t);
+    this.settle(floor);
+    this.room = new RoomAt(this.clock); this.company.fill(0);
   }
 
   /** Where you stand when you come in, and with that the window you come in by: just inside the tower's glass the way you came

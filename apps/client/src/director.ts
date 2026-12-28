@@ -180,6 +180,8 @@ export class Director {
     this.prefetch();
   }
 
+  /** (FLOOR_TIMELINE) More has been said at this table (its spot has it already, after the rest). */
+  grew(more: readonly Turn[]) { for (const u of more) this.onNewReply(u.by); this.prefetch(); }
   /** A newer snapshot of this floor arrived (new turns, or audio became ready). */
   refresh(floor: Floor) {
     if (!this.spot || !this.floor) return;
@@ -599,7 +601,7 @@ export class Director {
       return;
     }
     const replyTo = s.turn.replyTo ? this.perf!.authorOf(s.turn.replyTo) : undefined;
-    const turnNo = this.spot!.table.turns.indexOf(s.turn);
+    const turnNo = this.spot!.table.turns.findIndex((u) => u.id === s.turn.id);
     if (first && turnNo > 0 && turnNo % 5 === 0) { this.wide(now); this.shotUntil = now + 2.4; }
     else if (first && replyTo !== undefined && replyTo >= 0 && replyTo !== s.who && Math.random() < 0.6) { this.overShoulder(replyTo, s.who); this.shotUntil = 0; }
     else {
@@ -950,7 +952,7 @@ export class Director {
     const at = this.audio.now(), turns = this.spot.table.turns;
     const cur = this.sched.find((s) => at >= s.start && at < s.end) ?? this.sched.find((s) => s.start > at);
     if (!cur) return { k: Math.min(this.turnIdx, turns.length - 1), into: 0 };
-    const k = turns.indexOf(cur.turn), t0 = this.turnStart.get(cur.turn.id) ?? cur.start;
+    const k = turns.findIndex((u) => u.id === cur.turn.id), t0 = this.turnStart.get(cur.turn.id) ?? cur.start;
     return { k: k < 0 ? Math.min(this.turnIdx, turns.length - 1) : k, into: Math.max(0, at - t0) };
   }
 

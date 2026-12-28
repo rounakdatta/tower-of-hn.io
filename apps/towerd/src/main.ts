@@ -28,6 +28,7 @@ import { mkdirSync, writeFileSync, renameSync, readFileSync, existsSync, readdir
 import { dirname, join, extname, resolve } from 'node:path';
 import { Live, type Item, type FloorSnapshot } from '../../../packages/core/src/live.ts';
 import { speakable } from '../../../packages/core/src/speakable.ts';
+import { find, said, type Said } from './find.ts';
 import { VoiceQueue, band, type Entry } from './queue.ts';
 import { tagPrompt, parseTags, type Tag } from './tags.ts';
 import { versionOf, sweep, liveLines, voiceOf, type Version } from './store.ts';
@@ -494,7 +495,7 @@ function handle(req: import('node:http').IncomingMessage, res: import('node:http
       if (res.writableEnded) return;
       if (!d) { res.writeHead(404, { 'cache-control': 'no-store' }); res.end(); return; }
       res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'public, max-age=600' });   // ~1 KB: not worth compressing
-      res.end(JSON.stringify(d));
+      res.end(JSON.stringify({ ...d, on: talkingOn(name) }));
     };
     const hit = cachedProfile(name);
     if (hit) { send(hit); return; }                        // a card already written costs nothing: no limiter
@@ -515,6 +516,15 @@ function handle(req: import('node:http').IncomingMessage, res: import('node:http
     return;
   }
   if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); res.end(); return; }
+  if (url.pathname.startsWith('/find/')) {
+    // a word looked for on a floor: in what's being said there now, and nowhere else
+    const f = floors.get(Number(url.pathname.slice(6)));
+    if (!f) { res.writeHead(404, { 'cache-control': 'no-store' }); res.end(); return; }
+    if (!allow(req)) { res.writeHead(429, { 'retry-after': '5' }); res.end(); return; }
+    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'private, max-age=30' });
+    res.end(JSON.stringify(find(saidOn(f), url.searchParams.get('q') ?? '')));
+    return;
+  }
   const sup = support.answer(req.method!, url.pathname, req.headers['if-none-match']);
   if (sup) {
     if (sup.status === 304) { res.writeHead(304, sup.headers); res.end(); return; }
@@ -890,6 +900,20 @@ function profileOf(name: string): Promise<unknown> {
   let p = building.get(name);
   if (!p) { p = buildProfile(name).finally(() => building.delete(name)); building.set(name, p); }
   return p;
+}
+/** where somebody is talking right now: each story, and how many times they've said something there */
+function talkingOn(name: string) {
+  return [...floors].map(([sid, f]) => [sid, f.tables.reduce((n, t) => n + t.turns.filter((u) => u.by === name).length, 0)]).filter(([, n]) => n);
+}
+/** what's been said on a floor, in the order it was, to look for words in (made the first time somebody looks in this version of it) */
+const words = new WeakMap<FloorSnapshot, Said[]>();
+function saidOn(f: FloorSnapshot) {
+  let list = words.get(f);
+  if (!list) {
+    list = f.tables.flatMap((t) => t.turns).filter((u) => !live.optOut.has(u.by)).sort((a, b) => a.id - b.id).map((u) => said(u.id, plain(live.items.get(u.id)?.text ?? '')));
+    words.set(f, list);
+  }
+  return list;
 }
 let onTowerAt = 0;
 function refreshOnTower() {

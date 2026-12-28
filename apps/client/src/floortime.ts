@@ -206,7 +206,7 @@ export function grown<F extends TFloor>(was: F, c: FloorClock, now: TFloor, most
   const fresh = now.tables.flatMap((t) => t.turns.filter((u) => !c.byId.has(u.id)).map((u) => ({ t, u })));
   const when = (u: TTurn) => (typeof u.at === 'number' && Number.isFinite(u.at) ? u.at : Infinity);
   fresh.sort((a, b) => (when(a.u) === when(b.u) ? a.u.id - b.u.id : when(a.u) - when(b.u)));
-  const tables = was.tables.map((t) => ({ ...t, turns: t.turns.map((u): TTurn => ({ ...u, at: c.comments[c.byId.get(u.id)!].at })) }));
+  const tables = was.tables.map((t) => ({ ...t, turns: t.turns.map((u): TTurn => { const { at } = c.comments[c.byId.get(u.id)!]; return u.at === at ? u : { ...u, at }; }) }));
   const byRoot = new Map(was.tables.map((t, k) => [t.root, k])), at = new Map<number, number>();
   let last = c.last;
   for (const { t, u } of fresh) {
