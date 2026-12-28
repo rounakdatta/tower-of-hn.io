@@ -1,0 +1,298 @@
+// What there is to hear on a floor, and getting about in it: on to the next comment and back, what lands while you're there,
+// the best of it and a word looked for, somebody you know from another floor, and a row that's felt across the hall. What
+// people asked for the week it was launched. The scene's clock stepped by hand; the mouse, the finger and the keys are real.
+import { test, expect, type Locator, type Page } from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
+import { call, enter, floor, named, same, step, until } from './room/drive.ts';
+
+type T = Record<string, (...a: any[]) => any>;
+interface Said { i: number; id: number; at: number; table: number; by: string }
+interface Turn { id: number; by: string; depth: number; at: number; gapMs: number; voice: number; replyTo?: number; v?: [string, number, string, number] }
+interface Table { root: number; seated: string[]; standing: string[]; gist: string; turns: Turn[] }
+const phone = () => !!test.info().project.use.hasTouch;
+/** a real click, or a real tap */
+const press = (l: Locator) => (phone() ? l.tap() : l.click());
+const comments = (page: Page) => call<Said[]>(page, 'floorComments');
+/** until somebody else is speaking than whoever said comment `was`: which comment it is, and how long that took (s) */
+const next = (page: Page, was: number, secs = 12) => until(page, 'the next comment', (t, a) => {
+  const s = t.floorSpeaking() ?? (t.mode() === 'table' ? t.saying() : null), w = globalThis as { __from?: number }; w.__from ??= t.clock();
+  if (!s || s.id === a) return null;
+  const took = t.clock() - w.__from; delete w.__from; return { id: s.id as number, by: s.by as string, took };
+}, was, secs, 1 / 30);
+
+/** The floor as the server has it, and what lands on it while the test is there: `land` puts comments on it as towerd would (a
+ *  new revision of the floor, its threads in whatever order Hacker News has them now). */
+async function landing(page: Page, fx: string) {
+  const BASE = `/fx/${fx}/live/`, get = async (p: string) => (await page.request.get(BASE + p)).json();
+  const head = await get('head.json'), sid: number = head.tower[0], first = await get(`f/${sid}/${head.floors[sid]}.json`);
+  const all = (first.tables as Table[]).flatMap((t) => t.turns), like = all.find((u) => u.v && u.v[1] > 6 && u.v[1] < 14)!, side = await get(like.v![0]);
+  let rev: number = head.floors[sid], tables = first.tables as Table[], last = Math.max(...all.map((u) => u.at)), n = 0;
+  const said = new Map<number, string>();
+  await page.route((u) => u.pathname.startsWith(BASE) && (/head\.json$|\/f\/|\/e\//.test(u.pathname) || /\/c\/77\d+\./.test(u.pathname)), async (r) => {
+    const at = new URL(r.request().url()).pathname, id = +(/\/c\/(\d+)\./.exec(at)?.[1] ?? 0), by = said.get(id);
+    if (by) return r.fulfill({ json: { ...side, id, by, clips: side.clips.map((c: object) => ({ ...c, who: by })) } });
+    if (at.includes('/e/')) return r.fulfill({ status: 404, body: '' });
+    if (at.endsWith('head.json')) return r.fulfill({ json: { ...head, epoch: rev, floors: { ...head.floors, [sid]: rev } } });
+    return r.fulfill({ json: { ...first, rev, epoch: rev, tables } });
+  });
+  return {
+    /** `to`: what it answers (none: it starts a conversation of its own) */
+    async land(news: { by: string; to?: number }[]) {
+      const ids: number[] = [];
+      tables = tables.map((t) => ({ ...t, turns: t.turns.slice() }));
+      for (const { by, to } of news) {
+        const id = 77000001 + n++, u: Turn = { id, by, depth: 0, at: (last += 600), gapMs: 400, voice: 3, v: [`c/${id}.f1.json`, like.v![1], 'mundane', 0.4] };
+        const t = tables.find((x) => x.turns.some((y) => y.id === to));
+        if (t) { const k = t.turns.findIndex((y) => y.id === to); t.turns.splice(k + 1, 0, { ...u, replyTo: to, depth: t.turns[k].depth + 1 }); }
+        else tables.unshift({ root: id, seated: [by], standing: [], gist: `What ${by} said first`, turns: [u] });   // (HN has it at the top)
+        said.set(id, by); ids.push(id);
+      }
+      rev++;
+      const want = (await comments(page)).length + news.length;
+      await expect.poll(async () => { await step(page, 1); return (await comments(page)).length; }, { message: 'they join the floor', timeout: 20_000 }).toBe(want);
+      return ids;
+    },
+  };
+}
+/** where everybody has their place, by name */
+const places = (page: Page, names: string[]) => page.evaluate((names) => { const t = (window as unknown as { __tohn: T }).__tohn; return names.map((n) => { const p = t.floorPlace(n); return p && [p.x, p.z]; }); }, names);
+
+test('on to the next comment and back, on foot: the button, J and K, whoever is speaking; paused, it plays; and at the end there is no next one', async ({ page }) => {
+  await enter(page, 'n50', '&narrate&t=1h');
+  const all = await comments(page), ix = (id: number) => all.findIndex((c) => c.id === id), skip = page.getByRole('button', { name: /^Skip/ }), pause = page.locator('#pause');
+  const first = await next(page, 0); await step(page, 30);
+  // (in the middle of what they were saying)
+  if (phone()) await skip.tap(); else await skip.click();
+  const second = await next(page, first.id);
+  expect(ix(second.id), 'the one written next that has a voice').toBeGreaterThan(ix(first.id)); expect(ix(second.id) - ix(first.id)).toBeLessThanOrEqual(3);
+  expect(second.took, 'seconds of nobody speaking').toBeLessThan(2.6);
+  expect((await floor(page)).said, 'the room is at its moment').toBe(ix(second.id));
+  await expect(page.locator('#subs .who')).toContainText(second.by);
+  if (phone()) return;
+  // straight back again: the one before. Later on: this one, from the top
+  await step(page, 20); await page.keyboard.press('k'); expect((await next(page, second.id)).id, 'back, as it starts').toBe(first.id);
+  await step(page, 30 * 5); const said = await call<{ left: number }>(page, 'saying');
+  await page.keyboard.press('k'); await step(page, 40);
+  const again = await call<{ id: number; left: number }>(page, 'saying'); expect(again.id, 'back, well into it: the same one').toBe(first.id); expect(again.left, 'from its first word').toBeGreaterThan(said.left);
+  // paused: a skip is a wish to hear the next one
+  await pause.click(); await expect(pause).toHaveText('Play'); await page.keyboard.press('j'); await step(page, 2); await expect(pause).toHaveText('Pause');
+  expect(ix((await next(page, first.id)).id)).toBe(ix(second.id));
+  // (a key with something else to do is left to it)
+  const at = (await floor(page)).said; await page.keyboard.press('Control+j'); await step(page, 6); expect((await floor(page)).said).toBe(at);
+  // the last one: nowhere to go but the end
+  await page.getByRole('slider', { name: /^Floor timeline/ }).focus(); await page.keyboard.press('End'); await page.waitForTimeout(420); await step(page, 3);
+  await until(page, 'the end of the floor', (t) => t.caughtUp()); await page.keyboard.press('j'); await expect(page.locator('#toast')).toHaveText('That was the last comment');
+});
+
+test('at a table, on and back go along its own comments, by the arrows too; and on from its last one is the next table', async ({ page }) => {
+  await enter(page, 'n50', '&narrate&t=1h');
+  await call(page, 'sit'); await step(page, 90);
+  const turns = await call<{ id: number; by: string }[]>(page, 'turns'), at = async () => (await call<{ k: number }>(page, 'position')).k, table = async () => JSON.stringify((await call<{ table: { pos: number[] } }>(page, 'scene')).table.pos);
+  const k = await at(), here = await table(), skip = page.getByRole('button', { name: /^Skip/ });
+  expect(turns.length - k, 'comments still to come here').toBeGreaterThan(2);
+  await until(page, 'somebody speaking', (t) => t.saying()?.id); await press(skip); await step(page, 20);
+  const on = await at(); expect(on).toBeGreaterThan(k); expect(on - k).toBeLessThanOrEqual(3); expect(await table(), 'the same table').toBe(here);
+  if (!phone()) { await page.keyboard.press('ArrowRight'); await step(page, 20); const further = await at(); expect(further).toBeGreaterThan(on); await page.keyboard.press('ArrowLeft'); await step(page, 20); expect(await at()).toBe(further - 1); }
+  for (let n = 0; n < turns.length + 2 && await table() === here; n++) { await press(skip); await step(page, 30); }
+  expect(await table(), 'on to another table').not.toBe(here); expect((await floor(page)).mode).toBe('table');
+});
+
+test('up to date: it says so; whatever lands is said there and then, by whoever comes in to say it, at the table it answers or a new one; and nothing that was there has moved', async ({ page }) => {
+  const hn = await landing(page, 'n50');
+  await enter(page, 'n50', ',live&narrate&t=2h');
+  const live = page.getByRole('button', { name: 'Live' }), all = await comments(page), names = [...new Set(all.map((c) => c.by))], tables = (await floor(page)).tables;
+  await expect(live, 'hours behind').toHaveAttribute('aria-pressed', 'false');
+  await press(live);
+  const last = await next(page, 0); expect(all.length - 1 - all.findIndex((c) => c.id === last.id), 'the newest that can be heard').toBeLessThan(12);
+  await until(page, 'all of it said', (t) => t.caughtUp()); await expect(live).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('#toast')).toHaveText('That’s everything so far. New comments are said as they land');
+  const were = await places(page, names), total = Number(await page.getByRole('slider', { name: /^Floor timeline/ }).getAttribute('aria-valuemax'));
+  await step(page, 60);
+  const ids = await hn.land([{ by: 'newcomer', to: all[4].id }, { by: 'opener' }, { by: all[4].by, to: 77000001 }]);
+  const now = await comments(page), added = now.slice(all.length);
+  expect(now.slice(0, all.length), 'everything that was there is where it was').toEqual(all);
+  expect(added.map((c) => c.id), 'in the order they were written').toEqual(ids);
+  expect(added.map((c) => c.table), 'the table it answers, a new one, and back at the first').toEqual([all[4].table, tables, all[4].table]);
+  expect(await places(page, names), 'nobody has been moved').toEqual(were); expect((await floor(page)).people).toBe(names.length + 2);
+  for (const [k, by] of ['newcomer', 'opener', all[4].by].entries()) {
+    const s = await until(page, `${by}, heard`, (t, id) => { const s = t.floorSpeaking(); return s?.id === id && { at: s.at, clock: t.clock() }; }, ids[k], 40, 1 / 30);
+    expect(s, by).toBeTruthy();
+    // (somebody new walks in with it, and is there to be seen saying it)
+    await until(page, `${by}, in the room`, (t, id) => { const s = t.floorSpeaking(); return s?.id === id && s.at; }, ids[k], 4, 1 / 30);
+  }
+  await same(page, 'the room after they came', false);
+  await until(page, 'up to date again', (t) => t.caughtUp()); await expect(live).toHaveAttribute('aria-pressed', 'true');
+  expect(Number(await page.getByRole('slider', { name: /^Floor timeline/ }).getAttribute('aria-valuemax')), 'the line runs on to them').toBeGreaterThan(total);
+});
+
+test('with hours still to hear, what lands is a note to press: that, now, and then on from where you were', async ({ page }) => {
+  const hn = await landing(page, 'n50');
+  await enter(page, 'n50', ',live&narrate&t=1h'); await named(page);
+  const all = await comments(page), note = page.locator('#toast'), bar = page.locator('#ftitle');
+  await next(page, 0);
+  const [id] = await hn.land([{ by: 'latecomer', to: all[2].id }]);
+  await expect.poll(async () => { await step(page, 4); return note.textContent(); }, { timeout: 15_000 }).toMatch(/^latecomer just commented: hear it now/);
+  const was = (await call<{ id: number }>(page, 'floorSpeaking'))?.id ?? all[(await floor(page)).said].id;
+  await press(note); await step(page, 4);
+  await expect(bar).toHaveText(/^Just in\s+1 of 1$/); await expect(page.locator('#back')).toHaveText('Everyone');
+  await until(page, 'them, heard', (t, id) => t.floorSpeaking()?.id === id, id, 12);
+  await until(page, 'and back', (t) => !t.hearing(), 0, 40); await expect(note).toHaveText('That’s what’s new. Back to where you were');
+  expect((await next(page, id)).id, 'where you were').toBe(was);
+  await expect(bar).not.toContainText('Just in');
+});
+
+test('an answer that lands at the table you sit at is said there, once the others have had their say', async ({ page }) => {
+  const hn = await landing(page, 'n50');
+  await enter(page, 'n50', ',live&narrate&t=1h'); await call(page, 'sit'); await step(page, 90);
+  const turns = await call<{ id: number }[]>(page, 'turns');
+  const [id] = await hn.land([{ by: 'answerer', to: turns[0].id }]);
+  const now = await call<{ id: number }[]>(page, 'turns');
+  expect(now.map((u) => u.id), 'after the rest, though Hacker News has it further up').toEqual([...turns.map((u) => u.id), id]);
+  // (along to the last of them)
+  for (let n = 0; n < now.length + 2 && (await call<{ k: number }>(page, 'position')).k < now.length - 1; n++) { await press(page.getByRole('button', { name: /^Skip/ })); await step(page, 24); }
+  const s = await until(page, 'them, heard', (t, id) => { const s = t.saying(); return s?.id === id && s.mouth && s; }, id, 30); expect(s.mouth, 'by themselves').toBe('answerer');
+});
+
+test('without the server\'s say-so (live), a floor is as you found it, and the button isn\'t there', async ({ page }) => {
+  await enter(page, 'n50', '&narrate'); await expect(page.locator('#latest')).toBeHidden(); await expect(page.locator('#skip')).toBeVisible();
+});
+
+test('the sheet says what there is to hear and how long it takes; the top comments are heard, in the order they were written, and then everyone again', async ({ page }) => {
+  await enter(page, 'onepassword', '&narrate&t=1h'); await named(page);
+  const open = page.getByRole('button', { name: /^Find a comment, or choose what to hear/ }), sheet = page.getByRole('dialog', { name: /^Find a comment/ }), row = (name: RegExp) => sheet.getByRole('button', { name }), bar = page.locator('#ftitle');
+  await press(open); await expect(sheet).toBeVisible(); await expect(open).toHaveAttribute('aria-expanded', 'true');
+  await expect(row(/^Everyone/)).toHaveAttribute('aria-pressed', 'true'); await expect(row(/^Everyone/)).toContainText('544 comments'); await expect(row(/^Everyone/)).toContainText(/\d h \d+ min/);
+  await expect(row(/^Top comments/)).toContainText(/\d+ min/); await expect(row(/^Heated moments/)).toContainText(/\d+ min/);
+  const r = await new AxeBuilder({ page }).include('#find').include('#controls').include('#floorbar').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
+  expect(r.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`)).toEqual([]);
+  await press(row(/^Top comments/)); await expect(sheet).toBeHidden(); await step(page, 4);
+  await expect(bar).toHaveText(/^Top comments\s+1 of 24$/); await expect(page.getByRole('slider', { name: 'Floor timeline, top comments' })).toBeAttached();
+  const h = await call<{ said: number[]; marks: number }>(page, 'hearing'); expect(h.marks).toBe(24); expect(h.said).toEqual(h.said.slice().sort((a, b) => a - b));
+  // the first three of them, one after another: that's who is heard (on with a skip, so as not to wait for all they say)
+  const all = await comments(page);
+  for (let n = 0, was = 0; n < 3; n++) {
+    const s = await next(page, was); was = s.id;
+    expect(all.findIndex((c) => c.id === s.id), `the ${n + 1}. of them`).toBe(h.said[n]); await expect(bar).toContainText(`${n + 1} of 24`);
+    await step(page, 20); await press(page.getByRole('button', { name: /^Skip/ }));
+  }
+  await press(open); await expect(row(/^Top comments/)).toHaveAttribute('aria-pressed', 'true'); await press(row(/^Everyone/)); await step(page, 4);
+  expect(await call(page, 'hearing')).toBeNull(); await expect(bar).toContainText('1Password');
+});
+
+test('a word or a person looked for, by the keyboard: whoever is called that, and every comment with it in; one of them is gone to; and Esc only puts the sheet away', async ({ page }) => {
+  test.skip(phone(), 'a keyboard');
+  await enter(page, 'onepassword', '&narrate&t=1h');
+  const sheet = page.getByRole('dialog', { name: /^Find a comment/ }), field = sheet.getByRole('searchbox'), rows = sheet.locator('.row'), said = sheet.getByRole('status'), bar = page.locator('#ftitle');
+  await page.keyboard.press('/'); await expect(field).toBeFocused(); await expect(field, 'the key itself isn\'t typed').toHaveValue('');
+  // (typing is typing: J, N and Space drive nothing)
+  const was = await floor(page); await page.keyboard.type('zz jn'); await expect(said).toHaveText('Nobody on this floor has said “zz jn”'); await expect(rows).toHaveCount(0);
+  await step(page, 2); expect([(await floor(page)).mode, (await floor(page)).playing]).toEqual([was.mode, true]);
+  await field.fill('AAVC'); await expect(rows.first()).toHaveText(/^aavci\d+ comments$/); await expect(rows.first().locator('b')).toHaveText('aavc');
+  await expect(rows.nth(1)).toHaveText(/^Hear the \d+ that mention “AAVC”$/);
+  const all = await comments(page), third = rows.nth(2); await expect(third.locator('.name')).toHaveText('aavci');
+  // down the list, and Enter: to that comment, with everyone
+  for (let n = 0; n < 3; n++) await page.keyboard.press('ArrowDown'); await expect(third).toBeFocused();
+  await page.keyboard.press('Enter'); await expect(sheet).toBeHidden(); const one = await next(page, 0); expect(one.id).toBe(all.find((c) => c.by === 'aavci')!.id); expect(await call(page, 'hearing')).toBeNull();
+  // Enter in the field is the first of them: the person
+  await page.keyboard.press('/'); await field.fill('aavc'); await expect(rows.first()).toContainText('aavci'); await page.keyboard.press('Enter'); await step(page, 4); await expect(bar).toHaveText(/^Only\s+aavci\s+1 of \d+$/);
+  // Esc: the sheet, then hearing them, then the floor
+  await page.locator('#look').focus(); await page.keyboard.press('Enter'); await expect(sheet).toBeVisible(); await page.keyboard.press('Escape'); await expect(sheet).toBeHidden();
+  await expect(page.locator('#look')).toBeFocused(); expect(await call(page, 'hearing')).toMatchObject({ name: 'aavci' });
+  await page.keyboard.press('Escape'); await step(page, 2); expect(await call(page, 'hearing')).toBeNull(); expect((await floor(page)).mode).toBe('floor');
+});
+
+test('the server not answering, a name is still found, and it says it couldn\'t look through the words', async ({ page }) => {
+  await page.route(/\/find\//, (r) => r.abort());
+  await enter(page, 'n50', '&narrate');
+  const name = (await comments(page))[0].by, sheet = page.getByRole('dialog', { name: /^Find a comment/ });
+  await press(page.locator('#look')); await sheet.getByRole('searchbox').fill(name); await expect(sheet.locator('.row').first()).toContainText(name);
+  await expect(sheet.getByRole('status')).toHaveText('Couldn’t look through the comments just now');
+});
+
+test('a long floor says how long it takes, once you\'ve looked round, and what the best of it takes; three times, and never again once you\'ve found it', async ({ page }) => {
+  await enter(page, 'onepassword', '&narrate'); await named(page);
+  const note = page.locator('#toast'), offered = async () => { await note.evaluate((e) => { e.textContent = ''; }); await call(page, 'offerTop'); return note.textContent(); };
+  expect(await offered()).toMatch(/^All of it takes \d h( \d+ min)?\. The top 24 take \d+ min: hear those/);
+  await press(note); await step(page, 4); await expect(page.locator('#ftitle')).toHaveText(/^Top comments\s+1 of 24$/);
+  expect(await offered(), 'not while you\'re hearing them').toBe('');
+  await press(page.locator('#back')); await step(page, 2);
+  expect(await offered()).not.toBe(''); expect(await offered()).not.toBe(''); expect(await offered(), 'a fourth time').toBe('');
+});
+
+test('somebody you\'ve heard on another floor: it says so the first time they speak here; and their card has the other floors they\'re on, and takes you there to hear them', async ({ page }) => {
+  // (two stories, and the same people on both)
+  const BASE = '/fx/n50/live/', head = await (await page.request.get(`${BASE}head.json`)).json(), A: number = head.tower[0], B = 4243, there = await (await page.request.get(`${BASE}f/${A}/${head.floors[A]}.json`)).json();
+  await page.route((u) => u.pathname === `${BASE}head.json` || u.pathname.startsWith(`${BASE}f/${B}/`), (r) => r.fulfill({ json: r.request().url().includes('head.json')
+    ? { ...head, tower: [A, B], floors: { ...head.floors, [B]: 1 }, stories: { ...head.stories, [B]: ['The other one', 9, 80, 'fixture', ''] }, act: { [A]: 0, [B]: 0 }, people: { [A]: 50, [B]: 50 }, heat: {} }
+    : { ...there, story: { ...there.story, id: B, title: 'The other one' }, rev: 1 } }));
+  await page.route(/\/profile\//, (r) => r.fulfill({ json: { karma: 12, on: [[A, 2], [B, 3]] } }));
+  await enter(page, 'n50', '&narrate&t=1h');
+  const s = await next(page, 0), who = page.locator('#subs .who'), again = page.locator('#subs .again');
+  await expect(who).toContainText(s.by); await expect(again, 'the first floor: a stranger').toHaveCount(0);
+  // their card: the other floor, not this one
+  await call(page, 'profile', s.by);
+  const card = page.getByRole('dialog', { name: 'Commenter' }), other = card.getByRole('button', { name: /The other one/ });
+  await expect(card).toContainText('Also talking on'); await expect(card.locator('.also button')).toHaveCount(1); await expect(other).toHaveText('2The other one3 comments');
+  await press(other); await until(page, 'on your way out', (t) => t.mode() === 'tower', 0, 20); await until(page, 'there', (t) => t.mode() === 'floor' && t.hearing(), 0, 40);
+  await expect(page.locator('#ftitle')).toHaveText(new RegExp(`^Only\\s+${s.by}\\s+1 of \\d+$`));
+  const here = await next(page, 0); expect(here.by).toBe(s.by); await expect(who).toContainText(s.by); await expect(again).toHaveText('heard on floor 1');
+  // (once is enough)
+  await step(page, 30 * 11); await call(page, 'skip', -1); await step(page, 60); await expect(who).toContainText(s.by); await expect(again).toHaveCount(0);
+});
+
+test('a row: the light over the table goes red as it\'s said and cools after; and the line has it marked, in the place it was said', async ({ page }) => {
+  await enter(page, 'onepassword', '&narrate&t=30m'); await named(page);
+  await press(page.locator('#look')); await press(page.getByRole('dialog', { name: /^Find a comment/ }).getByRole('button', { name: /^Heated moments/ })); await step(page, 4);
+  const marks = page.locator('#timeline .tl-row'); expect(Number(await marks.getAttribute('data-marks')), 'every one of them').toBe(24);
+  const red = () => page.evaluate(() => { const t = (window as unknown as { __tohn: T }).__tohn, s = t.floorSpeaking(); return { row: t.row() as number, over: s ? Math.max(0, ...t.lamps().filter((l: { table: number }) => l.table === s.table).map((l: { red: number }) => l.red)) : 0, any: Math.max(...t.lamps().map((l: { red: number }) => l.red)) }; });
+  await until(page, 'voices raised', (t) => t.row() > 0.5, 0, 200); await step(page, 45);
+  const hot = await red(); expect(hot.over, 'the light over them').toBeGreaterThan(0.5);
+  await until(page, 'and done', (t) => t.row() === 0, 0, 200); await step(page, 30 * 4); if (!(await red()).row) expect((await red()).any, 'cooled').toBeLessThan(0.2);
+});
+
+const SIZES = { phone: [[320, 568], [360, 740], [390, 844], [430, 932], [568, 320], [667, 375], [844, 390], [768, 1024], [1024, 768]], desk: [[700, 600], [900, 640], [1024, 700], [1280, 720], [1920, 1080]] };
+test('the buttons along the bottom are all there and clear of each other, of the words beside them, and of the line, on any screen, on foot and at a table', async ({ page }) => {
+  await page.route(/hacker-news\.firebaseio/, (r) => r.fulfill({ json: null }));
+  await enter(page, 'onepassword', ',live,reply&narrate&t=3h'); await named(page);
+  const wrong: string[] = [];
+  for (const mode of ['on foot', 'at a table']) {
+    if (mode === 'at a table') { await call(page, 'sit'); await step(page, 90); }
+    for (const [width, height] of phone() ? SIZES.phone : SIZES.desk) {
+      await page.setViewportSize({ width, height }); await step(page, 8); await page.waitForTimeout(450); await step(page, 2);
+      wrong.push(...(await page.evaluate(({ touch }) => {
+        const out: string[] = [], shown = (e: Element) => { const r = e.getBoundingClientRect(); let o = 1; for (let q: Element | null = e; q; q = q.parentElement) o *= getComputedStyle(q).visibility === 'hidden' ? 0 : +getComputedStyle(q).opacity; return r.width > 0 && r.height > 0 && o > 0.05; };
+        const pills = [...document.querySelectorAll('#controls .pill')].filter(shown), box = (e: Element) => e.getBoundingClientRect(), name = (e: Element) => (e.textContent ?? '').trim() || e.id;
+        const over = (a: DOMRect, b: DOMRect, by = 0) => a.left < b.right - by && b.left < a.right - by && a.top < b.bottom - by && b.top < a.bottom - by;
+        const words = (e: Element) => { const r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect(); };
+        if (pills.length < 3) out.push(`only ${pills.map(name).join(', ')}`);
+        pills.forEach((p, i) => {
+          const b = box(p);
+          if (b.left < 0 || b.right > innerWidth || b.bottom > innerHeight) out.push(`${name(p)} is off the screen: ${Math.round(b.left)} to ${Math.round(b.right)}`);
+          if (touch && b.height < 32) out.push(`${name(p)} is ${b.height.toFixed(0)} px tall`);
+          if (p.scrollWidth > p.clientWidth + 1) out.push(`${name(p)}: its words are cut`);
+          for (const q of pills.slice(i + 1)) if (over(b, box(q))) out.push(`${name(p)} is on ${name(q)}`);
+          const top = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+          if (!p.contains(top)) out.push(`${name(p)} can't be pressed: ${top?.id || top?.className} is over it`);
+          for (const id of ['hint', 'sitdown', 'map']) { const e = document.getElementById(id)!; if (shown(e) && (e.textContent || id === 'map') && over(b, id === 'hint' ? words(e) : box(e), 1)) out.push(`${name(p)} is on #${id}`); }
+          for (const l of document.querySelectorAll('#subs .ln')) if (shown(l) && over(b, box(l), 1)) out.push(`${name(p)} is on the words`);
+          const line = box(document.querySelector('#timeline .tl-track')!); if (touch && b.top < line.bottom) out.push(`${name(p)} is on the line`);
+        });
+        const bar = [...document.querySelectorAll('#floorbar > *')].filter(shown); bar.forEach((p, i) => { const b = box(p); if (b.left < 0 || b.right > innerWidth) out.push(`the title bar: ${p.id} is off the screen`); for (const q of bar.slice(i + 1)) if (over(b, box(q))) out.push(`${p.id} is on ${q.id}`); });
+        return out;
+      }, { touch: phone() })).map((w) => `${mode}, ${width} × ${height}: ${w}`));
+    }
+  }
+  expect(wrong).toEqual([]);
+});
+
+test('eight hundred people, and somebody walks in: the picture doesn\'t stop for it', async ({ page }) => {
+  test.skip(phone(), 'once is enough');
+  const hn = await landing(page, 'n800');
+  await enter(page, 'n800', ',live&narrate&t=1h'); const all = await comments(page);
+  await page.evaluate(() => { const w = window as unknown as { __tohn: T; __longest: number }, was = w.__tohn.frame, n = () => w.__tohn.floorComments().length; let had = n(); w.__longest = 0;
+    w.__tohn.frame = (...a) => { const t = performance.now(); was(...a); const took = performance.now() - t; if (n() !== had) { had = n(); w.__longest = took; } }; });
+  await hn.land([{ by: 'newcomer', to: all[4].id }, { by: 'opener' }]);
+  const took = await page.evaluate(() => (window as unknown as { __longest: number }).__longest);
+  console.log(`a frame in which two comments join a floor of ${all.length}: ${took.toFixed(1)} ms`);
+  expect(took).toBeGreaterThan(0); expect(took, 'ms, on a machine several times slower than a phone at this').toBeLessThan(120);
+});

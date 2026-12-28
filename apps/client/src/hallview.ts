@@ -254,8 +254,8 @@ export class HallView {
   /** how much of the room's light reaches the scene (0..1): faded in as we fly up to the glass, as the tower's room is */
   presence = 0;
   private warm3 = new Shared(3);
-  /** the table each of the three is over, and how far up it is (tests) */
-  get shining() { return this.warm3.at.map((table, i) => ({ table, up: this.warm3.up[i] })); }
+  /** the table each of the three is over, how far up it is, and how red (tests) */
+  get shining() { return this.warm3.at.map((table, i) => ({ table, up: this.warm3.up[i], red: this.red[i] })); }
   /** how red each of them is (0..1) */
   private red = [0, 0, 0];
   /** The room's three warm lights, over the tables that need them most (indices, the first the most). `dt` Infinity: at

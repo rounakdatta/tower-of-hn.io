@@ -1964,9 +1964,15 @@ function pictureOf(name: string) {
   // (who is drawn, and how finely, is worked out for the lens that's looking: this one, and then ours again)
   return portrait.take(at, yaw, (lens, clear) => { crowd.view(lens, clear, i); if (a >= 0) audience.forPhoto(lens, clock, clear); });
 }
-// (one voice each, wherever they speak: the first time you hear somebody here whom you've heard on another floor, it says so)
-const known = new Heard((() => { try { return localStorage; } catch { return null; } })());
-ui.again = (name) => { const was = activeStory < 0 ? 0 : known.hear(name, activeStory), floor = was ? (sync.head?.tower.indexOf(was) ?? -1) + 1 : 0; return floor ? `heard on floor ${floor}` : ''; };
+// (one voice each, wherever they speak: the first time you hear somebody here whom you've heard on another floor, it says so,
+// for as long as it takes to read: a comment is several captions, and a skip has the first one up before the voice)
+const known = new Heard((() => { try { return localStorage; } catch { return null; } })()), again = { name: '', says: '', till: 0 };
+ui.again = (name) => {
+  if (name === again.name && clock < again.till) return again.says;
+  const was = activeStory < 0 ? 0 : known.hear(name, activeStory), floor = was ? (sync.head?.tower.indexOf(was) ?? -1) + 1 : 0;
+  Object.assign(again, { name, says: floor ? `heard on floor ${floor}` : '', till: clock + 10 });
+  return again.says;
+};
 const profiles = new Map<string, Promise<unknown>>();
 function showProfile(name: string, prefer?: number) {
   const here = spots.filter((s) => s.table.turns.some((t) => t.by === name));
@@ -2464,8 +2470,8 @@ if (recording) {
     sit: (k?: number) => sit(k === undefined ? bestSpot() : spots[k]),
     goTo: (k: number) => walkToTable(spots[k]),
     profile: (name: string) => showProfile(name),
-    /** hearing one person: whom, which of their comments the narration is at, and what's left to say */
-    hearing: () => (only ? { name: only.name, said: Array.from(only.said), marks: Number(document.querySelector<SVGElement>('.tl-mark')?.dataset.marks ?? 0) } : null),
+    /** what of the floor is being heard, if not all of it (one person, the top comments...): its name, which comments, and their marks */
+    hearing: () => (only ? { key: only.key, name: only.name, said: Array.from(only.said), marks: Number(document.querySelector<SVGElement>('.tl-mark')?.dataset.marks ?? 0) } : null),
     people: () => crowd.people.map((p, i) => { const e = crowd.extent(i)!; return { i, name: p.name, x: p.pose.pos.x + e.shoveX, z: p.pose.pos.z + e.shoveZ, walking: crowd.isWalking(i), body: e.body, head: e.head, hidden: !!p.hidden }; }).filter((p) => !p.hidden),
     /** for timing the crowd's own work (record mode only), and for having somebody handed over at a moment of the test's own */
     crowd, stage: () => room.stage,
@@ -2612,6 +2618,9 @@ if (recording) {
     floorComments: () => floorMode.clock?.comments.map((x) => ({ i: x.i, id: x.id, at: x.at, table: x.table, by: x.by })) ?? [],
     floorSpeaking: () => { const l = floorVoice.current(); return l ? { by: l.turn.by, id: l.turn.id, table: l.spot.index, seated: l.who >= 0 ? !!crowd.people[l.who]?.pose.seated : null, at: l.who >= 0 && !crowd.isHidden(l.who) ? { x: crowd.people[l.who].pose.pos.x, z: crowd.people[l.who].pose.pos.z } : null } : null; },
     floorHeld: () => floorVoice.held,
+    /** on to the next comment, or back; whether the narration has caught up with what's been written; what there is to hear, and
+     *  the offer of the best of it; and how red the light over the table being heard is (0..1) */
+    skip, caughtUp: () => floorVoice.live, choices, offerTop, row: rowNow,
     /** (FLOOR_TIMELINE) the camera on foot: where it is (x, z), which way it looks, whether it's on its way somewhere, whether it's following */
     floorView: () => ({ cam: [camera.position.x, camera.position.z], dir: camera.getWorldDirection(new THREE.Vector3()).toArray(), busy: rig.busy(clock), following: follow, misses: followMisses, cuts: rig.cuts }),
     /** where the camera would stand for `name` speaking at table k before they're in the room (x, z) */
