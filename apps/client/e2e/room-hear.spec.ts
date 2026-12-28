@@ -49,7 +49,7 @@ async function landing(page: Page, fx: string, mute = 0) {
   const late = all.slice().sort((a, b) => a.at - b.at || a.id - b.id).slice(all.length - mute).filter((u) => u.v);
   let rev: number = head.floors[sid], last = Math.max(...all.map((u) => u.at)), n = 0, given = rev;
   let tables = (first.tables as Table[]).map((t) => ({ ...t, turns: t.turns.map((u): Turn => (late.includes(u) ? { ...u, v: undefined } : u)) }));
-  const said = new Map<number, string>();
+  const said = new Map<number, string>(), voicing = (id: number): Turn['v'] => [`c/${id}.f1.json`, like.v![1], 'mundane', 0.4];
   await page.route((u) => u.pathname.startsWith(BASE) && (/head\.json$|\/f\/|\/e\//.test(u.pathname) || /\/c\/77\d+\./.test(u.pathname)), async (r) => {
     const at = new URL(r.request().url()).pathname, id = +(/\/c\/(\d+)\./.exec(at)?.[1] ?? 0), by = said.get(id);
     if (by) return r.fulfill({ json: { ...side, id, by, clips: side.clips.map((c: object) => ({ ...c, who: by })) } });
@@ -59,12 +59,12 @@ async function landing(page: Page, fx: string, mute = 0) {
   });
   return {
     all,
-    /** on the server, and that's all. `to`: what it answers (none: it starts a conversation of its own) */
-    put(news: { by: string; to?: number }[]) {
+    /** on the server, and that's all. `to`: what it answers (none: it starts a conversation of its own); `mute`: no voice yet */
+    put(news: { by: string; to?: number; mute?: boolean }[]) {
       const ids: number[] = [];
       tables = tables.map((t) => ({ ...t, turns: t.turns.slice() }));
-      for (const { by, to } of news) {
-        const id = 77000001 + n++, u: Turn = { id, by, depth: 0, at: (last += 600), gapMs: 400, voice: 3, v: [`c/${id}.f1.json`, like.v![1], 'mundane', 0.4] };
+      for (const { by, to, mute } of news) {
+        const id = 77000001 + n++, u: Turn = { id, by, depth: 0, at: (last += 600), gapMs: 400, voice: 3, v: mute ? undefined : voicing(id) };
         const t = tables.find((x) => x.turns.some((y) => y.id === to));
         if (t) { const k = t.turns.findIndex((y) => y.id === to); t.turns.splice(k + 1, 0, { ...u, replyTo: to, depth: t.turns[k].depth + 1 }); }
         else tables.unshift({ root: id, seated: [by], standing: [], gist: `What ${by} said first`, turns: [u] });   // (HN has it at the top)
@@ -73,10 +73,16 @@ async function landing(page: Page, fx: string, mute = 0) {
       rev++; return ids;
     },
     /** ...and on the floor you're on */
-    async land(news: { by: string; to?: number }[]) {
+    async land(news: { by: string; to?: number; mute?: boolean }[]) {
       const want = (await comments(page)).length + news.length, ids = this.put(news);
       await expect.poll(async () => { await step(page, 1); return (await comments(page)).length; }, { message: 'they join the floor', timeout: 20_000 }).toBe(want);
       return ids;
+    },
+    /** somebody's voice, that they had none of as they landed */
+    async voice(id: number) {
+      const v = late.find((u) => u.id === id)?.v ?? voicing(id);
+      tables = tables.map((t) => ({ ...t, turns: t.turns.map((u) => (u.id === id ? { ...u, v } : u)) }));
+      rev++; await expect.poll(async () => { await step(page, 1); return given; }, { message: 'their voice lands', timeout: 20_000 }).toBe(rev);
     },
     /** until the page has been given the floor as it is now */
     async known() { await expect.poll(async () => { await step(page, 1); return given; }, { timeout: 20_000 }).toBe(rev); await step(page, 5); },
@@ -207,6 +213,34 @@ test('the newest comments have no voice yet: Live is the newest that can be hear
   await says(false, 'six behind'); await press(live); await says(true, 'caught up again'); expect((await next(page, last)).id).toBe(ids[5]);
 });
 
+test('up to date, and voices are slow to come, and not in the order people wrote: each is heard as theirs does, once, whatever has been said since; asked for till then; and the room doesn\'t go back in time for them', async ({ page }) => {
+  const asks: { next?: number[]; passed?: number[] }[] = []; page.on('request', (r) => { if (r.method() === 'POST' && r.url().endsWith('/want')) asks.push(r.postDataJSON()); });
+  const hn = await landing(page, 'n50');
+  await enter(page, 'n50', ',live&narrate&t=2h');
+  const live = page.getByRole('button', { name: 'Live' }), skip = page.getByRole('button', { name: /^Skip/ }), here = async (who: string) => (await call<{ name: string }[]>(page, 'heads')).some((h) => h.name === who);
+  await press(live); await rest(page);
+  const [a, b, c, d] = await hn.land([{ by: 'anna', mute: true }, { by: 'bert', mute: true }, { by: 'carl', mute: true }, { by: 'dora', mute: true }]);
+  await until(page, 'no voice for any of them', (t) => !t.floor().playing, 0, 60);
+  // the second of them first; and the first of them is still wanted, and heard as theirs lands, with the second still there
+  await hn.voice(b); await heard(page, b); expect(asks.at(-1)!.next).toContain(a);
+  await step(page, 60); expect(await here('bert')).toBe(true); await hn.voice(a); await heard(page, a, 40); expect(await here('bert'), 'not gone, as if they hadn\'t come in yet').toBe(true);
+  expect(asks.flatMap((x) => x.passed ?? []), 'never given up on').not.toContain(a);
+  // the last of them; skipped: enough of them, not of whoever is still to be heard
+  await hn.voice(d); await heard(page, d, 60); await step(page, 20); await press(skip); await hn.voice(c); await heard(page, c, 40); expect(await here('dora')).toBe(true);
+  expect(await rest(page), 'and nobody twice').toEqual([c]); await step(page, 1); await expect(live).toHaveAttribute('aria-pressed', 'true');
+  if (phone()) return;
+  // back two of them: it's all said again from there
+  const says = (id: number) => until(page, 'them, speaking', (t, id) => t.floorSpeaking()?.id === id, id, 12, 1 / 30);
+  await page.keyboard.press('k'); await says(d); await page.keyboard.press('k'); await says(c); expect(await rest(page)).toEqual([c, d]);
+});
+
+test('up to date, somebody whose voice can\'t be fetched is given up on, once and for all', async ({ page }) => {
+  const hn = await landing(page, 'n50'); await page.route(/\/c\/77000001\./, (r) => r.fulfill({ status: 404, body: '' }));
+  await enter(page, 'n50', ',live&narrate&t=2h'); await press(page.getByRole('button', { name: 'Live' })); await rest(page);
+  await hn.land([{ by: 'silent' }]); expect(await rest(page)).toEqual([]);
+  const [two] = await hn.land([{ by: 'after' }]); expect(await rest(page)).toEqual([two]);
+});
+
 test('with hours still to hear, what lands is a note to press: that, now, and then on from where you were', async ({ page }) => {
   const hn = await landing(page, 'n50');
   await enter(page, 'n50', ',live&narrate&t=1h'); await named(page);
@@ -259,13 +293,16 @@ test('paused when you were up to date, what lands is heard as you ask for it, on
   const hn = await landing(page, 'n50');
   await enter(page, 'n50', ',live&narrate&t=2h'); await named(page);
   const pause = page.locator('#pause'), note = page.locator('#toast'), back = page.locator('#back'), live = page.getByRole('button', { name: 'Live' });
-  const old = (await comments(page)).map((c) => c.id); await press(live); await rest(page);
+  await press(live); await rest(page);
   await press(pause); const [one] = await hn.land([{ by: 'first' }]); await offered(page, 'first');
   await press(note); await step(page, 1); await expect(back).toHaveText('Everyone'); expect(await rest(page), 'them, and nobody you had heard').toEqual([one]);
   await step(page, 1); await expect(live, 'up to date again').toHaveAttribute('aria-pressed', 'true');
   // two of them, and it's the second you're told of last: the first is still to be heard
   await press(pause); const [two] = await hn.land([{ by: 'second' }]); await offered(page, 'second'); const [three] = await hn.land([{ by: 'third' }]); await offered(page, 'third');
-  await press(note); const ids = await rest(page); expect(ids.slice(0, 2)).toEqual([three, two]); expect(ids.filter((id) => old.includes(id) || id === one)).toEqual([]);
+  await press(note); expect(await rest(page), 'each of them once').toEqual([three, two]);
+  // in the middle of what somebody's saying: them again, from the top, and what's new isn't said twice
+  const [four] = await hn.land([{ by: 'fourth' }]); await heard(page, four, 40); await press(pause); const [five] = await hn.land([{ by: 'fifth' }]); await offered(page, 'fifth');
+  await press(note); await expect(back).toHaveText('Resume'); expect(await rest(page)).toEqual([five, four]);
 });
 
 test('what lands while the last of those you chose is said isn\'t one of them, unless it is', async ({ page }) => {
@@ -295,7 +332,8 @@ test('up to date but for somebody with no voice yet, a drag along the line that 
   test.skip(!phone(), 'a second finger');
   const hn = await landing(page, 'n50', 1);
   await enter(page, 'n50', ',live&narrate&t=2h'); await press(page.getByRole('button', { name: 'Live' })); const ids = await rest(page), last = (await comments(page)).pop()!.id; expect(ids).not.toContain(last);
-  const hand = await drag(page, 0.9, 0.5); await hand.pinch(); await step(page, 4); expect(await hn.voices()).toEqual([last]); await heard(page, last, 20);
+  const [one] = await hn.land([{ by: 'since' }]); await heard(page, one, 40); await rest(page);
+  const hand = await drag(page, 0.9, 0.5); await hand.pinch(); await step(page, 4); await hn.voice(last); expect(await rest(page), 'them, and nobody you\'ve heard since').toEqual([last]);
 });
 
 test('an answer that lands at the table you sit at is said there, once the others have had their say', async ({ page }) => {

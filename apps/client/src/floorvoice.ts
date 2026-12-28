@@ -25,6 +25,8 @@ import { saidAfter, saidBefore, type FloorClock, type Strand } from './floortime
 const LEAD = 1.0;
 /** comments fetched and decoded, or asked for, ahead of the one playing */
 const AHEAD = 3;
+/** as many voices as the server takes in one ask */
+const ASKS = 4;
 /** hearing one person, hours can pass between two things they said: the room drifts on by this much of the clock (s) while
  *  they speak, and is simply there for the next one (else a whole evening would race by behind them) */
 const DRIFT = 600;
@@ -73,8 +75,8 @@ export class FloorVoice {
   private from = 0;
   /** only these comments (one person's, heard round the floor); null: everything said */
   only: Strand | null = null;
-  /** the comment that's said after comment i */
-  private after(i: number) { return saidAfter(this.c!, i, this.only); }
+  /** the comment that's said after comment i (not one that has been already, since you caught up: `said`) */
+  private after(i: number) { do i = saidAfter(this.c!, i, this.only); while (this.said.has(i)); return i; }
 
   constructor(private sync: LiveSync, private audio: AudioEngine, private crowd: Crowd, private room: Room, private stageOf: () => Stage) {}
 
@@ -87,7 +89,7 @@ export class FloorVoice {
     this.turnOf.clear();
     for (const sp of spots) for (const u of sp.table.turns) this.turnOf.set(u.id, u);
     for (const t of floor.tables) for (const u of t.turns) if (!this.turnOf.has(u.id)) this.turnOf.set(u.id, u);
-    this.spans = []; this.announced = -1; this.unsaid = 0; this.fresh = Infinity; this.stirs.again();
+    this.spans = []; this.announced = -1; this.unsaid = 0; this.fresh = Infinity; this.said.clear(); this.top = -1; this.stirs.again();
     this.from = this.unheard = this.after(Math.max(0, Math.min(c.comments.length, from)) - 1);
     this.goTo(this.from);
   }
@@ -100,9 +102,11 @@ export class FloorVoice {
     this.playing = c.comments.length > 0;
   }
 
-  /** ...or nothing: you've heard all there is, and what comes after it is said as it does; and what there was from `unheard` on, as
-   *  it finds its voice. */
-  rest(floor: Floor, c: FloorClock, spots: TableSpot[], unheard: number) { this.open(floor, c, spots, c.comments.length); this.over = true; this.unheard = unheard; }
+  /** ...or nothing: you've heard all there is, and what comes after it is said as it does. */
+  rest(floor: Floor, c: FloorClock, spots: TableSpot[]) { this.open(floor, c, spots, c.comments.length); this.over = true; }
+  /** (a drag that came to nothing) what you've heard of the newest, and what's still to be, as it was */
+  get heard() { return { unheard: this.unheard, fresh: this.fresh, top: this.top, said: [...this.said] }; }
+  set heard(x) { this.unheard = x.unheard; this.fresh = x.fresh; this.top = x.top; this.said = new Set(x.said); }
 
   /** Whoever was at the table you've just got up from: at their ease, there a little longer, and then back too. (What
    *  they had still to say there is off: they're free to be called to another) */
@@ -144,19 +148,27 @@ export class FloorVoice {
   }
   /** everything there was to say has been said */
   over = false;
-  /** the first of the comments passed over since the last one said: they had no voice yet */
-  unheard = 0;
+  /** the first of the comments passed over since the last one said: they had no voice yet. (Since you caught up: the first of them
+   *  that hasn't been said, whatever has been after it) */
+  private unheard = 0;
   /** you caught up with the floor before this comment (it, and what's after it, had no voice then, or hadn't been written): its
    *  writer comes in at once, and is waited for */
   private fresh = Infinity;
+  /** ...and those that have been said since. Voices come when they come, not in the order people wrote: whoever is gone on without
+   *  is heard when theirs does. (They were forgotten with the next one said: on a busy evening, four of the ten who had just
+   *  written were never heard, under "New comments are said as they land") */
+  private said = new Set<number>();
+  /** ...and the last of them the room has been at: it doesn't go back in time for somebody who's late */
+  private top = -1;
+  /** the first of those gone on without that has its voice now (`k`: nobody) */
+  private get late() { let i = this.unheard; while (i < this.k && (this.said.has(i) || !this.voiced(i))) i++; return i; }
   /** You're up to date: nothing after what's being said can be heard yet, or only what has found its voice since you caught up;
    *  and what does next is said next. */
   get live() {
     if (this.over) return true;
-    const next = this.at + 1;
-    if (!this.playing || next < this.fresh) return false;
+    if (!this.playing || this.at + 1 < this.fresh) return false;
     let n = 0;
-    for (let i = next; i < this.c!.comments.length; i++) if (this.voiced(i)) n++;
+    for (let i = this.fresh; i < this.c!.comments.length; i++) if (i !== this.at && this.voiced(i) && !this.said.has(i)) n++;
     return n <= BEHIND;
   }
   /** The newest comment that can be heard; the last one, if none of the last few can. */
@@ -169,8 +181,7 @@ export class FloorVoice {
   private more() {
     const c = this.c;
     if (!this.over || !c || !this.sync.play('live')) return;
-    let k = this.unheard;
-    while (k < this.k && !this.turnOf.get(c.comments[k].id)?.v) k++;
+    const k = this.late;
     if (k >= c.comments.length) return;
     this.over = false; this.playing = true;
     this.cursor = Math.max(this.cursor, this.audio.now() + 0.05);
@@ -192,14 +203,17 @@ export class FloorVoice {
   /** On to comment k, in the middle of whatever is being said: whoever was saying it leaves it there, as if that had been all. */
   hop(k: number) {
     if (!this.c) return;
-    const now = this.audio.now();
+    const now = this.audio.now(), was = this.due;
     if (this.paused) this.togglePause();
     // (and is free to be called to another table: whoever had the next thing to say too, somewhere else, was held to the end of
     // what they'd been cut off in, and their voice came from a table they weren't at)
     for (const s of this.sched) { try { s.src.stop(); } catch { /* done */ } const i = this.room.who(s.turn.by); this.room.cutOff(i, now); if (this.fronts.has(i)) this.fronts.set(i, now); }
     this.sched = []; this.spans = []; this.announced = -1; this.stirs.again(); this.callOff();
     this.over = false; this.playing = true;
-    this.from = this.unheard = k; this.cursor = now + 0.05;
+    // (on: that's enough of them, and only of them. Back: it's all said again from there)
+    if (k > was) this.said.add(was); else if (k < was) { this.top = -1; for (const i of this.said) if (i >= k) this.said.delete(i); }
+    this.unheard = this.unheard < this.fresh ? k : Math.min(this.unheard, k);
+    this.from = k; this.cursor = now + 0.05;
     this.goTo(k);
   }
 
@@ -223,7 +237,7 @@ export class FloorVoice {
     const now = this.audio.now(), at = (i: number) => c.comments[Math.min(c.comments.length - 1, i)].at;
     let span: { i: number; s0: number; s1: number; partial: boolean } | null = null;
     for (const x of this.spans) if (x.s0 <= now && (!span || x.s0 >= span.s0)) span = x;
-    const lead = this.announced >= 0 ? at(this.announced) : -Infinity;
+    const last = Math.max(this.announced, this.top), lead = last >= 0 ? at(last) : -Infinity;
     if (!span) return Math.max(at(this.from), lead);
     const to = this.after(span.i), soon = to < c.comments.length ? at(to) : c.end, next = this.only ? Math.min(soon, at(span.i) + DRIFT) : soon;
     const f = Math.min(span.partial ? 0.5 : 1, Math.max(0, (now - span.s0) / Math.max(0.5, span.s1 - span.s0)));
@@ -362,6 +376,7 @@ export class FloorVoice {
   private feed(now: number) {
     const c = this.c!;
     if (this.cursor - now > LEAD) return;
+    if (!this.done && this.unheard >= this.fresh && this.late < this.k) this.goTo(this.late);
     if (this.k >= c.comments.length) { if (!this.sched.length && this.playing) { this.playing = false; this.over = true; this.onEnd(); } return; }
     const said = c.comments[this.k], turn = this.turnOf.get(said.id), spot = this.spots[said.table];
     if (!turn || !spot) { this.next(); return; }
@@ -377,13 +392,13 @@ export class FloorVoice {
       return;
     }
     const r = this.load(turn);
-    if (!r) { if (this.waited(`load:${turn.id}`, now) > 12) this.pass(); return; }
+    if (!r) { if (this.waited(`load:${turn.id}`, now) > 12) this.drop(); return; }
     // (its moment comes first: the room moves to it, so whoever writes it is in the room to say it)
     this.announce(said.i);
     const here = this.room.callOver(turn.by, spot, now);
     if ((here === 'coming' || here === 'busy') && !this.done) {
       const w = this.waited(`call:${turn.id}`, now);
-      if (w > 20) { this.pass(); return; }
+      if (w > 20) { this.drop(); return; }
       if (w < (here === 'coming' ? 0.8 : 2)) return;    // (cue: they speak as they come, from the table)
     }
     if (r.side.clips.length <= this.done) {
@@ -431,19 +446,26 @@ export class FloorVoice {
     this.next();
   }
 
-  private announce(i: number) { if (this.announced !== i) { this.announced = i; this.onComment(i); } }
+  private announce(i: number) { if (this.announced !== i) { this.announced = i; if (i >= this.fresh) this.top = Math.max(this.top, i); this.onComment(i); } }
   private goTo(k: number) {
     this.k = k; this.done = 0; this.stage = '';
     if (!this.only && this.sync.play('live') && k >= this.newest) this.fresh = Math.min(this.fresh, this.newest + 1);
     this.prefetch();
   }
   /** this one has been said: on to the next */
-  private next() { this.goTo(this.after(this.k)); this.unheard = this.k; }
+  private next() {
+    const since = this.k >= this.fresh;
+    if (since) this.said.add(this.k);
+    this.goTo(this.after(this.k));
+    if (!since) this.unheard = this.k; else while (this.said.has(this.unheard)) this.unheard++;
+  }
   /** on to comment `to`, without the ones up to it: they had no voice */
   private pass(to = this.after(this.k)) {
     for (let k = this.k; k < to; k = this.after(k)) this.unsaid++;
     this.goTo(to);
   }
+  /** ...or this one, for good: it has a voice, and can't be heard */
+  private drop() { const k = this.k; this.pass(); this.said.add(k); }
 
   /** the next few comments' words, fetched and decoded (or asked for) while this one plays */
   private prefetch() { this.keepFrom(this.k, AHEAD); this.ask(); }
@@ -511,15 +533,15 @@ export class FloorVoice {
 
   /** Ask the server for the next few comments' voices, those that have none (or only their first words) yet, in the order
    *  they'll be said: once each, and again every 30 s while they're still wanted. The ones gone past since aren't: nobody
-   *  waits for them now, and they'd be voiced before the one that is waited for. */
+   *  waits for them now, and they'd be voiced before the one that is waited for. (Since you caught up, somebody does: they come
+   *  straight after it) */
   private ask() {
-    const c = this.c!, next: number[] = [], t = performance.now() / 1000;
-    for (let k = this.k, n = 0; k < c.comments.length && n < AHEAD; k = this.after(k), n++) {
-      const u = this.turnOf.get(c.comments[k].id);
-      if (u && (!u.v || /\.p\d+\.json$/.test(u.v[0]))) next.push(u.id);
-    }
+    const c = this.c!, on: number[] = [], late: number[] = [], t = performance.now() / 1000;
+    for (let k = this.k; k < c.comments.length && on.length < AHEAD; k = this.after(k)) on.push(k);
+    if (this.unheard >= this.fresh) for (let k = this.unheard; k < this.k; k++) if (!this.said.has(k)) late.push(k);
+    const want = [...on.slice(0, 1), ...late, ...on.slice(1)].flatMap((k) => { const u = this.turnOf.get(c.comments[k].id); return u && (!u.v || /\.p\d+\.json$/.test(u.v[0])) ? u.id : []; }), next = want.slice(0, ASKS);
     if (!next.some((id) => t - (this.asked.get(id) ?? -1e9) > 30)) return;
-    const at = (when: number) => { for (const id of next) this.asked.set(id, when); }, passed = [...this.asked.keys()].filter((id) => !next.includes(id)).slice(-6);
+    const at = (when: number) => { for (const id of next) this.asked.set(id, when); }, passed = [...this.asked.keys()].filter((id) => !want.includes(id)).slice(-6);
     this.asked.clear(); at(t);
     // (refused, the server starting or busy: again in 5 s)
     void this.sync.wantNext(this.floor!.story.id, next, passed).then((ok) => { if (!ok) at(t - 25); });

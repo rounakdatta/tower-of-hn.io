@@ -211,7 +211,7 @@ director.where = mixer.where = (name, out) => stage.headOf(name, out);
 floorVoice.onComment = (i) => {
   const c = floorMode.clock;
   if (only) { floorJumpAt = clock; onlyAt(i); }           // (hours may have gone by since the last thing they said: nobody took the lift)
-  if (c?.comments[i] && !scrubber.scrubbing && !scrubber.holding) floorShow(c.comments[i].at, true);
+  if (c?.comments[i] && !scrubber.scrubbing && !scrubber.holding) floorShow(floorVoice.time(), true);
 };
 // how a line goes down: a ripple through everyone round it (seen), and in a hall, heard: they laugh, or the talk stops
 director.onStir = floorVoice.onStir = (what, spot) => {
@@ -379,11 +379,11 @@ let liftTill = -1e9;
 const floorPlaying = () => (mode === 'table' ? director.playing && !director.paused : floorVoice.playing && !floorVoice.paused);
 /** where the room was when a drag began (its moment, and the comment being said), and how it was being watched: a drag
  *  that ends without a seek goes back there */
-let floorBefore: { t: number; k: number; playing: boolean; over: boolean; unheard: number; paused: boolean; walking: boolean; pos: THREE.Vector3; yaw: number } | null = null;
+let floorBefore: { t: number; k: number; playing: boolean; over: boolean; heard: FloorVoice['heard']; paused: boolean; walking: boolean; pos: THREE.Vector3; yaw: number } | null = null;
 let floorNoted = !!localStorage.getItem('tohn-floor-note');
 function floorScrubbing(on: boolean) {
   if (on) {
-    floorBefore = { t: floorMode.t, k: floorVoice.at, playing: floorVoice.playing, over: liveOn() && floorVoice.over, unheard: floorVoice.unheard, paused: floorVoice.paused, walking: walk.enabled, pos: walk.pos.clone(), yaw: walk.yaw };
+    floorBefore = { t: floorMode.t, k: floorVoice.at, playing: floorVoice.playing, over: liveOn() && floorVoice.over, heard: floorVoice.heard, paused: floorVoice.paused, walking: walk.enabled, pos: walk.pos.clone(), yaw: walk.yaw };
     if (mode === 'table') { director.hold(true); director.establish(clock); }
     else { floorVoice.stop(); overview(); }
     // (the line keeps a rule HN doesn't: when people leave. Said where it shows, the first time someone scrubs)
@@ -402,7 +402,8 @@ function floorScrubbing(on: boolean) {
     // (from the comment, not the moment: hearing one person, the clock may be minutes past what they were saying)
     // (and if it had all been said, you're up to date still: what lands next is said)
     if ((!b.playing && !b.over) || !builtFloor || !floorMode.clock) return;
-    if (b.playing) floorVoice.start(builtFloor, floorMode.clock, spots, b.k); else floorVoice.rest(builtFloor, floorMode.clock, spots, b.unheard);
+    if (b.playing) floorVoice.start(builtFloor, floorMode.clock, spots, b.k); else floorVoice.rest(builtFloor, floorMode.clock, spots);
+    floorVoice.heard = b.heard;
     if (b.paused) floorVoice.togglePause();
     if (!b.walking) startFollow();
   }, 0);
@@ -812,12 +813,16 @@ function floorGrow() {
 function hearNew(ids: number[]) {
   const c = floorMode.clock, st = c && strandOf(c, ids), was = only, them = floorVoice.only, sp = mode === 'table' ? director.spot : null;
   if (!st) return;
-  const at = sp ? c.byId.get(sp.table.turns[director.position()!.k].id)! : floorVoice.due;
+  const at = sp ? c.byId.get(sp.table.turns[director.position()!.k].id)! : floorVoice.due, heard = floorVoice.heard;
   hear({ key: 'new', name: 'Just in', done: DONE.new, ...(sp || (at < c.comments.length && !ids.includes(c.comments[at].id)) ? { from: at, then: (asked) => {
     const now = floorMode.clock, led = follow;           // (off on a walk by now: the camera is theirs, and nobody sits them back down)
     if (sp && now && (led || asked)) { floorJumpAt = clock; floorShow(now.comments[at].at, true); sit(sp); }
     else if (was) hear(was, was.by && now ? saidBy(now, was.by) : them, at, led);   // (they may have said more meanwhile)
-    else floorSeek(at, led);
+    else {
+      floorSeek(at, led);
+      // (paused as somebody was speaking, but up to date: what's new isn't said again after them)
+      if (heard.fresh < Infinity) floorVoice.heard = { ...heard, said: [...heard.said, ...Array.from(st.said).filter((i) => floorVoice.voiced(i))] };
+    }
   } } : {}) }, st);
 }
 /** Is crowd person i in the middle of a comment, or on their feet only just done with it? They stay, though hours may go by
