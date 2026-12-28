@@ -76,8 +76,9 @@ export class Find {
     this.from = document.activeElement;
     this.field.value = ''; this.q = ''; this.choose();
     this.el.classList.add('show'); document.body.classList.add('finding'); this.button.setAttribute('aria-expanded', 'true');
-    // (a finger isn't given a keyboard over half the screen before it has asked for one: what there is to hear comes first)
-    if (matchMedia('(hover: none)').matches) this.list.querySelector<HTMLElement>('.row')?.focus({ preventScroll: true }); else this.field.focus();
+    // (a finger isn't given a keyboard over half the screen before it has asked for one: what there is to hear comes first. Nor
+    // is the first row ringed for it, as if that had been picked)
+    (matchMedia('(hover: none)').matches ? this.el : this.field).focus({ preventScroll: true });
   }
   /** `back`: the keyboard goes on from where it was */
   close(back = true) {

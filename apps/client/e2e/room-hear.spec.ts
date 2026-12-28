@@ -281,6 +281,7 @@ test('the sheet says what there is to hear and how long it takes; the top commen
   await enter(page, 'onepassword', '&narrate&t=1h'); await named(page);
   const open = page.getByRole('button', { name: /^Find a comment, or choose what to hear/ }), sheet = page.getByRole('dialog', { name: /^Find a comment/ }), row = (name: RegExp) => sheet.getByRole('button', { name }), bar = page.locator('#ftitle');
   await press(open); await expect(sheet).toBeVisible(); await expect(open).toHaveAttribute('aria-expanded', 'true');
+  if (phone()) await expect(sheet, 'no keyboard over half the screen, and no row ringed').toBeFocused(); else await expect(sheet.getByRole('searchbox')).toBeFocused();
   await expect(row(/^Everyone/)).toHaveAttribute('aria-pressed', 'true'); await expect(row(/^Everyone/)).toContainText('544 comments'); await expect(row(/^Everyone/)).toContainText(/\d h \d+ min/);
   await expect(row(/^Top comments/)).toContainText(/\d+ min/); await expect(row(/^Heated moments/)).toContainText(/\d+ min/);
   const r = await new AxeBuilder({ page }).include('#find').include('#controls').include('#floorbar').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
