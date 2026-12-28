@@ -34,6 +34,8 @@ const LINGER = 7;
 const BACK = 3;
 /** you're still up to date with this many comments to hear, if they have all landed since you caught up */
 const BEHIND = 4;
+/** the newest comment that can be heard is one of this many: a lively floor's last few have no voice yet */
+const NEWEST = 12;
 
 /** a comment's words, decoded (`path`: the voicing they're from) */
 interface Ready { side: Sidecar; bufs: AudioBuffer[]; path: string }
@@ -87,9 +89,9 @@ export class FloorVoice {
     this.turnOf.clear();
     for (const sp of spots) for (const u of sp.table.turns) this.turnOf.set(u.id, u);
     for (const t of floor.tables) for (const u of t.turns) if (!this.turnOf.has(u.id)) this.turnOf.set(u.id, u);
-    this.k = this.from = this.after(Math.max(0, Math.min(c.comments.length, from)) - 1);
-    this.done = 0; this.stage = ''; this.spans = []; this.announced = -1; this.unsaid = 0; this.unheard = this.k; this.fresh = Infinity; this.stirs.again();
-    this.prefetch();
+    this.spans = []; this.announced = -1; this.unsaid = 0; this.fresh = Infinity; this.stirs.again();
+    this.from = this.unheard = this.after(Math.max(0, Math.min(c.comments.length, from)) - 1);
+    this.goTo(this.from);
   }
   /** ...and narrate it. */
   start(floor: Floor, c: FloorClock, spots: TableSpot[], from: number, stay: number[] = []) {
@@ -130,7 +132,6 @@ export class FloorVoice {
    *  already): they're heard when their time comes, or now, if there was nothing left to say. */
   grow(floor: Floor, c: FloorClock) {
     if (!this.c) return;
-    if (!this.only && this.k >= this.c.comments.length) this.fresh = Math.min(this.fresh, this.c.comments.length);
     this.floor = floor; this.c = c;
     for (const sp of this.spots) for (const u of sp.table.turns) if (!this.turnOf.has(u.id)) this.turnOf.set(u.id, u);
     this.more();
@@ -140,11 +141,25 @@ export class FloorVoice {
   private over = false;
   /** the first of the comments passed over since the last one said: they had no voice yet */
   private unheard = 0;
-  /** the first comment that landed with nothing left to say before it: its writer comes in at once, and is waited for */
+  /** you caught up with the floor before this comment (it, and what's after it, had no voice then, or hadn't been written): its
+   *  writer comes in at once, and is waited for */
   private fresh = Infinity;
-  /** You're up to date: there's nothing after what's being said (or only what has landed meanwhile), and what lands next is said
-   *  next. */
-  get live() { return this.over || (this.playing && this.c!.comments.length - this.k <= (this.k >= this.fresh ? BEHIND : 0)); }
+  /** You're up to date: nothing after what's being said can be heard yet, or only what has found its voice since you caught up;
+   *  and what does next is said next. */
+  get live() {
+    if (this.over) return true;
+    const next = this.at + 1;
+    if (!this.playing || next < this.fresh) return false;
+    let n = 0;
+    for (let i = next; i < this.c!.comments.length; i++) if (this.voiced(i)) n++;
+    return n <= BEHIND;
+  }
+  /** The newest comment that can be heard; the last one, if none of the last few can. */
+  get newest() {
+    const n = this.c?.comments.length ?? 0;
+    for (let k = n - 1; k >= 0 && k >= n - NEWEST; k--) if (this.voiced(k)) return k;
+    return n - 1;
+  }
   /** At the end of the floor, and there's something to say after all: a comment has landed, or the voice of one that had none. */
   private more() {
     const c = this.c;
@@ -184,7 +199,7 @@ export class FloorVoice {
     if (this.paused) this.togglePause();
     for (const s of this.sched) { try { s.src.stop(); } catch { /* done */ } if (this.fronts.has(s.who)) this.fronts.set(s.who, now); }
     this.sched = []; this.spans = []; this.announced = -1; this.stirs.again();
-    this.over = false; this.playing = true; this.fresh = Infinity;
+    this.over = false; this.playing = true;
     this.from = this.unheard = k; this.cursor = now + 0.05;
     this.goTo(k);
   }
@@ -265,7 +280,7 @@ export class FloorVoice {
   /** Whose words are being waited for, long enough to wonder (null: nobody's): somebody you asked to hear, or who has just
    *  come in with a new comment, that has no voice yet; or whoever is in the middle of one the rest of which is on its way. */
   get awaited(): string | null {
-    if (!this.playing || this.paused || !(this.done || ((this.only || this.k >= this.fresh) && /^(voice|load)/.test(this.stage))) || this.audio.now() - Math.max(this.waitFrom, this.cursor) < 0.7) return null;
+    if (!this.playing || this.paused || !(this.done || (this.announced === this.k && /^(voice|load)/.test(this.stage))) || this.audio.now() - Math.max(this.waitFrom, this.cursor) < 0.7) return null;
     return this.c!.comments[this.k]?.by ?? null;
   }
 
@@ -347,7 +362,8 @@ export class FloorVoice {
     if (!turn || !spot) { this.next(); return; }
     if (!turn.v) {
       this.ask();
-      if (this.only || this.k >= this.fresh) this.announce(said.i);               // (the room and the camera go to them, and wait there)
+      // (the room and the camera go to them, and wait there; not to one after another, once voices have stopped coming)
+      if (this.only || (this.k >= this.fresh && this.sync.coming)) this.announce(said.i);
       // (one person's words, and the last there are to hear, are waited for one by one: there's nobody to go on to)
       const n = c.comments.length, quiet = now - this.cursor;
       const to = this.only ? n : goOn(this.k, n, quiet, this.sync.coming, (i) => this.after(i), (i) => !!this.turnOf.get(c.comments[i].id)?.v);
@@ -410,7 +426,11 @@ export class FloorVoice {
   }
 
   private announce(i: number) { if (this.announced !== i) { this.announced = i; this.onComment(i); } }
-  private goTo(k: number) { this.k = k; this.done = 0; this.stage = ''; this.prefetch(); }
+  private goTo(k: number) {
+    this.k = k; this.done = 0; this.stage = '';
+    if (!this.only && k >= this.newest) this.fresh = Math.min(this.fresh, this.newest + 1);
+    this.prefetch();
+  }
   /** this one has been said: on to the next */
   private next() { this.goTo(this.after(this.k)); this.unheard = this.k; }
   /** on to comment `to`, without the ones up to it: they had no voice */

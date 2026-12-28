@@ -89,6 +89,7 @@ const MARK = 3;                        // a comment pointed out: a mark across t
 const ROW = 2;                         // ...and one where it got heated
 const GONE = 9;                        // the tallest bar of people going, hanging under the line (the floor's)
 const CARD = 320, GAP = 8;             // the card's widest, and the least it leaves between itself and the screen's edge
+const LOW = 500, LONG = 520;           // on a screen no taller than this it's one line, this long at most (scrubber.css)
 const SLOP = 6;                        // a finger goes this far sideways before it is a drag
 const SETTLE = 350;                    // keys: play from there this long after the last one
 const LINGER = 2500;                   // a finger has gone: it stays up this long
@@ -159,7 +160,7 @@ export class Scrubber {
 
   get scrubbing() { return this.drag; }
   /** how far up from the line its card reaches while it's there (px; scrubber.css) */
-  get raised() { return this.open && !this.el.dataset.card ? RISE + 72 : 0; }
+  get raised() { return this.open && !this.el.dataset.card ? RISE + (innerHeight > LOW ? 72 : 47) : 0; }
   /** the line has the room: a drag, or the keys still settling (the host's own clock waits meanwhile) */
   get holding() { return this.drag || this.tKey !== 0; }
 
@@ -241,7 +242,7 @@ export class Scrubber {
     const b = this.track.getBoundingClientRect(), vw = this.el.clientWidth || innerWidth;
     // (the card keeps the track's own margin from the edge, less a little: a notch's inset is the track's too)
     const m0 = Math.max(GAP, b.left - 6), m1 = Math.max(GAP, vw - b.right - 6);
-    this.box = { left: b.left, width: Math.max(1, b.width), vw, m0, m1, card: Math.min(CARD, vw - m0 - m1) };
+    this.box = { left: b.left, width: Math.max(1, b.width), vw, m0, m1, card: Math.min(innerHeight > LOW ? CARD : LONG, vw - m0 - m1) };
     this.card.style.width = `${this.box.card}px`;
   }
 

@@ -737,12 +737,9 @@ const DONE: Record<string, string> = { top: 'Those were the top comments', heate
 const hearSome = (w: Choice) => { if (floorMode.clock) hear({ key: w.key, name: w.name, done: DONE[w.key] ?? `Those were the ones with ${esc(w.name)}` }, strandOf(floorMode.clock, w.ids)); };
 /** Straight to the newest comment that can be heard; whatever lands after it is said as it does. */
 function hearLatest() {
-  const c = floorMode.clock, n = c?.comments.length ?? 0;
-  if (!building || !n) return;
+  if (!building || !floorMode.clock?.comments.length) return;
   if (floorVoice.live && !only && mode === 'floor') { ui.toast('You’re up to date. New comments are said as they land'); return; }
-  let k = n - 1;
-  while (k > 0 && n - k < 12 && !floorVoice.voiced(k)) k--;
-  hearFrom(floorVoice.voiced(k) ? k : n - 1);
+  hearFrom(Math.max(0, floorVoice.newest));
 }
 function hearEveryone() {
   if (!only) return;
@@ -2620,7 +2617,7 @@ if (recording) {
     floorHeld: () => floorVoice.held,
     /** on to the next comment, or back; whether the narration has caught up with what's been written; what there is to hear, and
      *  the offer of the best of it; and how red the light over the table being heard is (0..1) */
-    skip, caughtUp: () => floorVoice.live, choices, offerTop, row: rowNow,
+    skip, caughtUp: () => floorVoice.live, newest: () => floorVoice.newest, choices, offerTop, row: rowNow,
     /** (FLOOR_TIMELINE) the camera on foot: where it is (x, z), which way it looks, whether it's on its way somewhere, whether it's following */
     floorView: () => ({ cam: [camera.position.x, camera.position.z], dir: camera.getWorldDirection(new THREE.Vector3()).toArray(), busy: rig.busy(clock), following: follow, misses: followMisses, cuts: rig.cuts }),
     /** where the camera would stand for `name` speaking at table k before they're in the room (x, z) */

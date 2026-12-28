@@ -102,7 +102,7 @@ test('the corner\'s icons go when the corner does: a name made transparent must 
   // on a phone's floors, where the title bar has its place
   assert.match(INDEX, /body\.door :is\(#brand, #lean\) \{ opacity:0; visibility:hidden/);
   assert.match(INDEX, /body\[data-mode="table"\] #brand \{ opacity:0; visibility:hidden \}/);
-  assert.match(INDEX, /@media \(max-width: 700px\), \(hover: none\) \{[^@]*body:not\(\[data-mode="tower"\]\) :is\(#brand, #scrim\) \{ opacity:0; visibility:hidden \}/);
+  assert.match(INDEX, /@media \(max-width: 699px\), \(hover: none\) \{[^@]*body:not\(\[data-mode="tower"\]\) :is\(#brand, #scrim\) \{ opacity:0; visibility:hidden \}/);
   assert.ok(!/\.gifts?\b[^{}]*\{[^}]*visibility:visible/.test(css), 'and the icons don\'t show themselves again');
   // a finger finds them: each target at least 24 px (WCAG 2.2, 2.5.8), a little air between the two
   const icon = Number(/\.gift svg\{width:(\d+)px/.exec(css)![1]), pad = Number(/\.gifts \.gift\{[^}]*padding:(\d+)px/.exec(css)![1]);

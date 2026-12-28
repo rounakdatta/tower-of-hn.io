@@ -87,6 +87,9 @@ body:is(.reply-open, .card-open) .tl * { pointer-events:none }
 .tl-says { display:flex; gap:.55em; margin-top:3px; font-size:13.5px; line-height:1.4; white-space:nowrap }
 .tl-by { flex:none; max-width:55%; overflow:hidden; text-overflow:ellipsis; font-weight:700 }
 .tl-words { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; color:#d9cfc4; opacity:0; transition:opacity .25s } .tl-words.in { opacity:1 }
+/* a phone on its side has no height to spare: the moment and who's speaking then are one line (two of them, over the pills, had
+   the caption up across the speaker's face) */
+@media (max-height: 500px) { .tl-card { display:flex; flex-wrap:wrap; align-items:baseline; column-gap:14px; padding:6px 12px 7px } .tl-says { flex:1; min-width:0; margin:0 } .tl-note { flex-basis:100% } }
 
 /* what takes the finger or the pointer: a band round the line (taller once it is up, so moving up to look at a tall bar doesn't let go of it);
    on a phone it reaches down over the whole letterbox, so a short pull up from the bar finds it. The pills (#controls) sit above it,

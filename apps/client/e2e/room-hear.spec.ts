@@ -21,12 +21,15 @@ const next = (page: Page, was: number, secs = 12) => until(page, 'the next comme
 }, was, secs, 1 / 30);
 
 /** The floor as the server has it, and what lands on it while the test is there: `land` puts comments on it as towerd would (a
- *  new revision of the floor, its threads in whatever order Hacker News has them now). */
-async function landing(page: Page, fx: string) {
+ *  new revision of the floor, its threads in whatever order Hacker News has them now). Its `mute` newest comments have no voice
+ *  until `voices` lands them. */
+async function landing(page: Page, fx: string, mute = 0) {
   const BASE = `/fx/${fx}/live/`, get = async (p: string) => (await page.request.get(BASE + p)).json();
   const head = await get('head.json'), sid: number = head.tower[0], first = await get(`f/${sid}/${head.floors[sid]}.json`);
   const all = (first.tables as Table[]).flatMap((t) => t.turns), like = all.find((u) => u.v && u.v[1] > 6 && u.v[1] < 14)!, side = await get(like.v![0]);
-  let rev: number = head.floors[sid], tables = first.tables as Table[], last = Math.max(...all.map((u) => u.at)), n = 0;
+  const late = all.slice().sort((a, b) => a.at - b.at || a.id - b.id).slice(all.length - mute).filter((u) => u.v);
+  let rev: number = head.floors[sid], last = Math.max(...all.map((u) => u.at)), n = 0;
+  let tables = (first.tables as Table[]).map((t) => ({ ...t, turns: t.turns.map((u): Turn => (late.includes(u) ? { ...u, v: undefined } : u)) }));
   const said = new Map<number, string>();
   await page.route((u) => u.pathname.startsWith(BASE) && (/head\.json$|\/f\/|\/e\//.test(u.pathname) || /\/c\/77\d+\./.test(u.pathname)), async (r) => {
     const at = new URL(r.request().url()).pathname, id = +(/\/c\/(\d+)\./.exec(at)?.[1] ?? 0), by = said.get(id);
@@ -51,6 +54,14 @@ async function landing(page: Page, fx: string) {
       const want = (await comments(page)).length + news.length;
       await expect.poll(async () => { await step(page, 1); return (await comments(page)).length; }, { message: 'they join the floor', timeout: 20_000 }).toBe(want);
       return ids;
+    },
+    /** the newest ones' voices: whose, in the order they were written */
+    async voices() {
+      tables = tables.map((t) => ({ ...t, turns: t.turns.map((u) => late.find((x) => x.id === u.id) ?? u) }));
+      rev++;
+      const to = (await comments(page)).findIndex((c) => c.id === late[late.length - 1].id);
+      await expect.poll(async () => { await step(page, 1); return call(page, 'newest'); }, { message: 'their voices land', timeout: 20_000 }).toBe(to);
+      return late.map((u) => u.id);
     },
   };
 }
@@ -123,6 +134,22 @@ test('up to date: it says so; whatever lands is said there and then, by whoever 
   await same(page, 'the room after they came', false);
   await until(page, 'up to date again', (t) => t.caughtUp()); await step(page, 1); await expect(live).toHaveAttribute('aria-pressed', 'true');
   expect(Number(await page.getByRole('slider', { name: /^Floor timeline/ }).getAttribute('aria-valuemax')), 'the line runs on to them').toBeGreaterThan(total);
+});
+
+test('the newest comments have no voice yet: Live is the newest that can be heard, and says so at once; then each of them is gone to, and heard as its voice lands; with more than a handful of those to hear, you\'re behind', async ({ page }) => {
+  const hn = await landing(page, 'n50', 4);
+  await enter(page, 'n50', ',live&narrate&t=2h');
+  const live = page.getByRole('button', { name: 'Live' }), says = async (on: boolean, when: string) => { await step(page, 1); await expect(live, when).toHaveAttribute('aria-pressed', String(on)); };
+  const all = await comments(page), k = await call<number>(page, 'newest'); expect(all.length - 1 - k, 'comments with no voice yet').toBeGreaterThanOrEqual(3);
+  await says(false, 'hours behind'); await press(live); await says(true, 'at once');
+  expect((await next(page, 0)).id, 'the newest that can be heard').toBe(all[k].id);
+  // that said, the room is at the next one: they're here, and about to speak
+  await until(page, 'whoever is next', (t, k) => t.floor().said === k && !t.floorSpeaking(), k + 1, 40, 1 / 30);
+  await until(page, 'about to say something', () => document.getElementById('waiting')!.classList.contains('show'), 0, 6, 1 / 30); await says(true, 'waiting for them');
+  let last = 0;
+  for (const id of await hn.voices()) { await until(page, 'them, heard', (t, id) => t.floorSpeaking()?.id === id, last = id, 40, 1 / 30); await says(true, 'as their voices land'); }
+  const ids = await hn.land(Array.from({ length: 6 }, (_, n) => ({ by: `burst${n}` })));
+  await says(false, 'six behind'); await press(live); await says(true, 'caught up again'); expect((await next(page, last)).id).toBe(ids[5]);
 });
 
 test('with hours still to hear, what lands is a note to press: that, now, and then on from where you were', async ({ page }) => {
@@ -242,6 +269,30 @@ test('somebody you\'ve heard on another floor: it says so the first time they sp
   const here = await next(page, 0); expect(here.by).toBe(s.by); await expect(who).toContainText(s.by); await expect(again).toHaveText('heard on floor 1');
   // (once is enough)
   await step(page, 30 * 11); await call(page, 'skip', -1); await step(page, 60); await expect(who).toContainText(s.by); await expect(again).toHaveCount(0);
+});
+
+test('with somebody\'s card open, what\'s being said is never under it', async ({ page }) => {
+  test.skip(phone(), 'a phone has the card instead of the words');
+  await page.route(/\/profile\//, (r) => r.fulfill({ json: { karma: 12, created: 1400000000, brief: 'Writes about passwords, families and the people who forget both, at some length and with a good many examples.', interests: ['security', 'families', 'backups', 'support'] } }));
+  await enter(page, 'onepassword', '&narrate&t=1h'); await named(page);
+  const card = page.getByRole('dialog', { name: 'Commenter' });
+  await call(page, 'profile', (await next(page, 0)).by); await expect(card).toContainText('Writes about passwords');
+  for (const [width, height] of [[1280, 720], [960, 640]]) {
+    await page.setViewportSize({ width, height }); await step(page, 4); await page.waitForTimeout(400);
+    const got = await page.evaluate(async () => {
+      const t = (window as unknown as { __tohn: T }).__tohn, subs = document.getElementById('subs')!, over = document.getElementById('profile')!, out = { seen: 0, under: [] as string[] };
+      for (let n = 0; n < 30 * 20; n++) {
+        t.frame(1 / 30, false);
+        if (n % 15 !== 14) continue;
+        await new Promise((r) => setTimeout(r, 260));        // (they go to their place in the page's own time)
+        if (!subs.classList.contains('show')) continue;
+        const words = document.createRange(), b = over.getBoundingClientRect(); words.selectNodeContents(subs); out.seen++;
+        for (const q of words.getClientRects()) if (q.width > 1 && q.right > b.left && q.left < b.right && q.bottom > b.top && q.top < b.bottom) { out.under.push(`${n}: ${subs.className} ${subs.textContent!.slice(0, 40)}`); break; }
+      }
+      return out;
+    });
+    expect(got.seen, 'words to look at').toBeGreaterThan(15); expect(got.under, `${width} × ${height}`).toEqual([]);
+  }
 });
 
 test('a row: the light over the table goes red as it\'s said and cools after; and the line has it marked, in the place it was said', async ({ page }) => {
