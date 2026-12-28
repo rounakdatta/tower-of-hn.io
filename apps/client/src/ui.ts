@@ -234,11 +234,11 @@ export class UI {
 
   private header: { rank: number; title: string; id: number; url?: string } | null = null;
   /** Hearing only some of the floor: the bar says what (`one`: whom), and how far through, and its button is the way back to
-   *  everyone (null) */
-  hearing(p: { name: string; one: boolean; at: number; of: number } | null) {
+   *  everyone, or (`back`) to where you were before. Null: everyone. */
+  hearing(p: { name: string; one: boolean; at: number; of: number; back: boolean } | null) {
     const back = $('back');
-    back.textContent = p ? 'Everyone' : 'Back';
-    if (p) back.setAttribute('aria-label', 'Hear everyone again'); else back.removeAttribute('aria-label');
+    back.textContent = !p ? 'Back' : p.back ? 'Resume' : 'Everyone';
+    if (p) back.setAttribute('aria-label', p.back ? 'Resume where you were' : 'Hear everyone again'); else back.removeAttribute('aria-label');
     if (p) $('ftitle').firstElementChild!.innerHTML = `<span class="what">${p.one ? `<span class="only">Only</span> ${esc(p.name)}` : `<span class="only">${esc(p.name)}</span>`}</span> <span class="nth">${p.at} of ${p.of}</span>`;
     else if (this.header) this.floorHeader(this.header);
   }

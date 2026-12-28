@@ -5,7 +5,7 @@ import type { LiveSync, Floor, Sidecar, Clip, Turn } from './sync.ts';
 import { emoGain, type AudioEngine } from './audio.ts';
 import type { Crowd } from './people.ts';
 import { FACE, Stirs, tone, RISE_LEAD, Performer, type Plan, type Stir } from './performer.ts';
-import { BEAT, BREATH, HUSH, LOOK, MORE, floorLeft, goOn, lineEnd, pause, rises, talking } from './pace.ts';
+import { BEAT, BREATH, HUSH, LOOK, MORE, floorLeft, goOn, lineEnd, pause, rises, skipTo, talking } from './pace.ts';
 import { sayer } from './caption.ts';
 export { FACE };
 import type { TableSpot } from './interior.ts';
@@ -145,7 +145,7 @@ export class Director {
     this.perf?.reset();
     this.perf = new Performer(this.crowd, spot, (n) => this.ix(n), (c, k) => this.pushChair(c, k), (n, v) => this.where(n, v));
     // (a look at a listener that was due at the last table came up here, on top of the view of this one)
-    this.heroAt = 0; this.reactionAt = 0; this.staged.clear(); this.stirs.again();
+    this.heroAt = 0; this.reactionAt = 0; this.staged.clear(); this.stirs.again(); this.turnStart.clear();
     // let the establishing shot breathe (quick: the first voice comes in under the shot, so sitting down is answered at once)
     this.cursor = this.audio.now() + (this.sync.play('quick') ? 0.6 : 1.6);
     for (const s of spot.seats) { const i = this.ix(s.name); if (i >= 0) this.crowd.active.add(i); }
@@ -954,6 +954,14 @@ export class Director {
     if (!cur) return { k: Math.min(this.turnIdx, turns.length - 1), into: 0 };
     const k = turns.findIndex((u) => u.id === cur.turn.id), t0 = this.turnStart.get(cur.turn.id) ?? cur.start;
     return { k: k < 0 ? Math.min(this.turnIdx, turns.length - 1) : k, into: Math.max(0, at - t0) };
+  }
+
+  /** Where a skip goes, on (1) or back (-1), along this table's comments (pace.ts). -1, or as many as there are: there's nothing
+   *  that way. */
+  skipTo(by: 1 | -1): number {
+    const turns = this.spot?.table.turns ?? [], now = this.audio.now(), line = talking(this.sched, now) ?? this.sched.find((s) => s.start > now), k = line ? turns.findIndex((u) => u.id === line.turn.id) : -1;
+    const at = k < 0 ? this.turnIdx : k, t0 = this.turnStart.get(turns[at]?.id ?? -1) ?? Infinity;
+    return skipTo(by, at, turns.length, now >= t0 ? now - t0 : null, !!line, (i) => Math.min(turns.length, i + 1), (i) => i - 1, (i) => !!turns[i].v);
   }
 
   /** The establishing shot again (scrubbing: the room filling and emptying is the thing to watch). */

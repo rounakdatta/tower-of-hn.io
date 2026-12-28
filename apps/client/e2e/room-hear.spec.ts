@@ -3,7 +3,7 @@
 // people asked for the week it was launched. The scene's clock stepped by hand; the mouse, the finger and the keys are real.
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
-import { bend, brief, call, enter, floor, named, same, step, until } from './room/drive.ts';
+import { bend, brief, call, drag, enter, floor, named, PLAY, same, step, until } from './room/drive.ts';
 
 type T = Record<string, (...a: any[]) => any>;
 interface Said { i: number; id: number; at: number; table: number; by: string }
@@ -20,6 +20,13 @@ const next = (page: Page, was: number, secs = 12) => until(page, 'the next comme
   delete w.__from; return { id: s.id as number, by: s.by as string, took: t.clock() - from };
 }, was, secs, 1 / 30);
 
+/** until comment `id` is being said, and by whoever wrote it: them, there, not a voice from an empty place at the table */
+const heard = (page: Page, id: number, secs = 12) => until(page, 'them, saying it themselves', (t, id) => { const s = t.saying(); return s?.id === id && s.mouth === s.by; }, id, secs, 1 / 30);
+/** everything a key could have changed */
+const state = async (page: Page) => { const f = await floor(page); return { mode: f.mode, playing: f.playing, said: f.said, following: (await call<{ following: boolean }>(page, 'floorView')).following, hearing: await call(page, 'hearing'), pause: await page.locator('#pause').textContent() }; };
+/** which table you're at (where it is) */
+const table = async (page: Page) => JSON.stringify((await call<{ table: { pos: number[] } }>(page, 'scene')).table.pos);
+
 /** The floor as the server has it, and what lands on it while the test is there: `land` puts comments on it as towerd would (a
  *  new revision of the floor, its threads in whatever order Hacker News has them now). Its `mute` newest comments have no voice
  *  until `voices` lands them. */
@@ -28,7 +35,7 @@ async function landing(page: Page, fx: string, mute = 0) {
   const head = await get('head.json'), sid: number = head.tower[0], first = await get(`f/${sid}/${head.floors[sid]}.json`);
   const all = (first.tables as Table[]).flatMap((t) => t.turns), like = all.find((u) => u.v && u.v[1] > 6 && u.v[1] < 14)!, side = await get(like.v![0]);
   const late = all.slice().sort((a, b) => a.at - b.at || a.id - b.id).slice(all.length - mute).filter((u) => u.v);
-  let rev: number = head.floors[sid], last = Math.max(...all.map((u) => u.at)), n = 0;
+  let rev: number = head.floors[sid], last = Math.max(...all.map((u) => u.at)), n = 0, given = rev;
   let tables = (first.tables as Table[]).map((t) => ({ ...t, turns: t.turns.map((u): Turn => (late.includes(u) ? { ...u, v: undefined } : u)) }));
   const said = new Map<number, string>();
   await page.route((u) => u.pathname.startsWith(BASE) && (/head\.json$|\/f\/|\/e\//.test(u.pathname) || /\/c\/77\d+\./.test(u.pathname)), async (r) => {
@@ -36,11 +43,12 @@ async function landing(page: Page, fx: string, mute = 0) {
     if (by) return r.fulfill({ json: { ...side, id, by, clips: side.clips.map((c: object) => ({ ...c, who: by })) } });
     if (at.includes('/e/')) return r.fulfill({ status: 404, body: '' });
     if (at.endsWith('head.json')) return r.fulfill({ json: { ...head, epoch: rev, floors: { ...head.floors, [sid]: rev } } });
-    return r.fulfill({ json: { ...first, rev, epoch: rev, tables } });
+    given = rev; return r.fulfill({ json: { ...first, rev, epoch: rev, tables } });
   });
   return {
-    /** `to`: what it answers (none: it starts a conversation of its own) */
-    async land(news: { by: string; to?: number }[]) {
+    all,
+    /** on the server, and that's all. `to`: what it answers (none: it starts a conversation of its own) */
+    put(news: { by: string; to?: number }[]) {
       const ids: number[] = [];
       tables = tables.map((t) => ({ ...t, turns: t.turns.slice() }));
       for (const { by, to } of news) {
@@ -50,14 +58,19 @@ async function landing(page: Page, fx: string, mute = 0) {
         else tables.unshift({ root: id, seated: [by], standing: [], gist: `What ${by} said first`, turns: [u] });   // (HN has it at the top)
         said.set(id, by); ids.push(id);
       }
-      rev++;
-      const want = (await comments(page)).length + news.length;
+      rev++; return ids;
+    },
+    /** ...and on the floor you're on */
+    async land(news: { by: string; to?: number }[]) {
+      const want = (await comments(page)).length + news.length, ids = this.put(news);
       await expect.poll(async () => { await step(page, 1); return (await comments(page)).length; }, { message: 'they join the floor', timeout: 20_000 }).toBe(want);
       return ids;
     },
-    /** the newest ones' voices: whose, in the order they were written */
-    async voices() {
-      tables = tables.map((t) => ({ ...t, turns: t.turns.map((u) => late.find((x) => x.id === u.id) ?? u) }));
+    /** until the page has been given the floor as it is now */
+    async known() { await expect.poll(async () => { await step(page, 1); return given; }, { timeout: 20_000 }).toBe(rev); await step(page, 5); },
+    /** the newest ones' voices (`how`: as they're said): whose, in the order they were written */
+    async voices(how = (u: Turn) => u) {
+      tables = tables.map((t) => ({ ...t, turns: t.turns.map((u) => { const x = late.find((x) => x.id === u.id); return x ? how(x) : u; }) }));
       rev++;
       const to = (await comments(page)).findIndex((c) => c.id === late[late.length - 1].id);
       await expect.poll(async () => { await step(page, 1); return call(page, 'newest'); }, { message: 'their voices land', timeout: 20_000 }).toBe(to);
@@ -78,7 +91,7 @@ test('on to the next comment and back, on foot: the button, J and K, whoever is 
   expect(ix(second.id), 'the one written next that has a voice').toBeGreaterThan(ix(first.id)); expect(ix(second.id) - ix(first.id)).toBeLessThanOrEqual(3);
   expect(second.took, 'seconds of nobody speaking').toBeLessThan(2.6);
   expect((await floor(page)).said, 'the room is at its moment').toBe(ix(second.id));
-  await expect(page.locator('#subs .who')).toContainText(second.by);
+  await expect(page.locator('#subs .who')).toContainText(second.by); await heard(page, second.id, 4);
   if (phone()) return;
   // straight back again: the one before. Later on: this one, from the top
   await step(page, 20); await page.keyboard.press('k'); expect((await next(page, second.id)).id, 'back, as it starts').toBe(first.id);
@@ -87,7 +100,7 @@ test('on to the next comment and back, on foot: the button, J and K, whoever is 
   const again = await call<{ id: number; left: number }>(page, 'saying'); expect(again.id, 'back, well into it: the same one').toBe(first.id); expect(again.left, 'from its first word').toBeGreaterThan(said.left);
   // paused: a skip is a wish to hear the next one
   await pause.click(); await step(page, 2); await expect(pause).toHaveText('Play'); await page.keyboard.press('j'); await step(page, 2); await expect(pause).toHaveText('Pause');
-  expect(ix((await next(page, first.id)).id)).toBe(ix(second.id));
+  expect(ix((await next(page, first.id)).id)).toBe(ix(second.id)); await heard(page, second.id, 4);
   // (a key with something else to do is left to it)
   const at = (await floor(page)).said; await page.keyboard.press('Control+j'); await step(page, 6); expect((await floor(page)).said).toBe(at);
   // the last one: nowhere to go but the end
@@ -98,14 +111,43 @@ test('on to the next comment and back, on foot: the button, J and K, whoever is 
 test('at a table, on and back go along its own comments, by the arrows too; and on from its last one is the next table', async ({ page }) => {
   await enter(page, 'n50', '&narrate&t=1h');
   await call(page, 'sit'); await step(page, 90);
-  const turns = await call<{ id: number; by: string }[]>(page, 'turns'), at = async () => (await call<{ k: number }>(page, 'position')).k, table = async () => JSON.stringify((await call<{ table: { pos: number[] } }>(page, 'scene')).table.pos);
-  const k = await at(), here = await table(), skip = page.getByRole('button', { name: /^Skip/ });
+  const turns = await call<{ id: number; by: string }[]>(page, 'turns'), at = async () => (await call<{ k: number }>(page, 'position')).k;
+  const k = await at(), here = await table(page), skip = page.getByRole('button', { name: /^Skip/ });
   expect(turns.length - k, 'comments still to come here').toBeGreaterThan(2);
   await until(page, 'somebody speaking', (t) => t.saying()?.id); await press(skip); await step(page, 20);
-  const on = await at(); expect(on).toBeGreaterThan(k); expect(on - k).toBeLessThanOrEqual(3); expect(await table(), 'the same table').toBe(here);
-  if (!phone()) { await page.keyboard.press('ArrowRight'); await step(page, 20); const further = await at(); expect(further).toBeGreaterThan(on); await page.keyboard.press('ArrowLeft'); await step(page, 20); expect(await at()).toBe(further - 1); }
-  for (let n = 0; n < turns.length + 2 && await table() === here; n++) { await press(skip); await step(page, 30); }
-  expect(await table(), 'on to another table').not.toBe(here); expect((await floor(page)).mode).toBe('table');
+  const on = await at(); expect(on).toBeGreaterThan(k); expect(on - k).toBeLessThanOrEqual(3); expect(await table(page), 'the same table').toBe(here);
+  if (!phone()) { await page.keyboard.press('ArrowRight'); await step(page, 20); const further = await at(); expect(further).toBeGreaterThan(on); await page.keyboard.press('ArrowLeft'); await step(page, 20); expect(await at()).toBe(on); }
+  for (let n = 0; n < turns.length + 2 && await table(page) === here; n++) { await press(skip); await step(page, 30); }
+  expect(await table(page), 'on to another table').not.toBe(here); expect((await floor(page)).mode).toBe('table');
+});
+
+test('the rest of what they\'re saying is still being voiced, and you\'ve heard enough: on is the next one, never its first words again, on foot and at a table', async ({ page }) => {
+  await bend(page, /\/n50\/live\/c\/\d+\.f1\.json$/, (side) => ({ ...brief(side, 2), partial: true }));
+  await enter(page, 'n50', '&narrate&t=1h');
+  for (const where of ['on foot', 'at a table']) {
+    if (where === 'at a table') { await call(page, 'sit'); await step(page, 90); }
+    const one = await next(page, 0); await until(page, 'a silence, with more to come', (t) => !t.saying(), 0, 6, 1 / 30); await step(page, 6);
+    const at = (await comments(page)).findIndex((c) => c.id === one.id); await press(page.getByRole('button', { name: /^Skip/ }));
+    const two = await next(page, one.id, 5); expect((await comments(page)).findIndex((c) => c.id === two.id), where).toBeGreaterThan(at);
+  }
+});
+
+test('a table\'s last comment only just said, on is the next table, not that comment again', async ({ page }) => {
+  await bend(page, /\/n50\/live\/c\/\d+\.f1\.json$/, (side) => brief(side, 2));
+  await enter(page, 'n50', '&narrate&t=1h'); await call(page, 'sit'); await step(page, 90);
+  const turns = await call<{ id: number }[]>(page, 'turns'), here = await table(page), skip = page.getByRole('button', { name: /^Skip/ }), last = turns[turns.length - 1].id;
+  for (let n = 0; n < turns.length + 2 && (await call<{ k: number }>(page, 'position')).k < turns.length - 1; n++) { await press(skip); await step(page, 6); }
+  await until(page, 'the last of them, heard', (t, id) => t.saying()?.id === id, last, 12, 1 / 30); await until(page, 'and done', (t) => !t.saying(), 0, 6, 1 / 30);
+  expect(await table(page), 'still there').toBe(here); await press(skip); await step(page, 2); expect(await table(page)).not.toBe(here);
+});
+
+test('cut off in the middle of it, whoever has the next thing to say as well, at another table, goes over and says it there', async ({ page }) => {
+  const hn = await landing(page, 'n50');
+  await enter(page, 'n50', ',live&narrate&t=2h');
+  const all = await comments(page), other = all.find((c) => c.table !== all[4].table)!;
+  await press(page.getByRole('button', { name: 'Live' })); await until(page, 'all of it said', (t) => !t.floor().playing, 0, 90);
+  const [one, two] = await hn.land([{ by: 'twice', to: all[4].id }, { by: 'twice', to: other.id }]);
+  await heard(page, one, 40); await step(page, 20); await press(page.getByRole('button', { name: /^Skip/ })); await heard(page, two, 6);
 });
 
 test('up to date: it says so; whatever lands is said there and then, by whoever comes in to say it, at the table it answers or a new one; and nothing that was there has moved', async ({ page }) => {
@@ -162,11 +204,50 @@ test('with hours still to hear, what lands is a note to press: that, now, and th
   await expect.poll(async () => { await step(page, 4); return note.textContent(); }, { timeout: 15_000 }).toMatch(/^latecomer just commented: hear it now/);
   const was = (await call<{ id: number }>(page, 'floorSpeaking'))?.id ?? all[(await floor(page)).said].id;
   await press(note); await step(page, 4);
-  await expect(bar).toHaveText(/^Just in\s+1 of 1$/); await expect(page.locator('#back')).toHaveText('Everyone');
+  await expect(bar).toHaveText(/^Just in\s+1 of 1$/); await expect(page.locator('#back')).toHaveText('Resume'); await expect(page.locator('#back')).toHaveAccessibleName('Resume where you were');
   await until(page, 'them, heard', (t, id) => t.floorSpeaking()?.id === id, id, 12);
   await until(page, 'and back', (t) => !t.hearing(), 0, 40); await expect(note).toHaveText('That’s what’s new. Back to where you were');
   expect((await next(page, id)).id, 'where you were').toBe(was);
   await expect(bar).not.toContainText('Just in');
+});
+
+test('enough of what\'s new before it\'s over: back where you were all the same; and off to hear it from a table, back down at that table, at the comment you left', async ({ page }) => {
+  const hn = await landing(page, 'n50');
+  await enter(page, 'n50', ',live&narrate&t=1h'); await named(page);
+  const all = await comments(page), note = page.locator('#toast'), back = page.locator('#back');
+  const offered = (by: string) => expect.poll(async () => { await step(page, 30); return note.textContent(); }, { timeout: 60_000 }).toMatch(new RegExp(`^${by} just commented: hear it now`));
+  await next(page, 0); const [one] = await hn.land([{ by: 'latecomer', to: all[2].id }]); await offered('latecomer');
+  const was = (await call<{ id: number } | null>(page, 'floorSpeaking'))?.id ?? all[(await floor(page)).said].id;
+  await press(note); await heard(page, one); if (phone()) await press(back); else await page.keyboard.press('Escape');
+  await step(page, 2); expect(await call(page, 'hearing')).toBeNull(); await expect(back).toHaveText('Back'); expect((await next(page, one)).id, 'where you were').toBe(was);
+  // (nobody is told of the next one for a while)
+  await call(page, 'sit'); await step(page, 90); const [two] = await hn.land([{ by: 'straggler' }]); await offered('straggler');
+  const at = async () => (await call<{ id: number }[]>(page, 'turns'))[(await call<{ k: number }>(page, 'position')).k].id, here = await table(page), left = await at();
+  await press(note); await step(page, 4); expect((await floor(page)).mode, 'up, to hear them').toBe('floor'); await heard(page, two);
+  await until(page, 'down again', (t) => t.mode() === 'table', 0, 40, 1 / 30); await step(page, 2); expect(await table(page)).toBe(here); expect(await at(), 'the comment you left').toBe(left);
+});
+
+test('what lands while the last of those you chose is said isn\'t one of them, unless it is', async ({ page }) => {
+  const hn = await landing(page, 'n50');
+  await enter(page, 'n50', ',live&narrate&t=1h'); await named(page);
+  const [one] = await hn.land([{ by: 'latecomer', to: (await comments(page))[2].id }]), bar = page.locator('#ftitle');
+  await call(page, 'profile', 'latecomer'); await press(page.getByRole('button', { name: /^Hear their comment/ })); await heard(page, one);
+  const [, two] = await hn.land([{ by: 'stranger' }, { by: 'latecomer' }]); await expect(bar).toHaveText(/^Only\s+latecomer\s+1 of 2$/);
+  expect((await next(page, one, 40)).id, 'their other one').toBe(two); await expect(bar).toHaveText(/^Only\s+latecomer\s+2 of 2$/);
+  const [three] = await hn.land([{ by: 'stranger' }]);
+  expect((await next(page, two, 40)).id, 'and then the floor goes on').toBe(three); expect(await call(page, 'hearing'), 'as one of everybody\'s').toBeNull();
+});
+
+test('up to date and paused, Live plays it again; and a drag along the line that comes to nothing leaves you up to date: what lands next is said', async ({ page }) => {
+  const hn = await landing(page, 'n50');
+  await enter(page, 'n50', ',live&narrate&t=2h');
+  const live = page.getByRole('button', { name: 'Live' }), pause = page.locator('#pause'), done = () => until(page, 'all of it said', (t) => !t.floor().playing, 0, 90);
+  await press(live); await done(); await press(pause); await step(page, 1); await expect(pause).toHaveText('Play'); await expect(live, 'what lands won\'t be said').toHaveAttribute('aria-pressed', 'false');
+  const [one] = await hn.land([{ by: 'first' }]); await step(page, 90); expect(await call(page, 'floorSpeaking'), 'paused').toBeNull();
+  await press(live); await step(page, 1); await expect(pause).toHaveText('Pause'); await expect(live).toHaveAttribute('aria-pressed', 'true'); await heard(page, one); await done();
+  if (!phone()) return;                                    // (a second finger)
+  const hand = await drag(page, 0.9, 0.5); await hand.pinch(); await step(page, 4); await expect(live).toHaveAttribute('aria-pressed', 'true');
+  const [two] = await hn.land([{ by: 'second' }]); await heard(page, two, 20);
 });
 
 test('an answer that lands at the table you sit at is said there, once the others have had their say', async ({ page }) => {
@@ -181,8 +262,19 @@ test('an answer that lands at the table you sit at is said there, once the other
   const s = await until(page, 'them, heard', (t, id) => { const s = t.saying(); return s?.id === id && s.mouth && s; }, id, 30); expect(s.mouth, 'by themselves').toBe('answerer');
 });
 
-test('without the server\'s say-so (live), a floor is as you found it, and the button isn\'t there', async ({ page }) => {
-  await enter(page, 'n50', '&narrate'); await expect(page.locator('#latest')).toBeHidden(); await expect(page.locator('#skip')).toBeVisible();
+test('without the server\'s say-so (live), a floor is as you found it: the button isn\'t there, what lands waits till you come again, and what has all been said is over', async ({ page }) => {
+  const hn = await landing(page, 'n50', 4);
+  await enter(page, 'n50', '&narrate&t=2h'); await expect(page.locator('#latest')).toBeHidden(); await expect(page.locator('#skip')).toBeVisible();
+  const all = await comments(page); await page.getByRole('slider', { name: /^Floor timeline/ }).focus(); await page.keyboard.press('End'); await page.waitForTimeout(420); await step(page, 3); await until(page, 'the end of it', (t) => !t.floor().playing);
+  hn.put([{ by: 'newcomer', to: all[4].id }]); await hn.known(); expect(await comments(page)).toEqual(all);
+  await hn.voices(); await step(page, 60); expect((await floor(page)).playing).toBe(false);
+});
+
+test('somebody raises their voice in a comment that has only just been voiced: the line has it marked there and then', async ({ page }) => {
+  const hn = await landing(page, 'n50', 3);
+  await enter(page, 'n50', ',live&narrate&t=1h');
+  const marks = async () => Number(await page.locator('#timeline .tl-row').getAttribute('data-marks')), had = await marks();
+  const ids = await hn.voices((u) => ({ ...u, v: [u.v![0], u.v![1], 'angry', 0.9] })); expect(ids.length).toBeGreaterThan(0); expect(await marks()).toBe(had + ids.length);
 });
 
 test('the sheet says what there is to hear and how long it takes; the top comments are heard, in the order they were written, and then everyone again', async ({ page }) => {
@@ -217,8 +309,8 @@ test('a word or a person looked for, by the keyboard: whoever is called that, an
   const sheet = page.getByRole('dialog', { name: /^Find a comment/ }), field = sheet.getByRole('searchbox'), rows = sheet.locator('.row'), said = sheet.getByRole('status'), bar = page.locator('#ftitle');
   await page.keyboard.press('/'); await expect(field).toBeFocused(); await expect(field, 'the key itself isn\'t typed').toHaveValue('');
   // (typing is typing: J, N and Space drive nothing)
-  const was = await floor(page); await page.keyboard.type('zz jn'); await expect(said).toHaveText('Nobody on this floor has said “zz jn”'); await expect(rows).toHaveCount(0);
-  await step(page, 2); expect([(await floor(page)).mode, (await floor(page)).playing]).toEqual([was.mode, true]);
+  const was = await state(page); expect(was.playing).toBe(true); await page.keyboard.type('zz jn'); await expect(said).toHaveText('Nobody on this floor has said “zz jn”'); await expect(rows).toHaveCount(0);
+  expect(await state(page)).toEqual(was);
   await field.fill('AAVC'); await expect(rows.first()).toHaveText(/^aavci\d+ comments$/); await expect(rows.first().locator('b')).toHaveText('aavc');
   await expect(rows.nth(1)).toHaveText(/^Hear the \d+ that mention “AAVC”(under a minute|\d+ min)$/);
   const all = await comments(page), third = rows.nth(2); await expect(third.locator('.name')).toHaveText('aavci');
@@ -231,6 +323,29 @@ test('a word or a person looked for, by the keyboard: whoever is called that, an
   await page.locator('#look').focus(); await page.keyboard.press('Enter'); await expect(sheet).toBeVisible(); await page.keyboard.press('Escape'); await expect(sheet).toBeHidden();
   await expect(page.locator('#look')).toBeFocused(); expect(await call(page, 'hearing')).toMatchObject({ name: 'aavci' });
   await page.keyboard.press('Escape'); await step(page, 2); expect(await call(page, 'hearing')).toBeNull(); expect((await floor(page)).mode).toBe('floor');
+});
+
+test('the sheet keeps the keyboard: on the same row as the words come in, and wherever in it you\'ve pressed; no key is the room\'s, and Esc only puts it away', async ({ page }) => {
+  test.skip(phone(), 'a keyboard');
+  let come!: () => void; const there = new Promise<void>((r) => { come = r; });
+  await page.route(/\/find\//, async (r) => { await there; await r.continue(); });
+  await enter(page, 'onepassword', '&narrate&t=1h');
+  const sheet = page.getByRole('dialog', { name: /^Find a comment/ }), rows = sheet.locator('.row'), was = await state(page);
+  await page.keyboard.press('/'); await page.keyboard.type('AAVC'); await expect(rows).toHaveCount(1); await page.keyboard.press('ArrowDown'); await expect(rows.first()).toBeFocused();
+  come(); await expect(rows.nth(1)).toContainText('that mention'); await expect(rows.first(), 'the person, still').toBeFocused(); await expect(rows.first()).toContainText('aavci');
+  const keys = async () => { for (const k of ['j', 'k', 'Enter', 'w', ' ', 'ArrowRight', 'e']) await page.keyboard.press(k); await expect(sheet).toBeVisible(); return state(page); };
+  await sheet.locator('.top svg').click(); expect(await keys(), 'a bare part of it pressed').toEqual(was);
+  await page.evaluate(() => (document.activeElement as HTMLElement).blur()); expect(await keys(), 'the keyboard nowhere at all').toEqual(was);
+  await page.keyboard.press('Escape'); await expect(sheet).toBeHidden(); await step(page, 2); expect({ ...(await state(page)), said: 0 }).toEqual({ ...was, said: 0 });
+  // (and closed, the keys are the room's again)
+  await page.keyboard.press(' '); expect((await state(page)).pause).toBe('Play');
+});
+
+test('at a table nothing in the sheet is what you\'re hearing; and Everyone has you up from it, the whole floor to hear', async ({ page }) => {
+  await enter(page, 'onepassword', '&narrate&t=1h'); await call(page, 'sit'); await step(page, 90);
+  const sheet = page.getByRole('dialog', { name: /^Find a comment/ }), all = sheet.getByRole('button', { name: /^Everyone/ });
+  await press(page.locator('#look')); await expect(all).toHaveAttribute('aria-pressed', 'false'); await expect(sheet.locator('[aria-pressed=true]')).toHaveCount(0);
+  await press(all); await expect(sheet).toBeHidden(); await step(page, 4); expect(await state(page)).toMatchObject({ mode: 'floor', playing: true, following: true, hearing: null }); await next(page, 0);
 });
 
 test('the server not answering, a name is still found, and it says it couldn\'t look through the words', async ({ page }) => {
@@ -251,14 +366,18 @@ test('a long floor says how long it takes, once you\'ve looked round, and what t
   expect(await offered()).not.toBe(''); expect(await offered()).not.toBe(''); expect(await offered(), 'a fourth time').toBe('');
 });
 
-test('somebody you\'ve heard on another floor: it says so the first time they speak here; and their card has the other floors they\'re on, and takes you there to hear them', async ({ page }) => {
-  // (two stories, and the same people on both)
-  const BASE = '/fx/n50/live/', head = await (await page.request.get(`${BASE}head.json`)).json(), A: number = head.tower[0], B = 4243, there = await (await page.request.get(`${BASE}f/${A}/${head.floors[A]}.json`)).json();
+/** two stories, and the same people on both */
+async function twoFloors(page: Page, fx: string) {
+  const BASE = `/fx/${fx}/live/`, head = await (await page.request.get(`${BASE}head.json`)).json(), A: number = head.tower[0], B = 4243, there = await (await page.request.get(`${BASE}f/${A}/${head.floors[A]}.json`)).json();
   await page.route((u) => u.pathname === `${BASE}head.json` || u.pathname.startsWith(`${BASE}f/${B}/`), (r) => r.fulfill({ json: r.request().url().includes('head.json')
     ? { ...head, tower: [A, B], floors: { ...head.floors, [B]: 1 }, stories: { ...head.stories, [B]: ['The other one', 9, 80, 'fixture', ''] }, act: { [A]: 0, [B]: 0 }, people: { [A]: 50, [B]: 50 }, heat: {} }
     : { ...there, story: { ...there.story, id: B, title: 'The other one' }, rev: 1 } }));
   await page.route(/\/profile\//, (r) => r.fulfill({ json: { karma: 12, on: [[A, 2], [B, 3]] } }));
-  await enter(page, 'n50', '&narrate&t=1h');
+  return { A, B };
+}
+
+test('somebody you\'ve heard on another floor: it says so the first time they speak here; and their card has the other floors they\'re on, and takes you there to hear them', async ({ page }) => {
+  await twoFloors(page, 'n50'); await enter(page, 'n50', '&narrate&t=1h');
   const s = await next(page, 0), who = page.locator('#subs .who'), again = page.locator('#subs .again');
   await expect(who).toContainText(s.by); await expect(again, 'the first floor: a stranger').toHaveCount(0);
   // their card: the other floor, not this one
@@ -303,7 +422,65 @@ test('a row: the light over the table goes red as it\'s said and cools after; an
   const red = () => page.evaluate(() => { const t = (window as unknown as { __tohn: T }).__tohn, s = t.floorSpeaking(); return { row: t.row() as number, over: s ? Math.max(0, ...t.lamps().filter((l: { table: number }) => l.table === s.table).map((l: { red: number }) => l.red)) : 0, any: Math.max(...t.lamps().map((l: { red: number }) => l.red)) }; });
   await until(page, 'voices raised', (t) => t.row() > 0.5, 0, 200); await step(page, 45);
   const hot = await red(); expect(hot.over, 'the light over them').toBeGreaterThan(0.5);
-  await until(page, 'and done', (t) => t.row() === 0, 0, 200); await step(page, 30 * 4); if (!(await red()).row) expect((await red()).any, 'cooled').toBeLessThan(0.2);
+  // (as soon as nobody is angry for long enough: one may follow another)
+  const cooled = await until(page, 'and cools', (t) => { const w = globalThis as { __since?: number }; if (t.row() > 0) { delete w.__since; return null; } w.__since ??= t.clock() as number; return Math.max(...t.lamps().map((l: { red: number }) => l.red)) < 0.2 ? { took: t.clock() - w.__since } : null; }, 0, 300, 1 / 30);
+  expect(cooled.took, 'seconds').toBeLessThan(5);
+});
+
+test('a palm comes down on the table and the camera feels it; not for anybody who asked for less motion', async ({ page }) => {
+  test.skip(phone(), 'once is enough');
+  const jolts: Record<string, number> = {};
+  for (const reducedMotion of ['no-preference', 'reduce'] as const) {
+    await page.emulateMedia({ reducedMotion }); await enter(page, 'onepassword', '&narrate&t=30m');
+    await page.locator('#look').click(); await page.getByRole('dialog', { name: /^Find a comment/ }).getByRole('button', { name: /^Heated moments/ }).click();
+    // (from one frame to the next a camera at rest, or gliding, goes on as it was going: a jolt is where it doesn't)
+    jolts[reducedMotion] = await page.evaluate(async () => {
+      const t = (window as unknown as { __tohn: T }).__tohn, x: number[] = []; let most = 0, cuts = -1;
+      for (let n = 0; n < 30 * 150; n++) {
+        t.frame(1 / 30, false); if (n % 12 === 11) await new Promise((r) => setTimeout(r));
+        const v = t.floorView(); if (v.busy || v.cuts !== cuts) { x.length = 0; cuts = v.cuts; if (v.busy) continue; }
+        x.push(v.cam[0]); if (x.length > 3) { x.shift(); most = Math.max(most, Math.abs(x[2] - 2 * x[1] + x[0])); }
+      }
+      return most;
+    });
+  }
+  expect(jolts['no-preference'], 'm').toBeGreaterThan(0.004); expect(jolts.reduce).toBeLessThan(0.001);
+});
+
+/** The page as a visitor has it: in its own time, with their steps in its history; and it can be put behind another tab */
+async function visit(page: Page, data: string) {
+  await page.setViewportSize({ width: 480, height: 270 });  // (a renderer with no GPU, in real time)
+  await page.addInitScript(() => {
+    const raf = requestAnimationFrame.bind(window), held: FrameRequestCallback[] = []; let behind = false;
+    Object.defineProperty(document, 'hidden', { get: () => behind });
+    window.requestAnimationFrame = (f) => (behind ? held.push(f) : raf(f));                                    // (a hidden tab gets no frames)
+    (window as unknown as { __behind: () => void }).__behind = () => { behind = true; document.dispatchEvent(new Event('visibilitychange')); };
+  });
+  await page.goto(`/?debug&webgl&data=${data}&play=${PLAY},live`); await expect(page.locator('#enter')).toBeEnabled({ timeout: 60_000 });
+  await page.click('#enter'); await expect(page.locator('#splash')).toHaveClass(/gone/, { timeout: 120_000 });
+  await page.locator('#fgo').click(); await expect(page.locator('body')).toHaveClass(/floorline/, { timeout: 120_000 });
+}
+const dbg = (page: Page, fn: string, ...a: unknown[]) => page.evaluate(([fn, a]) => { (window as unknown as { __dbg: T }).__dbg[fn as string](...(a as unknown[])); }, [fn, a] as const);
+const inMode = (page: Page, m: string) => page.waitForFunction((m) => (window as unknown as { __dbg: T }).__dbg.mix().mode === m, m, { timeout: 90_000 });
+
+test('up to date, and off to another tab: whoever comes in meanwhile is heard there', async ({ page }) => {
+  test.skip(phone(), 'once is enough');
+  await bend(page, /\/n50\/live\/c\/\d+\.f1\.json$/, (side) => brief(side, 2));
+  const hn = await landing(page, 'n50'), who = page.locator('#subs .who');
+  await visit(page, '/fx/n50/live/'); await page.locator('#latest').click();
+  await expect(page.locator('#toast')).toContainText('That’s everything so far', { timeout: 120_000 });
+  await page.evaluate(() => (window as unknown as { __behind: () => void }).__behind()); hn.put([{ by: 'newcomer', to: hn.all[4].id }]);
+  await expect(who).toContainText('newcomer', { timeout: 60_000 });
+});
+
+test('a long floor says what the best of it takes, once you\'ve looked round; and from a table there, on to somebody\'s other floor, the first Back is out of that one', async ({ page }) => {
+  test.skip(phone(), 'once is enough');
+  const { A, B } = await twoFloors(page, 'onepassword');
+  await visit(page, '/fx/onepassword/live/'); await expect(page.locator('#toast')).toHaveText(/^All of it takes .* The top 24 take \d+ min: hear those/, { timeout: 120_000 });
+  expect(page.url()).toContain(`story=${A}`); await dbg(page, 'sit'); await inMode(page, 'table'); expect(page.url()).toContain('table=');
+  await dbg(page, 'profile', 'aavci'); await page.getByRole('button', { name: /The other one/ }).click();
+  await inMode(page, 'tower'); await inMode(page, 'floor'); await expect(page.locator('#ftitle')).toHaveText(/^Only\s+aavci/, { timeout: 90_000 }); expect(page.url()).toContain(`story=${B}`);
+  await page.goBack(); await inMode(page, 'tower'); expect(page.url()).not.toContain('story=');
 });
 
 const SIZES = { phone: [[320, 568], [360, 740], [390, 844], [430, 932], [568, 320], [667, 375], [844, 390], [768, 1024], [1024, 768]], desk: [[640, 600], [700, 600], [900, 640], [1024, 700], [1280, 720], [1920, 1080]] };

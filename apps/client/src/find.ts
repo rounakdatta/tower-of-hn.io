@@ -40,13 +40,14 @@ export class Find {
   private field: HTMLInputElement; private list: HTMLElement; private said: HTMLElement;
   private q = ''; private asked = 0; private timer = 0;
   private from: Element | null = null;
-  private rows: (() => void)[] = [];
+  private rows: { key: string; go: () => void }[] = [];
   private host: FindHost; private button: HTMLElement;
 
   constructor(host: FindHost, button: HTMLElement) {
     this.host = host; this.button = button;
     const el = this.el;
     el.id = 'find'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Find a comment, or choose what to hear');
+    el.tabIndex = -1;                                    // (a click on a bare part of it leaves the keyboard here)
     el.innerHTML = '<div class="top"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.4 10.4 14 14"/></svg>'
       + '<input type="search" placeholder="Find a word or a person" aria-label="Find a word or a person on this floor" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" maxlength="60">'
       + '<button class="x" type="button" aria-label="Close">×</button></div><div class="rows"></div><p class="said" role="status"></p>';
@@ -58,11 +59,13 @@ export class Find {
       const all = [...this.list.querySelectorAll<HTMLElement>('.row')], at = all.indexOf(document.activeElement as HTMLElement);
       const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
       // (typing here never drives the room; Tab, and what the browser does with keys of its own, are left alone)
-      e.stopPropagation();
+      if (e.key !== 'Tab') e.stopPropagation();
       if (e.key === 'Escape') { e.preventDefault(); this.close(); }
       else if (step) { e.preventDefault(); (at + step < 0 ? this.field : all[Math.min(all.length - 1, at + step)])?.focus(); }
       else if (e.key === 'Enter' && document.activeElement === this.field && this.q && all.length) { e.preventDefault(); this.pick(0); }
     };
+    // (and wherever the keyboard is, no key is the room's while this is open: Esc puts it away, and left the floor instead)
+    addEventListener('keydown', (e) => { if (!this.open || e.key === 'Tab' || el.contains(e.target as Node)) return; e.stopPropagation(); if (e.key === 'Escape') { e.preventDefault(); this.close(); } }, true);
     // (a press anywhere else puts it away, as it would a menu, and in the room that's all it does: nobody's off to a table for it)
     addEventListener('pointerdown', (e) => { if (this.open && !el.contains(e.target as Node) && !button.contains(e.target as Node)) { this.close(false); e.stopPropagation(); } }, true);
     document.body.append(el);
@@ -81,20 +84,25 @@ export class Find {
     if (!this.open) return;
     this.asked++; clearTimeout(this.timer);
     this.el.classList.remove('show'); document.body.classList.remove('finding'); this.button.setAttribute('aria-expanded', 'false');
-    if (back && this.from instanceof HTMLElement && this.from.isConnected) this.from.focus({ preventScroll: true }); else (document.activeElement as HTMLElement | null)?.blur();
+    if (back && this.from instanceof HTMLElement && this.from !== document.body && this.from.isConnected) this.from.focus({ preventScroll: true }); else (document.activeElement as HTMLElement | null)?.blur();
   }
-  private pick(n: number) { const go = this.rows[n]; if (!go) return; this.close(false); go(); }
+  private pick(n: number) { const row = this.rows[n]; if (!row) return; this.close(false); row.go(); }
 
-  private write(rows: { html: string; go: () => void; on?: boolean }[], said = '') {
-    this.rows = rows.map((r) => r.go);
+  /** `key`: which row it is, however often they're written */
+  private write(rows: { key: string; html: string; go: () => void; on?: boolean }[], said = '') {
+    const on = document.activeElement as HTMLElement, was = this.list.contains(on) ? this.rows[Number(on.dataset.n)]?.key : undefined;
+    this.rows = rows;
     this.list.innerHTML = rows.map((r, n) => `<button class="row" type="button" data-n="${n}"${r.on === undefined ? '' : ` aria-pressed="${r.on}"`}>${r.html}</button>`).join('');
     this.said.textContent = said;
+    // (whichever row the keyboard was on it's on still, or back in the field if that has gone: written again under it, the row
+    // was taken away, and the next key was the room's)
+    if (was !== undefined) (this.list.querySelectorAll<HTMLElement>('.row')[rows.findIndex((r) => r.key === was)] ?? this.field).focus();
   }
   /** nothing looked for: what there is to hear */
   private choose() {
     const on = this.host.hearing();
     this.write(this.host.choices().map((c) => ({
-      html: `<span class="name">${esc(c.name)}</span><span class="long">${esc(forHow(c.secs))}</span>${c.note ? `<span class="note">${esc(c.note)}</span>` : ''}`,
+      key: c.key, html: `<span class="name">${esc(c.name)}</span><span class="long">${esc(forHow(c.secs))}</span>${c.note ? `<span class="note">${esc(c.note)}</span>` : ''}`,
       go: () => (c.key === 'all' ? this.host.everyone() : this.host.hear(c)), on: c.key === on,
     })));
   }
@@ -115,11 +123,11 @@ export class Find {
   private matches(found: Found | null, failed = false) {
     const q = this.q, low = q.toLowerCase(), names = this.host.people().filter((p) => p.name.toLowerCase().includes(low));
     names.sort((a, b) => Number(b.name.toLowerCase().startsWith(low)) - Number(a.name.toLowerCase().startsWith(low)) || b.said - a.said || (a.name < b.name ? -1 : 1));
-    const rows: Parameters<Find['write']>[0] = names.slice(0, 3).map((p) => ({ html: `<span class="name">${marked(p.name, q)}</span><span class="long">${count(p.said, 'comment')}</span>`, go: () => this.host.person(p.name) }));
+    const rows: Parameters<Find['write']>[0] = names.slice(0, 3).map((p) => ({ key: `by ${p.name}`, html: `<span class="name">${marked(p.name, q)}</span><span class="long">${count(p.said, 'comment')}</span>`, go: () => this.host.person(p.name) }));
     const here = (found?.hits ?? []).flatMap(([id, words]) => { const a = this.host.about(id); return a ? [{ id, words, ...a }] : []; });
     const secs = here.reduce((s, x) => s + x.secs, 0);
-    if (here.length > 1) rows.push({ html: `<span class="name">Hear the ${found!.all > here.length ? `first ${here.length}` : here.length} that mention “${esc(q)}”</span><span class="long">${esc(forHow(secs))}</span>`, go: () => this.host.hear({ key: 'found', name: `“${q}”`, ids: here.map((x) => x.id), secs }) });
-    for (const x of here) rows.push({ html: `<span class="name">${esc(x.by)}</span><span class="long">${esc(x.when)}</span><span class="words">${marked(x.words, q)}</span>`, go: () => this.host.go(x.id) });
+    if (here.length > 1) rows.push({ key: 'found', html: `<span class="name">Hear the ${found!.all > here.length ? `first ${here.length}` : here.length} that mention “${esc(q)}”</span><span class="long">${esc(forHow(secs))}</span>`, go: () => this.host.hear({ key: 'found', name: `“${q}”`, ids: here.map((x) => x.id), secs }) });
+    for (const x of here) rows.push({ key: `${x.id}`, html: `<span class="name">${esc(x.by)}</span><span class="long">${esc(x.when)}</span><span class="words">${marked(x.words, q)}</span>`, go: () => this.host.go(x.id) });
     this.write(rows, found && !rows.length ? `Nobody on this floor has said “${q}”` : failed ? 'Couldn’t look through the comments just now' : found && !here.length ? 'No comment says it' : !found && q.length > 1 ? 'Looking…' : '');
   }
 }

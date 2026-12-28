@@ -17,7 +17,7 @@ import type { TableSpot } from './interior.ts';
 import type { Room } from './room.ts';
 import type { Stage } from './stage.ts';
 import { Performer, RISE_LEAD, Stirs, tone, type Line, type Stir } from './performer.ts';
-import { BEAT, BREATH, HUSH, MORE, goOn, lineEnd, pause, rises, startAt, talking } from './pace.ts';
+import { BEAT, BREATH, HUSH, MORE, goOn, lineEnd, pause, rises, skipTo, startAt, talking } from './pace.ts';
 import { relax, restingSmile, type Crowd } from './people.ts';
 import { saidAfter, saidBefore, type FloorClock, type Strand } from './floortime.ts';
 
@@ -30,8 +30,6 @@ const AHEAD = 3;
 const DRIFT = 600;
 /** after their comment, a speaker stays at the table's front this long (s), unless they speak again */
 const LINGER = 7;
-/** back, when a comment has been going this long (s), is to its own start */
-const BACK = 3;
 /** you're still up to date with this many comments to hear, if they have all landed since you caught up */
 const BEHIND = 4;
 /** the newest comment that can be heard is one of this many: a lively floor's last few have no voice yet */
@@ -102,6 +100,9 @@ export class FloorVoice {
     this.playing = c.comments.length > 0;
   }
 
+  /** ...or nothing: you've heard all there is, and what comes after it is said as it does. */
+  rest(floor: Floor, c: FloorClock, spots: TableSpot[]) { this.open(floor, c, spots, c.comments.length); this.over = true; }
+
   /** Whoever was at the table you've just got up from: at their ease, there a little longer, and then back too. (What
    *  they had still to say there is off: they're free to be called to another) */
   linger(who: number[]) { for (const i of who) { relax(this.crowd.target(i)!); this.room.forget(i); this.fronts.set(i, this.audio.now()); } }
@@ -132,13 +133,16 @@ export class FloorVoice {
    *  already): they're heard when their time comes, or now, if there was nothing left to say. */
   grow(floor: Floor, c: FloorClock) {
     if (!this.c) return;
+    const n = this.c.comments.length;
     this.floor = floor; this.c = c;
     for (const sp of this.spots) for (const u of sp.table.turns) if (!this.turnOf.has(u.id)) this.turnOf.set(u.id, u);
+    // (the last of those you chose is being said: what's next is the next of them, not whatever anybody has said since)
+    if (this.only && this.k >= n) this.k = this.after(n - 1);
     this.more();
     if (this.playing) this.prefetch();
   }
   /** everything there was to say has been said */
-  private over = false;
+  over = false;
   /** the first of the comments passed over since the last one said: they had no voice yet */
   private unheard = 0;
   /** you caught up with the floor before this comment (it, and what's after it, had no voice then, or hadn't been written): its
@@ -163,7 +167,7 @@ export class FloorVoice {
   /** At the end of the floor, and there's something to say after all: a comment has landed, or the voice of one that had none. */
   private more() {
     const c = this.c;
-    if (!this.over || !c) return;
+    if (!this.over || !c || !this.sync.play('live')) return;
     let k = this.unheard;
     while (k < this.k && !this.turnOf.get(c.comments[k].id)?.v) k++;
     if (k >= c.comments.length) return;
@@ -174,30 +178,20 @@ export class FloorVoice {
 
   /** comment i can be heard: it has a voice */
   voiced(i: number) { return !!this.turnOf.get(this.c?.comments[i]?.id ?? -1)?.v; }
-  /** Where a skip goes: on (`by` 1) to the comment after the one being said (between two: the one that's coming; while one is
-   *  waited for: the one after it); back (-1) to its own start or, just after that, to the one before. To one that can be heard
-   *  now, if there's one close by: a skip into a silence is no skip. -1, or the floor's length: there's none. */
+  /** Where a skip goes, on (1) or back (-1), of what's being heard (pace.ts). -1, or the floor's length: there's nothing that way. */
   skipTo(by: 1 | -1): number {
-    const c = this.c;
-    if (!c) return -1;
-    const n = c.comments.length, now = this.audio.now(), cur = this.current(), soon = cur ? undefined : this.sched.find((s) => s.start > now), at = cur?.i ?? soon?.i ?? this.k;
-    if (by < 0) {
-      if (cur && now - (this.spans.find((x) => x.i === at)?.s0 ?? now) > BACK) return at;
-      let to = saidBefore(at, this.only);
-      while (to >= 0 && !this.voiced(to)) to = saidBefore(to, this.only);
-      return to < 0 && cur ? at : to;
-    }
-    const next = soon ? at : this.after(at);
-    let to = next;
-    for (let k = 0; k < AHEAD && to < n; k++, to = this.after(to)) if (this.voiced(to)) return to;
-    return next;
+    if (!this.c) return -1;
+    const now = this.audio.now(), line = this.current() ?? this.sched.find((s) => s.start > now), at = line?.i ?? this.k, s0 = this.spans.find((x) => x.i === at)?.s0 ?? Infinity;
+    return skipTo(by, at, this.c.comments.length, now >= s0 ? now - s0 : null, !!line, (i) => this.after(i), (i) => saidBefore(i, this.only), (i) => this.voiced(i));
   }
   /** On to comment k, in the middle of whatever is being said: whoever was saying it leaves it there, as if that had been all. */
   hop(k: number) {
     if (!this.c) return;
     const now = this.audio.now();
     if (this.paused) this.togglePause();
-    for (const s of this.sched) { try { s.src.stop(); } catch { /* done */ } if (this.fronts.has(s.who)) this.fronts.set(s.who, now); }
+    // (and is free to be called to another table: whoever had the next thing to say too, somewhere else, was held to the end of
+    // what they'd been cut off in, and their voice came from a table they weren't at)
+    for (const s of this.sched) { try { s.src.stop(); } catch { /* done */ } const i = this.room.who(s.turn.by); this.room.cutOff(i, now); if (this.fronts.has(i)) this.fronts.set(i, now); }
     this.sched = []; this.spans = []; this.announced = -1; this.stirs.again();
     this.over = false; this.playing = true;
     this.from = this.unheard = k; this.cursor = now + 0.05;
@@ -408,7 +402,8 @@ export class FloorVoice {
     });
     // (someone still walking over is at the front too, as far as going home goes)
     const at = i >= 0 ? i : this.room.who(turn.by);
-    if (at >= 0) { this.room.speaking(at, t); this.fronts.set(at, t); }
+    // (and nobody calls them away; but somebody who isn't on their way here yet is still to be called)
+    if (at >= 0) { if (here !== 'busy') this.room.speaking(at, t); this.fronts.set(at, t); }
     const line = this.sched.find((x) => x.i === said.i), first = line?.start ?? t, feel = tone(r.side);
     if (line && !this.done && i >= 0 && rises(feel)) {
       // (as at a table: the chair scrapes back, and both palms come down on the wood)
@@ -428,7 +423,7 @@ export class FloorVoice {
   private announce(i: number) { if (this.announced !== i) { this.announced = i; this.onComment(i); } }
   private goTo(k: number) {
     this.k = k; this.done = 0; this.stage = '';
-    if (!this.only && k >= this.newest) this.fresh = Math.min(this.fresh, this.newest + 1);
+    if (!this.only && this.sync.play('live') && k >= this.newest) this.fresh = Math.min(this.fresh, this.newest + 1);
     this.prefetch();
   }
   /** this one has been said: on to the next */

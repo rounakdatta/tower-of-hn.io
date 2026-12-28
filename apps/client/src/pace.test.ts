@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { BEAT, BREATH, floorLeft, goOn, HUSH, lineEnd, pause, startAt, tail, talking, type Feel } from './pace.ts';
+import { BEAT, BREATH, floorLeft, goOn, HUSH, lineEnd, pause, skipTo, startAt, tail, talking, type Feel } from './pace.ts';
 
 const feel = (o: Partial<Feel> = {}): Feel => ({ E: 'mundane', I: 0.4, ST: 'inform', C: [], ...o });
 /** two seconds of voice, then `quiet` seconds of nothing, four words */
@@ -83,6 +83,21 @@ test('nobody is waited for long while somebody close by can be heard, nor for ev
   assert.deepEqual(from([]), { to: 20, quiet: 0 }, 'nothing further on has a voice either: nobody to go on to (the caller waits for this one)');
   // (close by is counted in what will be heard: the fifth and the ninth comment are one person's next two)
   assert.equal(goOn(0, 20, BEAT + 0.1, true, (i) => (i < 5 ? 5 : i < 9 ? 9 : 20), (i) => i === 9), 9);
+});
+
+test('a skip goes on to the next there is to hear, never to the same one again; and back to its own start or, just after that, to the one before', () => {
+  // eight comments, five of them with a voice
+  const n = 8, go = (by: 1 | -1, i: number, into: number | null, lined: boolean, voiced = [0, 1, 2, 4, 7]) => skipTo(by, i, n, into, lined, (i) => Math.min(n, i + 1), (i) => i - 1, (i) => voiced.includes(i));
+  assert.equal(go(1, 1, 5, true), 2, 'in the middle of one: the next');
+  assert.equal(go(1, 2, null, true), 2, 'in the pause between two: the one that\'s coming');
+  assert.equal(go(1, 2, null, false), 4, 'nobody speaking, and the next one\'s words not here yet: past it, and past one with no voice at all');
+  assert.equal(go(1, 1, 9, false), 2, 'said as far as it\'s been voiced, the rest of it on its way: the next, not its start again');
+  assert.equal(go(1, 0, 5, true, [0]), 1, 'none of the next few has a voice: the next one, and a wait for it');
+  assert.deepEqual([go(1, 7, 3, true), go(1, 7, 9, false), go(1, n, null, false)], [n, n, n], 'the last, being said or just over: there is none');
+  assert.deepEqual([go(-1, 4, 9, true), go(-1, 4, 9, false)], [4, 4], 'well into it, whether or not the rest has come: its own start');
+  assert.equal(go(-1, 4, 1, true), 2, 'only just begun: the last one before it that can be heard');
+  assert.equal(go(-1, n, null, false), 7, 'all said: the last one, again');
+  assert.deepEqual([go(-1, 0, 1, true), go(-1, 0, null, true)], [0, -1], 'the first: from the top; and nothing before it');
 });
 
 test('whoever is speaking has the floor till their last line is over, or somebody else comes in, or everybody turns to who is about to', () => {

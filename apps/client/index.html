@@ -311,7 +311,7 @@
   #profile .hear { background:none; border:0; padding:0; font:inherit; font-weight:650; color:var(--hn); cursor:pointer; white-space:nowrap }
   #profile .hear:hover { text-decoration:underline }
   /* what there is to hear, and a word or a person to look for (find.ts): under the title bar, where its button is */
-  #find { position:fixed; z-index:7; left:0; right:0; width:min(440px, calc(100vw - 24px)); margin:0 auto; top:calc(max(16px, env(safe-area-inset-top)) + 56px); display:flex; flex-direction:column; max-height:min(66vh, 560px);
+  #find { outline:0; position:fixed; z-index:7; left:0; right:0; width:min(440px, calc(100vw - 24px)); margin:0 auto; top:calc(max(16px, env(safe-area-inset-top)) + 56px); display:flex; flex-direction:column; max-height:min(66vh, 560px);
           padding:8px; border-radius:18px; background:rgba(14,16,24,.98); border:1px solid var(--line); box-shadow:0 18px 60px rgba(0,0,0,.5); color-scheme:dark;
           opacity:0; visibility:hidden; transform:translateY(-8px); pointer-events:none; transition:opacity .2s, transform .2s, visibility .2s }
   /* (there from its first moment: nothing that's still to appear can be given the keyboard) */

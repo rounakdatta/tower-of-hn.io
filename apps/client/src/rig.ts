@@ -19,8 +19,8 @@ export class Rig {
   fov = 45;
   fovTarget = 45;
   private jolt = { amp: 0, t: 0, dur: 0 };
-  /** a small physical jolt (someone slams the table): decays over `dur` seconds */
-  shake(amp: number, dur: number) { this.jolt = { amp, t: 0, dur }; }
+  /** a small physical jolt (someone slams the table): decays over `dur` seconds. Not for whoever asked for less motion */
+  shake(amp: number, dur: number) { if (!this.still) this.jolt = { amp, t: 0, dur }; }
   /** how many cuts the picture has made: what's drawn over it has to know a cut from a fast flight */
   cuts = 0;
   private uncounted = false;

@@ -257,6 +257,8 @@ let floorLine: FloorModel | null = null;
 let builtFloor: Floor | null = null;
 /** LIVE (head.play "live"): what lands on a floor while you're in it joins it, and is said (floorGrow) */
 const liveOn = () => sync.play('live');
+/** You're up to date with everyone, on foot, and nobody has paused it: what lands now is said now. */
+const upToDate = () => building && mode === 'floor' && !only && !floorVoice.paused && floorVoice.live;
 const UP_TO_DATE = 'That’s everything so far. New comments are said as they land';
 let toldEnd = false;
 const floorOn = () => sync.play('floor') && sync.play('crowd');
@@ -377,11 +379,11 @@ let liftTill = -1e9;
 const floorPlaying = () => (mode === 'table' ? director.playing && !director.paused : floorVoice.playing && !floorVoice.paused);
 /** where the room was when a drag began (its moment, and the comment being said), and how it was being watched: a drag
  *  that ends without a seek goes back there */
-let floorBefore: { t: number; k: number; playing: boolean; paused: boolean; walking: boolean; pos: THREE.Vector3; yaw: number } | null = null;
+let floorBefore: { t: number; k: number; playing: boolean; over: boolean; paused: boolean; walking: boolean; pos: THREE.Vector3; yaw: number } | null = null;
 let floorNoted = !!localStorage.getItem('tohn-floor-note');
 function floorScrubbing(on: boolean) {
   if (on) {
-    floorBefore = { t: floorMode.t, k: floorVoice.at, playing: floorVoice.playing, paused: floorVoice.paused, walking: walk.enabled, pos: walk.pos.clone(), yaw: walk.yaw };
+    floorBefore = { t: floorMode.t, k: floorVoice.at, playing: floorVoice.playing, over: liveOn() && floorVoice.over, paused: floorVoice.paused, walking: walk.enabled, pos: walk.pos.clone(), yaw: walk.yaw };
     if (mode === 'table') { director.hold(true); director.establish(clock); }
     else { floorVoice.stop(); overview(); }
     // (the line keeps a rule HN doesn't: when people leave. Said where it shows, the first time someone scrubs)
@@ -398,7 +400,11 @@ function floorScrubbing(on: boolean) {
     if (mode === 'table') { director.hold(false); return; }
     if (b.walking) floorLand(b.pos, b.yaw);
     // (from the comment, not the moment: hearing one person, the clock may be minutes past what they were saying)
-    if (b.playing && builtFloor && floorMode.clock) { floorVoice.start(builtFloor, floorMode.clock, spots, b.k); if (b.paused) floorVoice.togglePause(); if (!b.walking) startFollow(); }
+    // (and if it had all been said, you're up to date still: what lands next is said)
+    if ((!b.playing && !b.over) || !builtFloor || !floorMode.clock) return;
+    if (b.playing) floorVoice.start(builtFloor, floorMode.clock, spots, b.k); else floorVoice.rest(builtFloor, floorMode.clock, spots);
+    if (b.paused) floorVoice.togglePause();
+    if (!b.walking) startFollow();
   }, 0);
 }
 function floorScrub(u: number, k: number) {
@@ -440,11 +446,8 @@ function captionAhead(k: number) {
 function skip(by: 1 | -1) {
   if (scrubber.holding || floorBefore) return;
   if (mode === 'table') {
-    const turns = director.spot?.table.turns, p = director.position();
-    if (!turns || !p) return;
-    // (between two, the next is the one that's coming; unless that's the one with nothing to say it with)
-    let k = by > 0 ? p.k + (!director.line && !p.into && turns[p.k]?.v ? 0 : 1) : p.into > 3 ? p.k : Math.max(0, p.k - 1);
-    if (by > 0) for (let n = 0, j = k; n < 3 && j < turns.length; n++, j++) if (turns[j].v) { k = j; break; }
+    const turns = director.spot?.table.turns, k = director.skipTo(by);
+    if (!turns || k < 0) return;
     if (k >= turns.length) { askNext(); return; }
     if (director.paused) director.togglePause();
     const i = building ? floorMode.clock?.byId.get(turns[k].id) : undefined;
@@ -454,7 +457,7 @@ function skip(by: 1 | -1) {
   if (mode !== 'floor' || !building || !floorMode.clock) return;
   const to = floorVoice.skipTo(by);
   if (to < 0) return;
-  if (to >= floorMode.clock.comments.length && floorVoice.live && !floorVoice.current()) { ui.toast(liveOn() ? UP_TO_DATE : 'That was the last comment'); return; }
+  if (to >= floorMode.clock.comments.length && floorVoice.live && !floorVoice.current()) { if (floorVoice.paused) floorVoice.togglePause(); ui.toast(liveOn() ? UP_TO_DATE : 'That was the last comment'); return; }
   floorJumpAt = clock;                                    // (hours may go by between the two: nobody took the lift)
   floorVoice.hop(to);
   captionAhead(to);
@@ -688,6 +691,8 @@ interface Hearing {
   by?: string;
   /** what's said once they've all been heard; and what comes then (else the floor goes on from the last of them) */
   done: string; then?: () => void;
+  /** which comment you were at when you left the floor for these, to go back there after */
+  from?: number;
 }
 let only: (Hearing & { said: ArrayLike<number>; /** where they're saying it */ table: number }) | null = null;
 /** asked for at a table: once you're up from it */
@@ -713,7 +718,7 @@ function onlyAt(i: number) {
   if (!only) return;
   let at = 0;
   while (at < only.said.length - 1 && only.said[at] < i) at++;
-  ui.hearing({ name: only.name, one: !!only.by, at: at + 1, of: only.said.length });
+  ui.hearing({ name: only.name, one: !!only.by, at: at + 1, of: only.said.length, back: !!only.then });
   only.table = floorMode.clock?.comments[i].table ?? -1;
 }
 /** From comment i on, everyone. */
@@ -738,7 +743,7 @@ const hearSome = (w: Choice) => { if (floorMode.clock) hear({ key: w.key, name: 
 /** Straight to the newest comment that can be heard; whatever lands after it is said as it does. */
 function hearLatest() {
   if (!building || !floorMode.clock?.comments.length) return;
-  if (floorVoice.live && !only && mode === 'floor') { ui.toast('You’re up to date. New comments are said as they land'); return; }
+  if (floorVoice.live && !only && mode === 'floor') { if (floorVoice.paused) floorVoice.togglePause(); ui.toast('You’re up to date. New comments are said as they land'); return; }
   hearFrom(Math.max(0, floorVoice.newest));
 }
 function hearEveryone() {
@@ -748,13 +753,20 @@ function hearEveryone() {
   ui.hearing(null);
   if (mode === 'floor') showFloorLine();
 }
+/** Enough of these (the bar's button, or Esc): everyone again from here; or, off only to hear what's new, back to where you were. */
+function heardEnough() { const then = only?.then; hearEveryone(); then?.(); }
+/** Everyone, asked for by name (the sheet): from here, or from where you were; at a table, up from it, and from its moment on. */
+function askEveryone() {
+  const from = mode === 'table' ? latest(floorMode.clock!, floorMode.t) : only?.from;
+  if (from === undefined) hearEveryone(); else hearFrom(Math.max(0, from));
+}
 /** (FLOOR_TIMELINE) A newer revision of the floor: the voices that landed reach the building's comments (by id), the
  *  narration's and the seated table's alike; the building's own order (the order written) is kept. */
 function floorVoices(f: Floor) {
   const v = new Map<number, Turn['v']>();
   for (const t of f.tables) for (const u of t.turns) if (u.v) v.set(u.id, u.v);
   const fresh = (u: Turn) => { const x = v.get(u.id); return x && (!u.v || u.v[0] !== x[0]) ? { ...u, v: x } : u; };
-  const seated = mode === 'table' ? director.spot : null;
+  const seated = mode === 'table' ? director.spot : null, rows = () => spots.reduce((n, s) => n + s.table.turns.filter(hot).length, 0), were = rows();
   for (const sp of spots) {
     if (sp === seated) continue;
     const turns = sp.table.turns.map(fresh);
@@ -762,6 +774,8 @@ function floorVoices(f: Floor) {
   }
   floorVoice.voices(v);
   if (seated) director.voices(v);
+  // (how a comment is said is known once it has its voice: one more of them said in anger is one more mark on the line)
+  if (floorLine && floorMode.clock && rows() !== were) scrubber.refresh(floorLine = lineNow(floorMode.clock));
 }
 /** (LIVE) What has landed on Hacker News since the building was made joins it, with you in it: the table it's at has it (or
  *  a new one opens), its writer is on their way in, the line runs on to it. It's said in its turn, or, with nothing left to
@@ -787,18 +801,22 @@ function floorGrow() {
   if (here) director.grew(fresh.filter((x) => x.table === here.index).map((x) => here.table.turns.find((u) => u.id === x.id)!));
   for (const x of fresh) {
     if (here?.index === x.table) continue;                // (your own table's: the director has said so)
-    const to = c.comments[c.byId.get(x.replyTo ?? -1) ?? -1], me = you.me, live = floorVoice.live && !here;
+    const to = c.comments[c.byId.get(x.replyTo ?? -1) ?? -1], me = you.me, live = upToDate();
     if (me && x.by === me) ui.toast(live ? '<b>That’s you</b>, walking in to say it' : '<b>That’s you</b>: your comment is here', live ? undefined : () => hearNew([x.id]));
     else if (me && to?.by === me && !heard.has(x.id)) { heard.add(x.id); ui.toast(`<b>${esc(x.by)}</b> replied to you`, live ? undefined : () => hearNew([to.id, x.id])); }
     else news(x.by, x.id);
   }
 }
-/** What has just landed, now; and then on from where you were. */
+/** What has just landed, now; and then on from where you were: the comment that was being said; at your table, if you were at one. */
 function hearNew(ids: number[]) {
-  const c = floorMode.clock, st = c && strandOf(c, ids), was = only, them = floorVoice.only, at = floorVoice.at, seated = mode === 'table';
+  const c = floorMode.clock, st = c && strandOf(c, ids), was = only, them = floorVoice.only, sp = mode === 'table' ? director.spot : null;
   if (!st) return;
-  hear({ key: 'new', name: 'Just in', done: DONE.new, then: seated ? undefined : () => {
-    if (was) hear(was, them, at); else if (builtFloor && floorMode.clock) floorVoice.start(builtFloor, floorMode.clock, spots, at);
+  const at = sp ? c.byId.get(sp.table.turns[director.position()!.k].id)! : floorVoice.at;
+  hear({ key: 'new', name: 'Just in', done: DONE.new, from: at, then: () => {
+    const now = floorMode.clock;
+    if (sp && now) { floorJumpAt = clock; floorShow(now.comments[at].at, true); sit(sp); }
+    else if (was) hear(was, was.by && now ? saidBy(now, was.by) : them, at);   // (they may have said more meanwhile)
+    else if (builtFloor && now) floorVoice.start(builtFloor, now, spots, at);
   } }, st);
 }
 /** Is crowd person i in the middle of a comment, or on their feet only just done with it? They stay, though hours may go by
@@ -1054,7 +1072,7 @@ function pauseSays() {
   const says = onHold() ? 'Play' : 'Pause';
   if (pauseWord.textContent !== says) { pauseWord.textContent = says; pauseButton.classList.toggle('held', onHold()); }
   // (and whether you're up to date: what's said next is what lands next)
-  const live = String(building && mode === 'floor' && floorVoice.live && !only);
+  const live = String(upToDate());
   if (latestButton.getAttribute('aria-pressed') !== live) latestButton.setAttribute('aria-pressed', live);
 }
 /** Answer `by`: their comment at the table you're at, else at the nearest table they've spoken at, the latest. */
@@ -1528,9 +1546,13 @@ function flyIn(sid: number, floor: Floor, h: Head, push: boolean) {
 /** Whoever you're on your way to another floor to hear (from their card) */
 let toMeet: { sid: number; name: string } | null = null;
 function meetOn(sid: number, name: string) {
-  leaveFloor();
-  toMeet = { sid, name };
-  after(2.9, () => { if (toMeet?.name === name && mode === 'tower') void enterFloor(sid); });
+  // (up from your table first, as Back would have it: left from there, the table's step stayed behind, and the first Back on
+  // the other floor did nothing)
+  onFoot(() => {
+    leaveFloor();
+    toMeet = { sid, name };
+    after(2.9, () => { if (toMeet?.name === name && mode === 'tower') void enterFloor(sid); });
+  });
 }
 /** A floor that would take the best part of an hour says so, and what the best of it takes: on the first few of them you come to. */
 function offerTop() {
@@ -1553,7 +1575,7 @@ function news(by: string, id = 0) {
     newsDue = false; newsAt = clock + 45;
     const q = [...new Set(newsQ.map((x) => x.by))], ids = newsQ.map((x) => x.id); newsQ = [];
     if (!q.length || mode === 'tower' || newsFloor !== activeStory) return;
-    const later = building && !(mode === 'floor' && floorVoice.live && !only);
+    const later = building && !upToDate();
     ui.toast(`${q.length === 1 ? `<b>${esc(q[0])}</b> just commented` : `<b>${esc(q[0])}</b> and ${q.length - 1} other${q.length > 2 ? 's' : ''} just commented`}${later ? ': hear it now' : q.length === 1 ? ' on Hacker News' : ''}`, later ? () => hearNew(ids) : undefined);
   });
 }
@@ -1770,7 +1792,7 @@ function leaveFloor() {
 }
 
 fingersPress();
-document.getElementById('back')!.onclick = () => { if (only) { hearEveryone(); return; } leanBack = false; stepOut(mode === 'table' ? 2 : 1); };
+document.getElementById('back')!.onclick = () => { if (only) { heardEnough(); return; } leanBack = false; stepOut(mode === 'table' ? 2 : 1); };
 document.getElementById('lean')!.onclick = () => {
   audio.ensure();
   const h = sync.head;
@@ -1787,9 +1809,9 @@ latestButton.onclick = hearLatest;
 if (!matchMedia('(hover: none)').matches) document.getElementById('skip')!.insertAdjacentHTML('beforeend', ' <kbd>J</kbd>');
 /** the sheet: a word to look for, a person, or what there is to hear (find.ts) */
 const find = new Find({
-  story: () => activeStory, choices, hearing: () => only?.key ?? 'all', people: () => (floorMode.clock?.people ?? []).map((p) => ({ name: p.name, said: p.comments })),
+  story: () => activeStory, choices, hearing: () => (mode === 'table' ? '' : only?.key ?? 'all'), people: () => (floorMode.clock?.people ?? []).map((p) => ({ name: p.name, said: p.comments })),
   about: (id) => { const x = floorMode.clock?.comments[floorMode.clock.byId.get(id) ?? -1], u = x && spots[x.table]?.table.turns.find((u) => u.id === id); return u ? { by: x.by, when: sayIn(x.at), secs: lasts([u]) } : null; },
-  hear: (w) => { if (w.key === 'top') localStorage.setItem('tohn-top', '9'); hearSome(w); }, everyone: hearEveryone, person: hearOnly,
+  hear: (w) => { if (w.key === 'top') localStorage.setItem('tohn-top', '9'); hearSome(w); }, everyone: askEveryone, person: hearOnly,
   go: (id) => { const i = floorMode.clock?.byId.get(id); if (i !== undefined) hearFrom(i); },
 }, document.getElementById('look')!);
 /** (a hand on the mouse, first person: the mouse is yours again, to press things with) */
@@ -1806,7 +1828,7 @@ addEventListener('keydown', (e) => {
   // (an Esc that gave the mouse back is only that: it doesn't also leave the floor)
   if (e.key === 'Escape' && document.body.classList.contains('card-open')) { ui.profile(null); return; }   // one thing at a time
   if (e.key === 'Escape' && map.opened) { map.open(false); return; }
-  if (e.key === 'Escape') { if (walk.locked || performance.now() - walk.unlockedAt < 500) return; if (mode === 'table') stepOut(1); else if (only) hearEveryone(); else if (mode === 'floor') { leanBack = false; stepOut(1); } }
+  if (e.key === 'Escape') { if (walk.locked || performance.now() - walk.unlockedAt < 500) return; if (mode === 'table') stepOut(1); else if (only) heardEnough(); else if (mode === 'floor') { leanBack = false; stepOut(1); } }
   else if (e.key === ' ' && (mode === 'table' || (mode === 'floor' && building)) && !spaceTaken(e.target)) { e.preventDefault(); (mode === 'table' ? director : floorVoice).togglePause(); }
   else if (line && mode === 'table' && /^(ArrowLeft|ArrowRight|Home|End)$/.test(e.key) && !(e.target as HTMLElement)?.closest?.('[role=slider], input, textarea')) {
     // (seated, the arrows step through the conversation: one comment, ten with Shift; Home and End: its ends)
@@ -2431,6 +2453,7 @@ if (params.has('debug')) (window as any).__dbg = {
   walkTo: (x: number, z: number) => walk.goTo(new THREE.Vector3(x, 0, z)),
   lookAt: (x: number, z: number) => { walk.yaw = Math.atan2(x - walk.pos.x, z - walk.pos.z); },
   sit: () => sit(bestSpot()),
+  profile: (name: string) => showProfile(name),
   peeking: () => !!preview,
   /** things indoors whose shaders aren't built yet */
   backstage: () => backstage,
@@ -2694,10 +2717,11 @@ if (recording) {
     if (linked && sync.head?.tower.includes(linked)) { deepLinked = true; after(1.2, () => enterFloor(linked)); }
     else if (autopilot) after(4, () => sync.head && enterFloor(sync.head.tower[0]));
   }, lost.length ? 'Come back in' : 'Enter the tower');
-  // keep the conversation going when the tab is hidden (rAF stops; a timer keeps scheduling audio)
+  // keep the conversation going when the tab is hidden (rAF stops; a timer keeps scheduling audio); and, if you're up to date
+  // with it, wait there for the next to say something
   let bg = 0;
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden && (mode === 'table' || (mode === 'floor' && building && floorVoice.playing))) bg = window.setInterval(() => frame(0.25, false), 250);
+    if (document.hidden && (mode === 'table' || (mode === 'floor' && building && (floorVoice.playing || (liveOn() && floorVoice.live))))) bg = window.setInterval(() => frame(0.25, false), 250);
     else clearInterval(bg);
   });
 }
