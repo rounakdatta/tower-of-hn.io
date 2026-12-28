@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  floorClock, uOf, tOf, latest, presentAt, openAt, tableAt, talkingAt, floorAt, floorText, stepFloor, flowIn, seatFrom, saidBy, saidAfter, sayIn, isHere, grown, strandOf,
+  floorClock, uOf, tOf, latest, presentAt, openAt, tableAt, talkingAt, floorAt, floorText, stepFloor, flowIn, seatFrom, saidBy, saidAfter, sayIn, isHere, grown, strandOf, saidBefore,
   RoomAt, DWELL, GLOW, TALKING, type TFloor, type TTurn, type FloorClock,
 } from './floortime.ts';
 
@@ -272,7 +272,7 @@ test('one person round the whole floor: everything they said and nothing else, i
 test('hearing one person, a hand on the line goes to their nearest mark and the card says which; left alone, it is in the comment being said', () => {
   const c = floorClock(hnFloor({ people: 356, tables: 58, seed: 7 }))!;
   const count = new Map<string, number>(); for (const x of c.comments) count.set(x.by, (count.get(x.by) ?? 0) + 1);
-  const [name] = [...count].sort((a, b) => b[1] - a[1])[0], theirs = c.comments.filter((x) => x.by === name), M = floorModel(c, undefined, name);
+  const [name] = [...count].sort((a, b) => b[1] - a[1])[0], theirs = c.comments.filter((x) => x.by === name), M = floorModel(c, undefined, { what: `only ${name}`, strand: saidBy(c, name)! });
   const marks = Array.from(M.marks!());
   assert.ok(marks.length > 2 && marks.length === theirs.length);
   let gaps = 0;
@@ -289,6 +289,29 @@ test('hearing one person, a hand on the line goes to their nearest mark and the 
   assert.ok(gaps > 1);
   // everyone's line has no marks: a hand there is in whichever comment was the latest
   const all = floorModel(c); assert.equal(all.marks, undefined); assert.equal(all.at(0.5, true), all.at(0.5));
+});
+
+test('hearing the top comments, whoever said them: the card names the one whose comment it would go to, and the line says what it shows', () => {
+  const c = floorClock(hnFloor({ people: 120, tables: 20, seed: 5 }))!, ids = c.comments.filter((x) => x.i % 9 === 4).map((x) => x.id);
+  const M = floorModel(c, undefined, { what: 'the top comments', strand: strandOf(c, ids) }), marks = Array.from(M.marks!());
+  assert.equal(M.label, 'Floor timeline, the top comments'); assert.equal(marks.length, ids.length);
+  const who = new Set<string>();
+  marks.forEach((u, i) => { const card = M.card(u, true); assert.equal(c.comments[card.k].id, ids[i]); assert.equal(card.by, c.comments[card.k].by); who.add(card.by); });
+  assert.ok(who.size > 1, 'and they are not all one person’s');
+});
+
+test('where it got heated is marked in the place it was said, whatever is being heard; a floor with nothing heated has no such marks', () => {
+  const c = floorClock(hnFloor({ people: 60, tables: 10, seed: 3 }))!, rows = [7, 2, 20];
+  for (const M of [floorModel(c, undefined, null, rows), floorModel(c, 1, null, rows)])
+    assert.deepEqual(Array.from(M.rows!()), [2, 7, 20].map((i) => uOf(c, c.comments[i].at)));
+  assert.equal(floorModel(c).rows, undefined);
+});
+
+test('going back is to the comment before this one, of everybody’s or of those being heard; before the first there is none', () => {
+  const c = floorClock(hnFloor({ people: 60, tables: 10, seed: 3 }))!, st = strandOf(c, [3, 9, 14].map((i) => c.comments[i].id));
+  assert.deepEqual([saidBefore(5), saidBefore(1), saidBefore(0)], [4, 0, -1]);
+  assert.deepEqual([saidBefore(14, st), saidBefore(12, st), saidBefore(9, st), saidBefore(3, st), saidBefore(0, st)], [9, 9, 3, -1, -1]);
+  assert.equal(saidBefore(c.comments.length, st), 14, 'from the end, the last of them');
 });
 
 /** the floor as it was `ago` comments before the end: what somebody who came in then was shown */

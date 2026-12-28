@@ -24,6 +24,8 @@ import { Shared } from './util.ts';
 /** towerd's floors have at most 60 tables */
 export const HALL_TABLES = 64;
 const HALL_CHAIRS = HALL_TABLES * 8;
+/** the light over a table, and what it turns to in a row */
+const LAMPLIGHT = new THREE.Color(0xffd3a6), ROW = new THREE.Color(0xff3a22);
 const Y_AXIS = new THREE.Vector3(0, 1, 0);
 /** a pendant lamp hangs this high over its table */
 export const LAMP_Y = FLOOR_H * 0.8;
@@ -168,7 +170,7 @@ export class HallView {
     this.shades = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), smat, HALL_TABLES + HALL_CHAIRS);
     for (const im of [this.posts, this.tables, this.chairs, this.lamps, this.pools, this.shades]) im.count = 0;
     this.pools.renderOrder = 1; this.shades.renderOrder = SHADE_ORDER;
-    for (let i = 0; i < 3; i++) this.lights.push(new THREE.PointLight(0xffd3a6, 0, 9, 1.6));
+    for (let i = 0; i < 3; i++) this.lights.push(new THREE.PointLight(LAMPLIGHT, 0, 9, 1.6));
     this.fill = new THREE.HemisphereLight(0xf3dfd0, 0x3a2a24, 0);
     this.glow.add(...this.lights, this.fill);
     // the lift, in the glass (setLift puts it where the door is): a dark frame round a warm doorway that brightens as
@@ -254,9 +256,11 @@ export class HallView {
   private warm3 = new Shared(3);
   /** the table each of the three is over, and how far up it is (tests) */
   get shining() { return this.warm3.at.map((table, i) => ({ table, up: this.warm3.up[i] })); }
+  /** how red each of them is (0..1) */
+  private red = [0, 0, 0];
   /** The room's three warm lights, over the tables that need them most (indices, the first the most). `dt` Infinity: at
-   *  once (the camera is cutting). */
-  light(plan: Plan, want: readonly number[], dt: number) {
+   *  once (the camera is cutting). `row`: how heated it is at the first of them (0..1): the light over it goes red with it. */
+  light(plan: Plan, want: readonly number[], dt: number, row = 0) {
     this.warm3.update(want, dt * 3.5, (i, k) => {
       const t = plan.tables[k];
       if (!t) return;
@@ -264,9 +268,15 @@ export class HallView {
       const r = Math.hypot(t.x, t.z), at = t.tall && r > 1 ? 1 - 0.45 / r : 1;
       this.lights[i].position.set(t.x * at, LAMP_Y + 0.2, t.z * at);
       uBounce[i].value.set(t.x, this.group.position.y + (t.tall ? TALL_TOP : TABLE_TOP), t.z, 0);
+      this.red[i] = 0;
     });
     // (an eye sees about the root of a light: turned down evenly, the last of it went in one frame, and a new one was half there in two)
-    this.lights.forEach((l, i) => { const k = this.presence * this.warm3.up[i] ** 2; l.intensity = 9 * k; uBounce[i].value.w = 0.3 * k; });
+    this.lights.forEach((l, i) => {
+      const k = this.presence * this.warm3.up[i] ** 2, to = this.warm3.at[i] === want[0] ? row : 0;
+      this.red[i] += (to - this.red[i]) * (dt === Infinity ? 1 : 1 - Math.exp(-dt * (to > this.red[i] ? 5 : 1.2)));   // (it flares, and cools)
+      l.color.copy(LAMPLIGHT).lerp(ROW, this.red[i] * 0.6);
+      l.intensity = 9 * k; uBounce[i].value.w = 0.3 * k;
+    });
     this.fill.intensity = 0.42 * this.presence + 0.08; uFill.value = this.fill.intensity / Math.PI;
   }
 

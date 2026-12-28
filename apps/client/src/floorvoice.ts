@@ -16,10 +16,10 @@ import { emoGain, type AudioEngine } from './audio.ts';
 import type { TableSpot } from './interior.ts';
 import type { Room } from './room.ts';
 import type { Stage } from './stage.ts';
-import { Performer, Stirs, tone, type Line, type Stir } from './performer.ts';
-import { BEAT, BREATH, HUSH, MORE, goOn, lineEnd, pause, startAt, talking } from './pace.ts';
+import { Performer, RISE_LEAD, Stirs, tone, type Line, type Stir } from './performer.ts';
+import { BEAT, BREATH, HUSH, MORE, goOn, lineEnd, pause, rises, startAt, talking } from './pace.ts';
 import { relax, restingSmile, type Crowd } from './people.ts';
-import { saidAfter, type FloorClock, type Strand } from './floortime.ts';
+import { saidAfter, saidBefore, type FloorClock, type Strand } from './floortime.ts';
 
 /** seconds of audio scheduled ahead */
 const LEAD = 1.0;
@@ -30,6 +30,10 @@ const AHEAD = 3;
 const DRIFT = 600;
 /** after their comment, a speaker stays at the table's front this long (s), unless they speak again */
 const LINGER = 7;
+/** back, when a comment has been going this long (s), is to its own start */
+const BACK = 3;
+/** you're up to date with no more than this many comments still to hear */
+const BEHIND = 2;
 
 /** a comment's words, decoded (`path`: the voicing they're from) */
 interface Ready { side: Sidecar; bufs: AudioBuffer[]; path: string }
@@ -137,8 +141,8 @@ export class FloorVoice {
   private unheard = 0;
   /** the first comment that landed with nothing left to say before it: its writer comes in at once, and is waited for */
   private fresh = Infinity;
-  /** You're up to date: whatever lands next is said as it does. */
-  get live() { return this.over || this.k >= this.fresh; }
+  /** You're up to date: whatever lands next is said as it does (or once the one that came just before it has been). */
+  get live() { return this.over || (this.k >= this.fresh && this.c!.comments.length - this.k <= BEHIND); }
   /** At the end of the floor, and there's something to say after all: a comment has landed, or the voice of one that had none. */
   private more() {
     const c = this.c;
@@ -149,6 +153,38 @@ export class FloorVoice {
     if (k === this.k) this.fresh = Math.min(this.fresh, k);
     this.over = false; this.playing = true;
     this.cursor = Math.max(this.cursor, this.audio.now() + 0.05);
+    this.goTo(k);
+  }
+
+  /** comment i can be heard: it has a voice */
+  voiced(i: number) { return !!this.turnOf.get(this.c?.comments[i]?.id ?? -1)?.v; }
+  /** Where a skip goes: on (`by` 1) to the comment after the one being said (between two: the one that's coming; while one is
+   *  waited for: the one after it); back (-1) to its own start or, just after that, to the one before. To one that can be heard
+   *  now, if there's one close by: a skip into a silence is no skip. -1, or the floor's length: there's none. */
+  skipTo(by: 1 | -1): number {
+    const c = this.c;
+    if (!c) return -1;
+    const n = c.comments.length, now = this.audio.now(), cur = this.current(), soon = cur ? undefined : this.sched.find((s) => s.start > now), at = cur?.i ?? soon?.i ?? this.k;
+    if (by < 0) {
+      if (cur && now - (this.spans.find((x) => x.i === at)?.s0 ?? now) > BACK) return at;
+      let to = saidBefore(at, this.only);
+      while (to >= 0 && !this.voiced(to)) to = saidBefore(to, this.only);
+      return to < 0 && cur ? at : to;
+    }
+    const next = soon ? at : this.after(at);
+    let to = next;
+    for (let k = 0; k < AHEAD && to < n; k++, to = this.after(to)) if (this.voiced(to)) return to;
+    return next;
+  }
+  /** On to comment k, in the middle of whatever is being said: whoever was saying it leaves it there, as if that had been all. */
+  hop(k: number) {
+    if (!this.c) return;
+    const now = this.audio.now();
+    if (this.paused) this.togglePause();
+    for (const s of this.sched) { try { s.src.stop(); } catch { /* done */ } if (this.fronts.has(s.who)) this.fronts.set(s.who, now); }
+    this.sched = []; this.spans = []; this.announced = -1; this.stirs.again();
+    this.over = false; this.playing = true; this.fresh = Infinity;
+    this.from = this.unheard = k; this.cursor = now + 0.05;
     this.goTo(k);
   }
 
@@ -184,6 +220,9 @@ export class FloorVoice {
   onComment: (i: number) => void = () => {};
   /** the floor's last comment has been said */
   onEnd: () => void = () => {};
+  /** it's getting heated at a table: whoever is about to speak there gets to their feet, or leans in on their hands (`at`:
+   *  when, audio time; `strong`: 0..1) */
+  onRow: (spot: TableSpot, at: number, strong: number) => void = () => {};
   /** what's being said stirs the room (performer.ts: Stirs) */
   onStir: (what: Stir, spot: TableSpot) => void = () => {};
   private stirs = new Stirs();
@@ -350,11 +389,17 @@ export class FloorVoice {
       this.sched.push({ clip, side: r.side, turn, start: t, end: lineEnd(t, clip.d, k, r.side.clips.length, !!r.side.partial), who: i, src, i: said.i, spot });
       t += clip.d + BREATH;
     });
-    void perf;
     // (someone still walking over is at the front too, as far as going home goes)
     const at = i >= 0 ? i : this.room.who(turn.by);
     if (at >= 0) { this.room.speaking(at, t); this.fronts.set(at, t); }
-    const first = this.sched.find((x) => x.i === said.i)?.start ?? t;
+    const line = this.sched.find((x) => x.i === said.i), first = line?.start ?? t, feel = tone(r.side);
+    if (line && !this.done && i >= 0 && rises(feel)) {
+      // (as at a table: the chair scrapes back, and both palms come down on the wood)
+      const p = this.crowd.people[i].pose.pos, y = this.crowd.group.position.y, up = first - RISE_LEAD;
+      if (perf.plan(line, this.sched).stand) this.audio.sfxAt('chair', { x: p.x, y: y + 0.4, z: p.z }, up + 0.05);
+      this.audio.sfxAt('thump', { x: spot.pos.x, y: y + 0.76, z: spot.pos.z }, up + 0.3);
+      this.onRow(spot, up + 0.3, feel.I);
+    }
     const sp = this.spans.find((x) => x.i === said.i);
     if (sp) { sp.s1 = t; sp.partial = !!r.side.partial; } else this.spans.push({ i: said.i, s0: first, s1: t, partial: !!r.side.partial });
     if (this.spans.length > 8) this.spans.shift();

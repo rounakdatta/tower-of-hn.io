@@ -101,16 +101,16 @@ export class Find {
     if (q === this.q) return;
     this.q = q; this.asked++; clearTimeout(this.timer);
     if (!q) { this.choose(); return; }
-    this.show_(null);
+    this.matches(null);
     if (q.length < 2) return;
     this.timer = window.setTimeout(() => {
       const me = ++this.asked;
       get(`/find/${this.host.story()}?q=${encodeURIComponent(q)}`, 12).then((r) => (r.ok ? r.json() as Promise<Found> : Promise.reject(new Error(String(r.status)))))
-        .then((f) => { if (me === this.asked) this.show_(f); }, () => { if (me === this.asked) this.show_(null, true); });
+        .then((f) => { if (me === this.asked) this.matches(f); }, () => { if (me === this.asked) this.matches(null, true); });
     }, 280);
   }
   /** who and what matches (`found` null: the words are still being looked for, or can't be) */
-  private show_(found: Found | null, failed = false) {
+  private matches(found: Found | null, failed = false) {
     const q = this.q, low = q.toLowerCase(), names = this.host.people().filter((p) => p.name.toLowerCase().includes(low));
     names.sort((a, b) => Number(b.name.toLowerCase().startsWith(low)) - Number(a.name.toLowerCase().startsWith(low)) || b.said - a.said || (a.name < b.name ? -1 : 1));
     const rows: Parameters<Find['write']>[0] = names.slice(0, 3).map((p) => ({ html: `<span class="name">${marked(p.name, q)}</span><span class="long">${count(p.said, 'comment')}</span>`, go: () => this.host.person(p.name) }));

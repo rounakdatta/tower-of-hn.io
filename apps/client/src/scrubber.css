@@ -52,8 +52,11 @@ body:is(.reply-open, .card-open) .tl * { pointer-events:none }
 .tl:is([data-state="open"], [data-state="drag"]) .tl-band { opacity:.7 }
 /* the one person being heard: a mark across the line at everything they said, at rest too */
 .tl-marks { position:absolute; left:0; right:0; top:calc(var(--hair) / 2 - 3px); height:6px; pointer-events:none }
-.tl-mark { position:absolute; left:0; top:0; width:100%; height:100%; display:block; overflow:visible }
+.tl-mark, .tl-row { position:absolute; left:0; top:0; width:100%; height:100%; display:block; overflow:visible }
 .tl-mark path { fill:var(--hn) }
+/* where it got heated: red, as a row is everywhere else (a floor's tick by the lift, a table's sign). Quiet at rest */
+.tl-row path { fill:#ff5a4e } .tl-row { opacity:.6; transition:opacity .2s }
+.tl:is([data-state="open"], [data-state="drag"]) .tl-row { opacity:1 }
 /* the rule the floor's line keeps where Hacker News says nothing (when people leave), under the card's words, once */
 .tl-note { margin-top:5px; font-size:11.5px; line-height:1.35; color:var(--mute); white-space:normal }
 .tl-note:empty { display:none }

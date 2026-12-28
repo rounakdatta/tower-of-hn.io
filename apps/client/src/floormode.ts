@@ -164,8 +164,8 @@ export class FloorMode {
   get liveliest(): readonly number[] { return this.lit; }
   /** `heard`: the table being heard: yours, or the one whoever is speaking is at, to their last word (the floor's clock
    *  has moved on to the next comment by then). -1, nobody speaking: the one the clock is at. `cut`: the picture has cut,
-   *  so the lights do too. `mine`: the table you're on your feet beside (-1: none) */
-  frame(now: number, dt: number, heard = -1, cut = false, mine = -1) {
+   *  so the lights do too. `mine`: the table you're on your feet beside (-1: none). `row`: how heated what's being said is */
+  frame(now: number, dt: number, heard = -1, cut = false, mine = -1, row = 0) {
     const c = this.clock, plan = this.plan;
     if (!c || !plan) return;
     this.hall.update(now);
@@ -202,7 +202,7 @@ export class FloorMode {
         if (chat(this.chats[k], now, this.places[k], this.free, talking, listen)) this.audience.chat(k, this.chats[k]);
       }
     }
-    this.hall.light(plan, lamps, cut ? Infinity : dt);
+    this.hall.light(plan, lamps, cut ? Infinity : dt, row);
   }
 
   /** how many are in the room, of those whose place is at each table */

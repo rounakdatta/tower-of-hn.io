@@ -351,6 +351,12 @@ export function saidAfter(c: FloorClock, i: number, only?: Strand | null): numbe
   for (let j = 0; j < only.said.length; j++) if (only.said[j] > i) return only.said[j];
   return c.comments.length;
 }
+/** ...and the one before it. -1: there's none. */
+export function saidBefore(i: number, only?: Strand | null): number {
+  if (!only) return i - 1;
+  for (let j = only.said.length - 1; j >= 0; j--) if (only.said[j] < i) return only.said[j];
+  return -1;
+}
 
 /** The comment `step` comments from the one at t (arrow keys: one; Shift: ten), clamped to the floor: its moment.
  *  `only`: just these comments (a table's, seated; one person's, hearing only them). */
