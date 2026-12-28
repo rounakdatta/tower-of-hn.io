@@ -431,12 +431,11 @@ test('a palm comes down on the table and the camera feels it; not for anybody wh
   test.skip(phone(), 'once is enough');
   const jolts: Record<string, number> = {};
   for (const reducedMotion of ['no-preference', 'reduce'] as const) {
-    await page.emulateMedia({ reducedMotion }); await enter(page, 'onepassword', '&narrate&t=30m');
-    await page.locator('#look').click(); await page.getByRole('dialog', { name: /^Find a comment/ }).getByRole('button', { name: /^Heated moments/ }).click();
+    await page.emulateMedia({ reducedMotion }); await enter(page, 'onepassword', '&narrate&t=134m');   // (somebody in a chair gets up out of it, 42 s on)
     // (a jolt is there and back from one frame to the next: nothing else the camera does is, whether it's still, on its way or turning)
     jolts[reducedMotion] = await page.evaluate(async () => {
       const t = (window as unknown as { __tohn: T }).__tohn, x: number[] = []; let most = 0, cuts = -1;
-      for (let n = 0; n < 30 * 150; n++) {
+      for (let n = 0; n < 30 * 50; n++) {
         t.frame(1 / 30, false); if (n % 12 === 11) await new Promise((r) => setTimeout(r));
         const v = t.floorView(); if (v.cuts !== cuts) { x.length = 0; cuts = v.cuts; }
         x.push(v.cam[0]); if (x.length > 5) x.shift(); if (x.length < 5) continue;
@@ -451,9 +450,9 @@ test('a palm comes down on the table and the camera feels it; not for anybody wh
 
 test('on to the next in the last second before they get up: their chair and their palms are heard once, on foot and at a table', async ({ page }) => {
   const more: Record<string, number> = {}, noises = () => page.evaluate(() => (window as unknown as { __tohn: T }).__tohn.timeline().filter((x: { url: string }) => /^sfx:(chair|thump)$/.test(x.url)).length);
-  for (const [where, t, k] of [['on foot', '134m', -1], ['at a table', '307m', 41]] as const) {
+  for (const [where, t, k] of [['on foot', '134m', -1], ['at a table', '132m', 2]] as const) {
     await enter(page, 'onepassword', `&narrate&t=${t}`); if (k >= 0) await call(page, 'sit', k);
-    const was = await until(page, 'somebody about to get up', (t) => { const s = t.saying(); return s && t.timeline().some((x: { url: string; when: number }) => x.url === 'sfx:thump' && x.when > t.clock() + 0.3) ? { id: s.id as number } : null; }, 0, 120, 1 / 30);
+    const was = await until(page, 'somebody about to get up', (t) => (t.timeline().some((x: { url: string; when: number }) => x.url === 'sfx:thump' && x.when > t.clock() + 0.3) ? { id: (t.saying()?.id ?? 0) as number } : null), 0, 120, 1 / 30);
     const planned = await noises(); expect(planned, where).toBeGreaterThan(1);
     await press(page.locator('#skip')); await next(page, was.id); more[where] = (await noises()) - planned;
   }
