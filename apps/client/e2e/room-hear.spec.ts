@@ -3,7 +3,7 @@
 // people asked for the week it was launched. The scene's clock stepped by hand; the mouse, the finger and the keys are real.
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
-import { call, enter, floor, named, same, step, until } from './room/drive.ts';
+import { bend, brief, call, enter, floor, named, same, step, until } from './room/drive.ts';
 
 type T = Record<string, (...a: any[]) => any>;
 interface Said { i: number; id: number; at: number; table: number; by: string }
@@ -137,6 +137,7 @@ test('up to date: it says so; whatever lands is said there and then, by whoever 
 });
 
 test('the newest comments have no voice yet: Live is the newest that can be heard, and says so at once; then each of them is gone to, and heard as its voice lands; with more than a handful of those to hear, you\'re behind', async ({ page }) => {
+  await bend(page, /\/n50\/live\/c\/\d+\.f1\.json$/, (side) => brief(side, 4));
   const hn = await landing(page, 'n50', 4);
   await enter(page, 'n50', ',live&narrate&t=2h');
   const live = page.getByRole('button', { name: 'Live' }), says = async (on: boolean, when: string) => { await step(page, 1); await expect(live, when).toHaveAttribute('aria-pressed', String(on)); };

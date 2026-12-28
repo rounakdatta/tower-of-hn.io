@@ -381,8 +381,8 @@
   /* the timeline's card and the caption share the bottom of the picture: while the card shows, the caption steps up over
      it, and the code that's up over the caption; while a drag holds the conversation, the caption (the words from before
      the drag) goes */
-  body:has(#timeline:is([data-state="open"], [data-state="drag"]):not([data-card="off"])) :is(#subs, #subs:not(.beside) ~ #code) { translate:0 -86px }
-  @media (max-height: 500px) { body:has(#timeline:is([data-state="open"], [data-state="drag"]):not([data-card="off"])) :is(#subs, #subs:not(.beside) ~ #code) { translate:0 -61px } }
+  body:not(.card-open):has(#timeline:is([data-state="open"], [data-state="drag"]):not([data-card="off"])) :is(#subs, #subs:not(.beside) ~ #code) { translate:0 -86px }
+  @media (max-height: 500px) { body:not(.card-open):has(#timeline:is([data-state="open"], [data-state="drag"]):not([data-card="off"])) :is(#subs, #subs:not(.beside) ~ #code) { translate:0 -61px } }
   body.scrubbing #subs { opacity:0 }
   /* beside whoever is talking (subtitles.ts): their name, how they're saying it, then the words, over a soft shade of its own */
   body #subs.beside { left:0 !important; top:0; bottom:auto !important; width:max-content; max-width:min(352px, 27vw); text-align:left; font-size:clamp(16px, 1.35vw, 20px); line-height:1.4; translate:none !important }
