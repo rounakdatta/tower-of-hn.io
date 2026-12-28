@@ -178,6 +178,10 @@ test('the keys step one comment (or ten), on the floor or at one table, and neve
   assert.equal(stepFloor(c, tb.times[0], 1, tb), tb.times[1] ?? tb.times[0]);
   assert.equal(seatFrom(tb, 0), tb.said[0], 'a seat before its table opened plays from its first comment');
   assert.equal(seatFrom(tb, tb.times[tb.times.length - 1] + 99), tb.said[tb.said.length - 1]);
+  // nobody sits down to a silence: the last of them that can be heard, if it's close by; else the last, to be waited for
+  const few = { said: [2, 5, 6, 9, 14, 20], times: [1, 2, 3, 4, 5, 6] }, from = (t: number, ...voiced: number[]) => seatFrom(few, t, (i) => voiced.includes(i));
+  assert.equal(from(9, 5, 6, 9), 9); assert.equal(from(9, 6), 6); assert.equal(from(9, 2, 5), 20, 'too long ago'); assert.equal(from(9), 20);
+  assert.equal(from(4, 14, 20), 9, 'never one that has yet to be said'); assert.equal(from(0, 20), 2);
 });
 
 test('what the slider says aloud, and the line\'s histogram counts every arrival once', () => {

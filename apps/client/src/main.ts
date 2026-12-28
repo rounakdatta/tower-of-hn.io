@@ -1629,7 +1629,9 @@ function sit(s: TableSpot | undefined, push = false) {
   if (building && !s.bar && floorMode.clock) {
     const c = floorMode.clock, tb = c.tables[s.index], byId = new Map(s.table.turns.map((u) => [u.id, u]));
     s.table = { ...s.table, turns: Array.from(tb.said, (i) => byId.get(c.comments[i].id)!).filter(Boolean) };
-    let i = seatFrom(tb, floorMode.t);
+    // (the newest have no voice yet, more often than not: whoever spoke just before them does, if they're still here. Somebody
+    // you've just seen waited for there still is)
+    let i = seatFrom(tb, floorMode.t, (k) => (floorVoice.playing && k === floorVoice.at) || (!!byId.get(c.comments[k].id)?.v && floorMode.here(c.comments[k].person)));
     // (whoever is at your table already stays, and whoever is on their way there comes: turned back half way as you sat down,
     // they'd be called over again a moment later. The rest go back to theirs)
     floorVoice.stop(crowd.shown().filter((i) => room.bound(i) === s)); hearEveryone(); floorBefore = null; follow = false; overhead = false;

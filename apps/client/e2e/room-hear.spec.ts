@@ -213,6 +213,24 @@ test('the newest comments have no voice yet: Live is the newest that can be hear
   await says(false, 'six behind'); await press(live); await says(true, 'caught up again'); expect((await next(page, last)).id).toBe(ids[5]);
 });
 
+test('none of the newest can be heard yet: Live goes to whoever wrote the last of them, and they\'re seen to be waited for, on foot and once you\'ve sat down there; and heard as their voice lands', async ({ page }) => {
+  const hn = await landing(page, 'n50', 14); await enter(page, 'n50', ',live&narrate&t=1h');
+  const all = await comments(page), last = all[all.length - 1], dots = page.locator('#waiting');
+  await press(page.getByRole('button', { name: 'Live' }));
+  await until(page, 'about to say something', () => document.getElementById('waiting')!.classList.contains('show'), 0, 4, 1 / 30); expect((await floor(page)).by).toBe(last.by);
+  await step(page, 90); await expect(dots, 'the camera is with them').toBeInViewport(); expect(await following(page)).toBe(true);
+  if (!phone()) { await call(page, 'sit', last.table); await step(page, 60); expect((await call<{ id: number }[]>(page, 'turns'))[(await call<{ k: number }>(page, 'position')).k].id).toBe(last.id); }
+  await hn.voice(last.id); await heard(page, last.id);
+});
+
+test('sitting down where the last of them has no voice yet, you hear whoever spoke just before; and then them, as theirs lands', async ({ page }) => {
+  const hn = await landing(page, 'n50'); await enter(page, 'n50', ',live&narrate&t=2h'); await press(page.getByRole('button', { name: 'Live' })); await rest(page);
+  const to = (await comments(page)).pop()!, [one] = await hn.land([{ by: 'first', to: to.id }]); await heard(page, one, 40);
+  const [two] = await hn.land([{ by: 'second', to: one, mute: true }]); await until(page, 'nobody waited for any more', (t) => !t.floor().playing, 0, 60);
+  await call(page, 'sit', to.table); await until(page, 'somebody speaking there', (t, id) => t.saying()?.id === id, one, 5, 1 / 30);
+  await hn.voice(two); await heard(page, two, 40);
+});
+
 test('up to date, and voices are slow to come, and not in the order people wrote: each is heard as theirs does, once, whatever has been said since; asked for till then; and the room doesn\'t go back in time for them', async ({ page }) => {
   const asks: { next?: number[]; passed?: number[] }[] = []; page.on('request', (r) => { if (r.method() === 'POST' && r.url().endsWith('/want')) asks.push(r.postDataJSON()); });
   const hn = await landing(page, 'n50');
