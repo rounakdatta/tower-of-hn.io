@@ -304,7 +304,8 @@ test('paused when you were up to date, what lands is heard as you ask for it, on
   await press(note); expect(await rest(page), 'each of them once').toEqual([three, two]);
   // in the middle of what somebody's saying: them again, from the top, and what's new isn't said twice
   const [four] = await hn.land([{ by: 'fourth' }]); await expect.poll(async () => { await step(page, 30); return note.textContent(); }, { timeout: 60_000 }).toMatch(/^fourth just commented on/); await rest(page);
-  await call(page, 'skip', -1); await heard(page, four); await press(pause); const [five] = await hn.land([{ by: 'fifth' }]); await offered(page, 'fifth');
+  // (a while on: the next one's note comes at once. A pause doesn't hold the clock here, as it does the sound's own: what they're saying mustn't be over)
+  await step(page, 30 * 46); await call(page, 'skip', -1); await heard(page, four); await press(pause); const [five] = await hn.land([{ by: 'fifth' }]); await offered(page, 'fifth');
   await press(note); await step(page, 1); await expect(back).toHaveText('Resume'); expect(await rest(page)).toEqual([five, four]);
 });
 
