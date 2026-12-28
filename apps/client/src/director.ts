@@ -326,6 +326,9 @@ export class Director {
       if (!r || r.side.clips.length <= this.clipsDone) {
         this.prefetch();
         if (this.cursor < at) {             // we've run dry: show who we're waiting for
+          // (the first you sat down to hear, and their own place is at another table: they come over, as whoever is next does
+          // while somebody speaks. It was twelve seconds of silence, and nobody to look at)
+          if (!this.clipsDone && this.room && !this.spot.bar && this.sync.play('cue')) this.room.callOver(turn.by, this.spot, at);
           const i = this.ix(turn.by);
           this.ui.waiting(i >= 0 ? this.crowd.headPos(i) : null);
           if (!this.waitSince) this.waitSince = now;
