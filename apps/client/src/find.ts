@@ -41,8 +41,10 @@ export class Find {
   private q = ''; private asked = 0; private timer = 0;
   private from: Element | null = null;
   private rows: (() => void)[] = [];
+  private host: FindHost; private button: HTMLElement;
 
-  constructor(private host: FindHost, private button: HTMLElement) {
+  constructor(host: FindHost, button: HTMLElement) {
+    this.host = host; this.button = button;
     const el = this.el;
     el.id = 'find'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', 'Find a comment, or choose what to hear');
     el.innerHTML = '<div class="top"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.4 10.4 14 14"/></svg>'
