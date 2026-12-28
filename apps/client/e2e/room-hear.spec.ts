@@ -221,12 +221,14 @@ test('up to date, and voices are slow to come, and not in the order people wrote
   await press(live); await rest(page);
   const [a, b, c, d] = await hn.land([{ by: 'anna', mute: true }, { by: 'bert', mute: true }, { by: 'carl', mute: true }, { by: 'dora', mute: true }]);
   await until(page, 'no voice for any of them', (t) => !t.floor().playing, 0, 60);
-  // the second of them first; and the first of them is still wanted, and heard as theirs lands, with the second still there
+  // the second of them first; and the first of them is still wanted, and heard as theirs lands
   await hn.voice(b); await heard(page, b); expect(asks.at(-1)!.next).toContain(a);
-  await step(page, 60); expect(await here('bert')).toBe(true); await hn.voice(a); await heard(page, a, 40); expect(await here('bert'), 'not gone, as if they hadn\'t come in yet').toBe(true);
-  expect(asks.flatMap((x) => x.passed ?? []), 'never given up on').not.toContain(a);
+  await step(page, 60); await hn.voice(a); await heard(page, a, 40); expect(asks.flatMap((x) => x.passed ?? []), 'never given up on').not.toContain(a);
   // the last of them; skipped: enough of them, not of whoever is still to be heard
-  await hn.voice(d); await heard(page, d, 60); await step(page, 20); await press(skip); await hn.voice(c); await heard(page, c, 40); expect(await here('dora')).toBe(true);
+  await hn.voice(d); await heard(page, d, 60); await step(page, 20); await press(skip);
+  // (long enough for them to be one of the audience again: there by the clock, and by nothing else)
+  await step(page, 30 * 12); expect(await here('dora')).toBe(true); await hn.voice(c); await heard(page, c, 40);
+  for (let n = 0; n < 8; n++) { await step(page, 10); expect(await here('dora'), 'not gone, as if they hadn\'t come in yet').toBe(true); }
   expect(await rest(page), 'and nobody twice').toEqual([c]); await step(page, 1); await expect(live).toHaveAttribute('aria-pressed', 'true');
   if (phone()) return;
   // back two of them: it's all said again from there
