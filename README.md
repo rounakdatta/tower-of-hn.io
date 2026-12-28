@@ -54,12 +54,15 @@ open http://127.0.0.1:5288
     - Any path through the line lands on the same room as going there directly. `?t=` links a moment.
   - **Desktop:** click the floor and the mouse looks around (Esc gives it back); WASD or the arrows walk, Shift hurries. A dot in the middle aims: click someone to see their card, a table to go to it. E sits down.
   - **Phone:** the left thumb walks (a stick appears where it lands), the right thumb looks round; tap a table to go to it, someone to see their card.
-  - **One person, round the whole floor.** A card has their photo, taken where they stand, and a button to hear everything they said here, in order, at whichever tables. Esc (or Everyone) gives you the floor back.
+  - **Skip** (J, or the button) goes on to the next comment that can be heard; K goes back, first to the start of this one.
+  - **New comments join while you're there** (the `live` switch): their writer walks in and says it, at the table it answers or a new one, and nobody already there moves. With hours still to hear, it's a note to press ("hear it now", and then on from where you were); **Live** goes straight to the newest.
+  - **Choose what to hear** (the magnifier by the title, or /): the top comments, in Hacker News's own order (it doesn't publish a comment's points), the heated moments with what set them off, or the comments that mention a word. Each says how long it takes.
+  - **One person, round the whole floor.** A card has their photo, taken where they stand, and a button to hear everything they said here, in order, at whichever tables. Esc (or Everyone) gives you the floor back. Everyone has the same voice and face on every floor: somebody you've heard elsewhere says so ("heard on floor 4"), and their card leads to the other floors they're talking on.
   - **Names** stand on the tables near you, in front of whoever sits there. **Signs** over the nearest tables say what each is about (its opener's first words) and how far it had got at the floor's moment.
   - **The map** (top right) shows the whole building: the tables lit as lively as they are, everyone in the room, the lift, and the table that's speaking. Tap a table to go there: on foot if it's near, over the hall if it isn't. Under a finger the map opens big first, with what the tables are about.
   - Whoever speaks says it at their table: from their chair if they have one, otherwise stepping out of the crowd to its front. The crowd turns to look.
   - **The other tables go on talking**, among themselves, and you hear that they are: a murmur made of this floor's own voices that nobody could follow, more of it the closer you lean in. Under it all is a crowd as full as the room is; a laugh goes round when a joke lands, someone puts a mug down, and steps go by. (The recordings are CC0; `tools/roomsounds.py` has whose.)
-- **Table.** Space pauses, N moves to the next table, Esc stands you up, M mutes. The floor's line stays along the bottom, with your table's stretch lit; drag it to hear from any comment, or step with the arrows.
+- **Table.** Space pauses, J and K (or the arrows) go on and back a comment, N moves to the next table, Esc stands you up, M mutes. The floor's line stays along the bottom, with your table's stretch lit; drag it to hear from any comment, or step with the arrows.
   - Words are said the way a person reads them aloud: "$1.2T" is "1.2 trillion dollars", "LLMs" is "L L Ms", and a link is where it goes ("a GitHub link", "a link to N Y Post dot com"). See `docs/SPEECH.md`.
   - Links are held up as placards you can click.
   - When someone quotes the comment they're answering, its author speaks the quote.
@@ -72,7 +75,7 @@ open http://127.0.0.1:5288
 The voice and the tags drive the performance, and nothing is canned:
 - **Faces that follow the sound.** Every clip carries the sounds it's made of, each with how long it lasts. Lips close on a *p*, round on an *oo* and spread on an *ee*; brows and a nod land on the stressed syllable, and blinks come in the breaths. (Clips voiced before the sounds were kept move with the loudness.)
 - **Turning to people.** Whoever replies turns to the person they're answering: shoulders part of the way, head the rest, eyes ahead of the head. Listeners watch the speaker, and everyone's eye-line tilts up to someone standing.
-- **Standing up.** A heated reply (angry, or a strong disagreement) starts before the other person has finished. The speaker leans over the table, pushes off it (a thump on the wood, and the lens feels it), the chair scrapes back, and they stand and glare down at whoever they're answering. The room turns to look.
+- **Standing up.** A heated reply (angry, or a strong disagreement) starts before the other person has finished. The speaker leans over the table, pushes off it (a thump on the wood, and the lens feels it), the chair scrapes back, and they stand and glare down at whoever they're answering. The room turns to look, the lamp over them goes red, and the floor's line has it marked. (It's what is said that does it: each comment's feeling, how strong it is, and whether it disagrees. How deep in the thread it is has no part in it.)
 - **Hands.** One gesture a phrase or so, as often as the feeling moves them, its stroke on the stressed syllable. And by tone:
   - A pointed finger for pushback.
   - Open palms for questions.
@@ -127,7 +130,7 @@ It runs on the homelab (`homelab.setup/kubernetes/apps/towerofhn`), at https://t
 
 Both images are private, in GHCR. `docs/DEPLOY.md` covers the costs and the reasoning.
 
-- **Switches.** How the room plays is switched in towerd's `CLIENT_FLAGS` and carried to every page in `head.json`. The live site runs `stream,cue,quick,crowd,timeline,floor,fast`; `reply` (replying to HN) is off. `docs/LAUNCH.md` has each one and how to roll it back; `?play=` tries a set on one page. The hall as it looks and sounds since 0.5.22 has no switch: roll the web image back to 0.5.19 for the one before.
+- **Switches.** How the room plays is switched in towerd's `CLIENT_FLAGS` and carried to every page in `head.json`. The live site runs `stream,cue,quick,crowd,timeline,floor,fast,live`; `reply` (replying to HN) is off. `docs/LAUNCH.md` has each one and how to roll it back; `?play=` tries a set on one page. The hall as it looks and sounds since 0.5.22 has no switch: roll the web image back to 0.5.19 for the one before.
 - **Support.** `SPONSOR_URL` (GitHub Sponsors) and `SPONSOR_COFFEE` (Buy Me a Coffee) put two small icons by the name, a line at the foot of the start page and a `/support` page. Unset, nothing of it is in the page.
 - **Release.** Push an annotated tag `vX.Y.Z` on its own; CI builds and pushes both images at that version. Then bump the three image tags in homelab.setup's `values.yaml` (tag AND digest; the voice image is used twice), deploy that branch with `deploy-stuff.yml --ref`, check it, and merge.
 - **Housekeeping is automatic.**

@@ -99,7 +99,7 @@ Everything on the front page is ~19 hours of speech at any moment, so the rankin
      respecting the origin's headers. Immutable files are then cached a year; `head.json`
      (`max-age=1, stale-while-revalidate=10`) about a second, so the origin sees about one request a second per edge
      location, whatever the audience, and a new comment still reaches a listener within one poll (2 s) plus ~1 s.
-   - `/want`, `/profile/*` are POSTs or `no-store`, so they always reach towerd; its own buckets limit them.
+   - `/want`, `/profile/*`, `/find/*` are POSTs or not kept at the edge, so they always reach towerd; its own buckets limit them.
    - towerd also still trusts `CF-Connecting-IP` from Cloudflare's ranges on the main port (an orange-cloud setup
      without the tunnel).
 2. **Then the origin's load is flat**: head.json at ~1/s per POP, immutable files once each, plus /want and /profile.
