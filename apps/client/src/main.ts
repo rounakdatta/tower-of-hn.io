@@ -1791,7 +1791,7 @@ if (!matchMedia('(hover: none)').matches) document.getElementById('skip')!.inser
 /** the sheet: a word to look for, a person, or what there is to hear (find.ts) */
 const find = new Find({
   story: () => activeStory, choices, hearing: () => only?.key ?? 'all', people: () => (floorMode.clock?.people ?? []).map((p) => ({ name: p.name, said: p.comments })),
-  about: (id) => { const x = floorMode.clock?.comments[floorMode.clock.byId.get(id) ?? -1]; return x ? { by: x.by, when: sayIn(x.at) } : null; },
+  about: (id) => { const x = floorMode.clock?.comments[floorMode.clock.byId.get(id) ?? -1], u = x && spots[x.table]?.table.turns.find((u) => u.id === id); return u ? { by: x.by, when: sayIn(x.at), secs: lasts([u]) } : null; },
   hear: (w) => { if (w.key === 'top') localStorage.setItem('tohn-top', '9'); hearSome(w); }, everyone: hearEveryone, person: hearOnly,
   go: (id) => { const i = floorMode.clock?.byId.get(id); if (i !== undefined) hearFrom(i); },
 }, document.getElementById('look')!);
@@ -1966,11 +1966,11 @@ function pictureOf(name: string) {
 }
 // (one voice each, wherever they speak: the first time you hear somebody here whom you've heard on another floor, it says so,
 // for as long as it takes to read: a comment is several captions, and a skip has the first one up before the voice)
-const known = new Heard((() => { try { return localStorage; } catch { return null; } })()), again = { name: '', says: '', till: 0 };
+const known = new Heard((() => { try { return localStorage; } catch { return null; } })()), again = { name: '', on: 0, says: '', till: 0 };
 ui.again = (name) => {
-  if (name === again.name && clock < again.till) return again.says;
+  if (name === again.name && activeStory === again.on && clock < again.till) return again.says;
   const was = activeStory < 0 ? 0 : known.hear(name, activeStory), floor = was ? (sync.head?.tower.indexOf(was) ?? -1) + 1 : 0;
-  Object.assign(again, { name, says: floor ? `heard on floor ${floor}` : '', till: clock + 10 });
+  Object.assign(again, { name, on: activeStory, says: floor ? `heard on floor ${floor}` : '', till: clock + 10 });
   return again.says;
 };
 const profiles = new Map<string, Promise<unknown>>();

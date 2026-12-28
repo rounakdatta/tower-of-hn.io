@@ -137,7 +137,9 @@
   #floorbar.show { opacity:1; visibility:visible; transform:none; pointer-events:auto }
   #ftitle { display:flex; align-items:center; align-self:stretch; gap:9px; min-width:0; font-weight:600 }
   #ftitle > span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis } #ftitle:hover > span { text-decoration:underline } #ftitle .rank { display:inline-block; white-space:pre }
-  #ftitle .only { color:var(--hn); font-weight:700 } #ftitle .nth { color:var(--mute); font-weight:500; margin-left:.5em; font-variant-numeric:tabular-nums }
+  /* (hearing only some of them: what, cut short if it must be; how far through, never) */
+  #ftitle > span:has(.nth) { display:flex } #ftitle .what { min-width:0; overflow:hidden; text-overflow:ellipsis }
+  #ftitle .only { color:var(--hn); font-weight:700 } #ftitle .nth { flex:none; color:var(--mute); font-weight:500; margin-left:.6em; font-variant-numeric:tabular-nums }
   .pill { flex:none; border:1px solid var(--line); background:rgba(255,255,255,.06); border-radius:999px; padding:6px 13px; cursor:pointer; font-size:13px }
   .pill:hover { background:rgba(255,255,255,.12) }
   #look { display:none; padding:6px 10px; line-height:0 } body.floorline #look { display:block } #look + #back { margin-left:-6px }
@@ -267,7 +269,7 @@
     background:rgba(255,255,255,.82); box-shadow:0 2px 12px rgba(0,0,0,.35) }
   /* a card is open: the hint and (on a phone, where the card spans the screen) the table labels, the caption under it and the stick step back */
   body.card-open #hint { opacity:0 }
-  @media (max-width: 899px) { body.card-open :is(#labels, #stick, #subs:not(.beside)) { opacity:0; pointer-events:none } body.card-open #labels .tlabel { visibility:hidden; transition:visibility .6s } }
+  @media (max-width: 899px) { body.card-open :is(#labels, #stick, #subs:not(.beside)) { opacity:0; pointer-events:none } body.card-open #labels .tlabel { visibility:hidden; transition:visibility .6s } body.card-open #controls { opacity:0; visibility:hidden } }
   #profile { position:fixed; left:max(12px, env(safe-area-inset-left)); right:max(12px, env(safe-area-inset-right)); bottom:calc(12px + env(safe-area-inset-bottom)); z-index:6; padding:18px 18px 14px; border-radius:18px; background:rgba(14,16,24,.93);
              border:1px solid var(--line); box-shadow:0 18px 60px rgba(0,0,0,.5);
              opacity:0; visibility:hidden; transform:translateY(16px); pointer-events:none; transition:opacity .3s, transform .3s, visibility .3s; max-height:min(70vh, 560px); overflow:auto }
@@ -309,15 +311,17 @@
   #profile .hear:hover { text-decoration:underline }
   /* what there is to hear, and a word or a person to look for (find.ts): under the title bar, where its button is */
   #find { position:fixed; z-index:7; left:0; right:0; width:min(440px, calc(100vw - 24px)); margin:0 auto; top:calc(max(16px, env(safe-area-inset-top)) + 56px); display:flex; flex-direction:column; max-height:min(66vh, 560px);
-          padding:8px; border-radius:18px; background:rgba(14,16,24,.95); border:1px solid var(--line); box-shadow:0 18px 60px rgba(0,0,0,.5);
+          padding:8px; border-radius:18px; background:rgba(14,16,24,.98); border:1px solid var(--line); box-shadow:0 18px 60px rgba(0,0,0,.5); color-scheme:dark;
           opacity:0; visibility:hidden; transform:translateY(-8px); pointer-events:none; transition:opacity .2s, transform .2s, visibility .2s }
-  #find.show { opacity:1; visibility:visible; transform:none; pointer-events:auto }
+  /* (there from its first moment: nothing that's still to appear can be given the keyboard) */
+  #find.show { opacity:1; visibility:visible; transform:none; pointer-events:auto; transition:opacity .2s, transform .2s, visibility 0s }
+  @media (hover: none) { #find { top:calc(max(16px, env(safe-area-inset-top)) + 66px) } }
   #find .top { display:flex; align-items:center; gap:10px; padding:0 2px 0 11px } #find .top svg { flex:none; stroke:var(--mute) }
   /* (16 px: with anything smaller an iPhone zooms the whole page in as you type) */
   #find input { flex:1; min-width:0; height:40px; padding:0; border:0; background:none; color:var(--ink); font:inherit; font-size:16px; outline:none; -webkit-appearance:none; appearance:none }
   #find input::placeholder { color:var(--mute); opacity:1 } #find input::-webkit-search-cancel-button { display:none }
   #find .x { flex:none; width:36px; height:36px; border:0; border-radius:50%; background:rgba(255,255,255,.07); color:var(--mute); font-size:20px; cursor:pointer }
-  #find .rows { min-height:0; overflow:auto; overscroll-behavior:contain } #find .rows:not(:empty) { margin-top:6px; padding-top:6px; border-top:1px solid var(--line) }
+  #find .rows { min-height:0; overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; scrollbar-color:rgba(255,255,255,.22) transparent } #find .rows:not(:empty) { margin-top:6px; padding-top:6px; border-top:1px solid var(--line) }
   #find .row { display:grid; grid-template-columns:minmax(0, 1fr) auto; gap:2px 14px; align-items:baseline; width:100%; padding:9px 12px; border:0; border-radius:11px; background:none; text-align:left; cursor:pointer }
   #find .row:hover { background:rgba(255,255,255,.07) } #find .row:focus-visible { outline:2px solid #fff; outline-offset:-2px }
   #find .name { font-size:14.5px; font-weight:650; overflow:hidden; text-overflow:ellipsis } #find .row[aria-pressed="true"] .name { color:var(--hn) }
@@ -327,12 +331,12 @@
   #find .said { margin:0; padding:9px 12px 7px; color:var(--mute); font-size:13px } #find .said:empty { display:none }
   body.finding :is(#toast, #hint) { opacity:0 }
   @media (max-height: 480px) { #find { top:max(8px, env(safe-area-inset-top)); max-height:calc(100vh - 16px) } }
-  @media (prefers-reduced-motion: reduce) { #find { transition:none } }
+  @media (prefers-reduced-motion: reduce) { #find, #find.show { transition:none } }
   /* someone whose card you've opened: you know them now */
   #subs .who.met, #labels .tlabel em.met { border-bottom:1px dotted currentColor }
   /* the tower's live line is tower news: not on a floor */
   body:not([data-mode="tower"]) #live { display:none }
-  @media (min-width: 900px) { #profile { left:auto; right:24px; bottom:24px; width:380px } }
+  @media (min-width: 900px) { #profile { left:auto; right:24px; bottom:24px; width:380px } body.floorline #profile { bottom:calc(var(--rail) + 16px) } }
   @media (prefers-reduced-motion: reduce) { #profile .brief.wait { animation:none } }
   #fade { position:fixed; inset:0; background:#000; opacity:0; pointer-events:none; z-index:5; transition:opacity .58s ease-out }
   #fade.dark { opacity:1; transition:opacity .28s ease-in }
@@ -351,7 +355,9 @@
   #toast.act.show { pointer-events:auto; cursor:pointer } #toast .go { color:var(--hn); font-weight:700; margin-left:4px }
   /* inside, a note sits centred under the title bar (clear of the map, which is top right); on a phone, below the map */
   body:not([data-mode="tower"]) #toast { left:0; right:0; width:fit-content; margin:0 auto; top:calc(env(safe-area-inset-top) + 70px); white-space:nowrap; max-width:92vw; overflow:hidden; text-overflow:ellipsis }
-  @media (max-width: 699px) { body[data-mode="floor"] #toast { top:calc(env(safe-area-inset-top) + 176px) } }
+  @media (hover: none) { body[data-mode="floor"] #toast { top:calc(max(16px, env(safe-area-inset-top)) + 66px) } }
+  /* (a long one goes on to a second line: cut short, it lost what it was there to say) */
+  @media (max-width: 699px) { body[data-mode="floor"] #toast { top:calc(env(safe-area-inset-top) + 176px) } body:not([data-mode="tower"]) #toast { white-space:normal; text-align:center; text-wrap:balance; line-height:1.4 } }
   @media (hover: none) {
     .pill { padding:10px 16px; font-size:14px; min-height:40px }
     #controls { gap:10px } #controls .pill { padding:10px 15px }
@@ -398,7 +404,7 @@
   body:has(.tl[data-state="open"]:not([data-card="off"])) #sitdown { opacity:0; visibility:hidden; pointer-events:none }
   body.floorline[data-mode="floor"] #hint { bottom:calc(8.5vh / 2 - 9px) }
   /* (a tablet, or a phone on its side, has the pills in the middle: the words go beside them) */
-  @media (hover: none) and (min-width: 700px) { body.floorline[data-mode="floor"] #hint { left:max(24px, env(safe-area-inset-left)); transform:none; width:auto; max-width:calc(50vw - 160px); text-align:left } }
+  @media (hover: none) and (min-width: 700px) { body.floorline[data-mode="floor"] #hint { left:max(24px, env(safe-area-inset-left)); transform:none; width:auto; max-width:calc(50vw - 150px); text-align:left } }
   /* the caption stands on the button while that's up. A phone on its side has no height to spare: on the line, then. One
      held upright has plenty: over where the button goes, there or not, so the words never move as it comes and goes */
   @media (max-width: 699px) { body.floorline[data-mode="floor"] #subs { bottom:calc(var(--rail) + 72px + env(safe-area-inset-bottom) / 2) } }
@@ -406,22 +412,26 @@
   /* (while the line's card is up the button isn't, and the card has a step of its own: both, on a phone on its side, put
      the words across the speaker's face) */
   body.floorline[data-mode="floor"]:has(#sitdown.show):not(:has(.tl[data-state="open"]:not([data-card="off"]))) #subs { bottom:calc(var(--rail) + 72px + env(safe-area-inset-bottom) / 2) }
-  @media (max-width: 700px), (hover: none) {
+  @media (max-width: 699px), (hover: none) {
     body[data-mode="table"] #hint { display:none }
     #hint { white-space:normal; width:min(92vw, 520px); text-align:center; line-height:1.4 }
     body:not([data-mode="tower"]) :is(#brand, #scrim) { opacity:0; visibility:hidden }   /* the floor's own title bar takes the top */
-    #controls { right:50%; transform:translateX(50%) }
+    /* (as wide as they are: from the middle to the edge is all it was given, and they hung out of that to the right) */
+    #controls { right:50%; transform:translateX(50%); width:max-content; bottom:max(4px, calc(8.5vh / 2 - 16px + env(safe-area-inset-bottom) / 2)) }
     #floorbar { padding-left:12px; gap:8px } #back { padding:6px 10px } #look { padding:0 11px } #look + #back { margin-left:-2px }
     #brand .w { font-size:15px }
     #subs { font-size:15px; width:94vw }
   }
-  /* a phone held upright has no room for all four words at a table: the two whose signs everybody knows go without theirs */
+  /* a phone held upright has no room for all four words at a table: the two whose signs everybody knows go without theirs. Nor
+     in the title bar, for the Y and what's being heard and how far through */
   @media (max-width: 459px) {
+    #ftitle:has(.nth) .y { display:none }
     body[data-mode="table"] #controls { gap:7px }
     body[data-mode="table"] :is(#pause, #skip) { padding-inline:13px } body[data-mode="table"] :is(#pause, #skip) svg { display:block }
     body[data-mode="table"] :is(#pause, #skip) span { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
-    body.replies[data-mode="table"] #controls .pill { padding-inline:11px }
+    body.replies[data-mode="table"] #controls { gap:5px } body.replies[data-mode="table"] #controls .pill { padding-inline:10px }
   }
+  @media (max-width: 359px) { body.replies[data-mode="table"] #controls .pill { padding-inline:8px; font-size:13px } }
   #splash { position:fixed; inset:0; display:grid; place-items:center; z-index:10; background:radial-gradient(ellipse at 50% 70%, rgba(40,22,10,.35), rgba(5,7,14,.82) 60%);
             opacity:0; pointer-events:none; transition:opacity 1.1s; overflow:auto }
   #splash.show { opacity:1; pointer-events:auto }

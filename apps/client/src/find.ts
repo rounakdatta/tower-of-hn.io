@@ -14,8 +14,8 @@ export interface FindHost {
   choices: () => Choice[]; hearing: () => string;
   /** everybody who has said anything on this floor, and how many times */
   people: () => { name: string; said: number }[];
-  /** a comment on this floor: whose it is and how far in ("2 h 10 min in"). Null: it isn't here (yet) */
-  about: (id: number) => { by: string; when: string } | null;
+  /** a comment on this floor: whose it is, how far in ("2 h 10 min in"), and how long it takes to hear (s). Null: it isn't here (yet) */
+  about: (id: number) => { by: string; when: string; secs: number } | null;
   hear: (c: Choice) => void; everyone: () => void; person: (name: string) => void; go: (id: number) => void;
 }
 /** what the server found: each comment's id and the words round what was looked for; and how many it has in all */
@@ -61,8 +61,8 @@ export class Find {
       else if (step) { e.preventDefault(); (at + step < 0 ? this.field : all[Math.min(all.length - 1, at + step)])?.focus(); }
       else if (e.key === 'Enter' && document.activeElement === this.field && this.q && all.length) { e.preventDefault(); this.pick(0); }
     };
-    // (anywhere else on the page puts it away, as it would a menu)
-    addEventListener('pointerdown', (e) => { if (this.open && !el.contains(e.target as Node) && !button.contains(e.target as Node)) this.close(false); }, true);
+    // (a press anywhere else puts it away, as it would a menu, and in the room that's all it does: nobody's off to a table for it)
+    addEventListener('pointerdown', (e) => { if (this.open && !el.contains(e.target as Node) && !button.contains(e.target as Node)) { this.close(false); e.stopPropagation(); } }, true);
     document.body.append(el);
   }
 
@@ -115,7 +115,8 @@ export class Find {
     names.sort((a, b) => Number(b.name.toLowerCase().startsWith(low)) - Number(a.name.toLowerCase().startsWith(low)) || b.said - a.said || (a.name < b.name ? -1 : 1));
     const rows: Parameters<Find['write']>[0] = names.slice(0, 3).map((p) => ({ html: `<span class="name">${marked(p.name, q)}</span><span class="long">${count(p.said, 'comment')}</span>`, go: () => this.host.person(p.name) }));
     const here = (found?.hits ?? []).flatMap(([id, words]) => { const a = this.host.about(id); return a ? [{ id, words, ...a }] : []; });
-    if (here.length > 1) rows.push({ html: `<span class="name all">Hear the ${found!.all > here.length ? `first ${here.length}` : here.length} that mention “${esc(q)}”</span>`, go: () => this.host.hear({ key: 'found', name: `“${q}”`, ids: here.map((x) => x.id), secs: 0 }) });
+    const secs = here.reduce((s, x) => s + x.secs, 0);
+    if (here.length > 1) rows.push({ html: `<span class="name">Hear the ${found!.all > here.length ? `first ${here.length}` : here.length} that mention “${esc(q)}”</span><span class="long">${esc(forHow(secs))}</span>`, go: () => this.host.hear({ key: 'found', name: `“${q}”`, ids: here.map((x) => x.id), secs }) });
     for (const x of here) rows.push({ html: `<span class="name">${esc(x.by)}</span><span class="long">${esc(x.when)}</span><span class="words">${marked(x.words, q)}</span>`, go: () => this.host.go(x.id) });
     this.write(rows, found && !rows.length ? `Nobody on this floor has said “${q}”` : failed ? 'Couldn’t look through the comments just now' : found && !here.length ? 'No comment says it' : !found && q.length > 1 ? 'Looking…' : '');
   }

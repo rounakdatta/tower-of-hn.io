@@ -15,9 +15,9 @@ const press = (l: Locator) => (phone() ? l.tap() : l.click());
 const comments = (page: Page) => call<Said[]>(page, 'floorComments');
 /** until somebody else is speaking than whoever said comment `was`: which comment it is, and how long that took (s) */
 const next = (page: Page, was: number, secs = 12) => until(page, 'the next comment', (t, a) => {
-  const s = t.floorSpeaking() ?? (t.mode() === 'table' ? t.saying() : null), w = globalThis as { __from?: number }; w.__from ??= t.clock();
+  const s = t.floorSpeaking() ?? (t.mode() === 'table' ? t.saying() : null), w = globalThis as { __from?: number }, from = (w.__from ??= t.clock());
   if (!s || s.id === a) return null;
-  const took = t.clock() - w.__from; delete w.__from; return { id: s.id as number, by: s.by as string, took };
+  delete w.__from; return { id: s.id as number, by: s.by as string, took: t.clock() - from };
 }, was, secs, 1 / 30);
 
 /** The floor as the server has it, and what lands on it while the test is there: `land` puts comments on it as towerd would (a
@@ -75,13 +75,13 @@ test('on to the next comment and back, on foot: the button, J and K, whoever is 
   await page.keyboard.press('k'); await step(page, 40);
   const again = await call<{ id: number; left: number }>(page, 'saying'); expect(again.id, 'back, well into it: the same one').toBe(first.id); expect(again.left, 'from its first word').toBeGreaterThan(said.left);
   // paused: a skip is a wish to hear the next one
-  await pause.click(); await expect(pause).toHaveText('Play'); await page.keyboard.press('j'); await step(page, 2); await expect(pause).toHaveText('Pause');
+  await pause.click(); await step(page, 2); await expect(pause).toHaveText('Play'); await page.keyboard.press('j'); await step(page, 2); await expect(pause).toHaveText('Pause');
   expect(ix((await next(page, first.id)).id)).toBe(ix(second.id));
   // (a key with something else to do is left to it)
   const at = (await floor(page)).said; await page.keyboard.press('Control+j'); await step(page, 6); expect((await floor(page)).said).toBe(at);
   // the last one: nowhere to go but the end
   await page.getByRole('slider', { name: /^Floor timeline/ }).focus(); await page.keyboard.press('End'); await page.waitForTimeout(420); await step(page, 3);
-  await until(page, 'the end of the floor', (t) => t.caughtUp()); await page.keyboard.press('j'); await expect(page.locator('#toast')).toHaveText('That was the last comment');
+  await until(page, 'the end of the floor', (t) => !t.floor().playing); await page.keyboard.press('j'); await expect(page.locator('#toast')).toHaveText('That was the last comment');
 });
 
 test('at a table, on and back go along its own comments, by the arrows too; and on from its last one is the next table', async ({ page }) => {
@@ -104,8 +104,8 @@ test('up to date: it says so; whatever lands is said there and then, by whoever 
   await expect(live, 'hours behind').toHaveAttribute('aria-pressed', 'false');
   await press(live);
   const last = await next(page, 0); expect(all.length - 1 - all.findIndex((c) => c.id === last.id), 'the newest that can be heard').toBeLessThan(12);
-  await until(page, 'all of it said', (t) => t.caughtUp()); await expect(live).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.locator('#toast')).toHaveText('That’s everything so far. New comments are said as they land');
+  await until(page, 'nothing after it', (t) => t.caughtUp()); await step(page, 1); await expect(live, 'while the last of them is said').toHaveAttribute('aria-pressed', 'true');
+  await until(page, 'all of it said', (t) => !t.floor().playing); await expect(page.locator('#toast')).toHaveText('That’s everything so far. New comments are said as they land'); await expect(live).toHaveAttribute('aria-pressed', 'true');
   const were = await places(page, names), total = Number(await page.getByRole('slider', { name: /^Floor timeline/ }).getAttribute('aria-valuemax'));
   await step(page, 60);
   const ids = await hn.land([{ by: 'newcomer', to: all[4].id }, { by: 'opener' }, { by: all[4].by, to: 77000001 }]);
@@ -121,7 +121,7 @@ test('up to date: it says so; whatever lands is said there and then, by whoever 
     await until(page, `${by}, in the room`, (t, id) => { const s = t.floorSpeaking(); return s?.id === id && s.at; }, ids[k], 4, 1 / 30);
   }
   await same(page, 'the room after they came', false);
-  await until(page, 'up to date again', (t) => t.caughtUp()); await expect(live).toHaveAttribute('aria-pressed', 'true');
+  await until(page, 'up to date again', (t) => t.caughtUp()); await step(page, 1); await expect(live).toHaveAttribute('aria-pressed', 'true');
   expect(Number(await page.getByRole('slider', { name: /^Floor timeline/ }).getAttribute('aria-valuemax')), 'the line runs on to them').toBeGreaterThan(total);
 });
 
@@ -177,6 +177,10 @@ test('the sheet says what there is to hear and how long it takes; the top commen
   }
   await press(open); await expect(row(/^Top comments/)).toHaveAttribute('aria-pressed', 'true'); await press(row(/^Everyone/)); await step(page, 4);
   expect(await call(page, 'hearing')).toBeNull(); await expect(bar).toContainText('1Password');
+  // a press in the room puts it away, and that's all it does: the camera was following, and still is
+  const following = async () => (await call<{ following: boolean }>(page, 'floorView')).following, { width, height } = page.viewportSize()!; expect(await following()).toBe(true);
+  await press(open); await expect(sheet).toBeVisible(); if (phone()) await page.touchscreen.tap(width / 2, height * 0.7); else await page.mouse.click(width / 2, height * 0.8);
+  await expect(sheet).toBeHidden(); await step(page, 10); expect(await following()).toBe(true);
 });
 
 test('a word or a person looked for, by the keyboard: whoever is called that, and every comment with it in; one of them is gone to; and Esc only puts the sheet away', async ({ page }) => {
@@ -188,7 +192,7 @@ test('a word or a person looked for, by the keyboard: whoever is called that, an
   const was = await floor(page); await page.keyboard.type('zz jn'); await expect(said).toHaveText('Nobody on this floor has said “zz jn”'); await expect(rows).toHaveCount(0);
   await step(page, 2); expect([(await floor(page)).mode, (await floor(page)).playing]).toEqual([was.mode, true]);
   await field.fill('AAVC'); await expect(rows.first()).toHaveText(/^aavci\d+ comments$/); await expect(rows.first().locator('b')).toHaveText('aavc');
-  await expect(rows.nth(1)).toHaveText(/^Hear the \d+ that mention “AAVC”$/);
+  await expect(rows.nth(1)).toHaveText(/^Hear the \d+ that mention “AAVC”(under a minute|\d+ min)$/);
   const all = await comments(page), third = rows.nth(2); await expect(third.locator('.name')).toHaveText('aavci');
   // down the list, and Enter: to that comment, with everyone
   for (let n = 0; n < 3; n++) await page.keyboard.press('ArrowDown'); await expect(third).toBeFocused();
@@ -250,7 +254,7 @@ test('a row: the light over the table goes red as it\'s said and cools after; an
   await until(page, 'and done', (t) => t.row() === 0, 0, 200); await step(page, 30 * 4); if (!(await red()).row) expect((await red()).any, 'cooled').toBeLessThan(0.2);
 });
 
-const SIZES = { phone: [[320, 568], [360, 740], [390, 844], [430, 932], [568, 320], [667, 375], [844, 390], [768, 1024], [1024, 768]], desk: [[700, 600], [900, 640], [1024, 700], [1280, 720], [1920, 1080]] };
+const SIZES = { phone: [[320, 568], [360, 740], [390, 844], [430, 932], [568, 320], [667, 375], [844, 390], [768, 1024], [1024, 768]], desk: [[640, 600], [700, 600], [900, 640], [1024, 700], [1280, 720], [1920, 1080]] };
 test('the buttons along the bottom are all there and clear of each other, of the words beside them, and of the line, on any screen, on foot and at a table', async ({ page }) => {
   await page.route(/hacker-news\.firebaseio/, (r) => r.fulfill({ json: null }));
   await enter(page, 'onepassword', ',live,reply&narrate&t=3h'); await named(page);

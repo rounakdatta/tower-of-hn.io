@@ -32,8 +32,8 @@ const DRIFT = 600;
 const LINGER = 7;
 /** back, when a comment has been going this long (s), is to its own start */
 const BACK = 3;
-/** you're up to date with no more than this many comments still to hear */
-const BEHIND = 2;
+/** you're still up to date with this many comments to hear, if they have all landed since you caught up */
+const BEHIND = 4;
 
 /** a comment's words, decoded (`path`: the voicing they're from) */
 interface Ready { side: Sidecar; bufs: AudioBuffer[]; path: string }
@@ -130,6 +130,7 @@ export class FloorVoice {
    *  already): they're heard when their time comes, or now, if there was nothing left to say. */
   grow(floor: Floor, c: FloorClock) {
     if (!this.c) return;
+    if (!this.only && this.k >= this.c.comments.length) this.fresh = Math.min(this.fresh, this.c.comments.length);
     this.floor = floor; this.c = c;
     for (const sp of this.spots) for (const u of sp.table.turns) if (!this.turnOf.has(u.id)) this.turnOf.set(u.id, u);
     this.more();
@@ -141,8 +142,9 @@ export class FloorVoice {
   private unheard = 0;
   /** the first comment that landed with nothing left to say before it: its writer comes in at once, and is waited for */
   private fresh = Infinity;
-  /** You're up to date: whatever lands next is said as it does (or once the one that came just before it has been). */
-  get live() { return this.over || (this.k >= this.fresh && this.c!.comments.length - this.k <= BEHIND); }
+  /** You're up to date: there's nothing after what's being said (or only what has landed meanwhile), and what lands next is said
+   *  next. */
+  get live() { return this.over || (this.playing && this.c!.comments.length - this.k <= (this.k >= this.fresh ? BEHIND : 0)); }
   /** At the end of the floor, and there's something to say after all: a comment has landed, or the voice of one that had none. */
   private more() {
     const c = this.c;
@@ -150,7 +152,6 @@ export class FloorVoice {
     let k = this.unheard;
     while (k < this.k && !this.turnOf.get(c.comments[k].id)?.v) k++;
     if (k >= c.comments.length) return;
-    if (k === this.k) this.fresh = Math.min(this.fresh, k);
     this.over = false; this.playing = true;
     this.cursor = Math.max(this.cursor, this.audio.now() + 0.05);
     this.goTo(k);

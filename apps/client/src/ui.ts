@@ -237,7 +237,7 @@ export class UI {
     const back = $('back');
     back.textContent = p ? 'Everyone' : 'Back';
     if (p) back.setAttribute('aria-label', 'Hear everyone again'); else back.removeAttribute('aria-label');
-    if (p) $('ftitle').firstElementChild!.innerHTML = `${p.one ? `<span class="only">Only</span> ${esc(p.name)}` : `<span class="only">${esc(p.name)}</span>`} <span class="nth">${p.at} of ${p.of}</span>`;
+    if (p) $('ftitle').firstElementChild!.innerHTML = `<span class="what">${p.one ? `<span class="only">Only</span> ${esc(p.name)}` : `<span class="only">${esc(p.name)}</span>`}</span> <span class="nth">${p.at} of ${p.of}</span>`;
     else if (this.header) this.floorHeader(this.header);
   }
   floorHeader(f: { rank: number; title: string; id: number; url?: string } | null) {
