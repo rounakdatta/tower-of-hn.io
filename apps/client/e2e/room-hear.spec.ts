@@ -302,11 +302,16 @@ test('paused when you were up to date, what lands is heard as you ask for it, on
   // two of them, and it's the second you're told of last: the first is still to be heard
   await press(pause); const [two] = await hn.land([{ by: 'second' }]); await offered(page, 'second'); const [three] = await hn.land([{ by: 'third' }]); await offered(page, 'third');
   await press(note); expect(await rest(page), 'each of them once').toEqual([three, two]);
-  // in the middle of what somebody's saying: them again, from the top, and what's new isn't said twice
-  const [four] = await hn.land([{ by: 'fourth' }]); await expect.poll(async () => { await step(page, 30); return note.textContent(); }, { timeout: 60_000 }).toMatch(/^fourth just commented on/); await rest(page);
+});
+
+test('paused as somebody who has just come in was speaking: what\'s new since, now; then them again, from the top; and nobody twice', async ({ page }) => {
+  const hn = await landing(page, 'n50');
+  await enter(page, 'n50', ',live&narrate&t=2h'); await named(page);
+  const note = page.locator('#toast'); await press(page.getByRole('button', { name: 'Live' })); await rest(page);
+  const [one] = await hn.land([{ by: 'first' }]); await expect.poll(async () => { await step(page, 30); return note.textContent(); }, { timeout: 60_000 }).toMatch(/^first just commented on/); await rest(page);
   // (a while on: the next one's note comes at once. A pause doesn't hold the clock here, as it does the sound's own: what they're saying mustn't be over)
-  await step(page, 30 * 46); await call(page, 'skip', -1); await heard(page, four); await press(pause); const [five] = await hn.land([{ by: 'fifth' }]); await offered(page, 'fifth');
-  await press(note); await step(page, 1); await expect(back).toHaveText('Resume'); expect(await rest(page)).toEqual([five, four]);
+  await step(page, 30 * 46); await call(page, 'skip', -1); await heard(page, one); await press(page.locator('#pause')); const [two] = await hn.land([{ by: 'second' }]); await offered(page, 'second');
+  await press(note); await step(page, 1); await expect(page.locator('#back')).toHaveText('Resume'); expect(await rest(page)).toEqual([two, one]);
 });
 
 test('what lands while the last of those you chose is said isn\'t one of them, unless it is', async ({ page }) => {
