@@ -192,7 +192,7 @@ export class FloorVoice {
     // (and is free to be called to another table: whoever had the next thing to say too, somewhere else, was held to the end of
     // what they'd been cut off in, and their voice came from a table they weren't at)
     for (const s of this.sched) { try { s.src.stop(); } catch { /* done */ } const i = this.room.who(s.turn.by); this.room.cutOff(i, now); if (this.fronts.has(i)) this.fronts.set(i, now); }
-    this.sched = []; this.spans = []; this.announced = -1; this.stirs.again();
+    this.sched = []; this.spans = []; this.announced = -1; this.stirs.again(); this.callOff();
     this.over = false; this.playing = true;
     this.from = this.unheard = k; this.cursor = now + 0.05;
     this.goTo(k);
@@ -203,7 +203,7 @@ export class FloorVoice {
     // (a pause of ours suspended the sound: whatever plays next, here or at a table or on the tower, has it back)
     if (this.paused) { this.paused = false; this.audio.ctx?.resume().catch(() => {}); }
     for (const s of this.sched) { try { s.src.stop(); } catch { /* done */ } }
-    this.sched = [];
+    this.sched = []; this.callOff();
     for (const p of this.perfs.values()) p.reset();
     this.perfs.clear();
     this.letGo(stay);
@@ -230,9 +230,14 @@ export class FloorVoice {
   onComment: (i: number) => void = () => {};
   /** the floor's last comment has been said */
   onEnd: () => void = () => {};
-  /** it's getting heated at a table: whoever is about to speak there gets to their feet, or leans in on their hands (`at`:
-   *  when, audio time; `strong`: 0..1) */
-  onRow: (spot: TableSpot, at: number, strong: number) => void = () => {};
+  /** it's getting heated at a table: whoever is about to speak there is getting to their feet, or leaning in on their hands,
+   *  and their palms come down on the wood now (`strong`: 0..1) */
+  onRow: (spot: TableSpot, strong: number) => void = () => {};
+  /** the palms still to come down: when (audio time), and how to call off what would be heard of it */
+  private palms: { spot: TableSpot; at: number; strong: number; off: (() => void)[] }[] = [];
+  /** (gone on, or away) Nobody is getting up after all. Skipped in the last second before somebody did, their chair scraped
+   *  back twice: for the words that were called off, and again for them said. */
+  private callOff() { for (const p of this.palms) for (const off of p.off) off(); this.palms = []; }
   /** what's being said stirs the room (performer.ts: Stirs) */
   onStir: (what: Stir, spot: TableSpot) => void = () => {};
   private stirs = new Stirs();
@@ -300,6 +305,7 @@ export class FloorVoice {
     this.sched = this.sched.filter((s) => s.end > now - 0.25);
     if (this.playing && !this.paused) this.feed(now);
     this.join(now);
+    while (this.palms.length && now >= this.palms[0].at) { const p = this.palms.shift()!; this.onRow(p.spot, p.strong); }
     // each table someone is speaking at acts it (mouths, hands, someone on their feet)
     for (const [spot, perf] of this.perfs) {
       const lines = this.sched.filter((s) => s.spot === spot), cur = talking(lines, now);
@@ -408,9 +414,9 @@ export class FloorVoice {
     if (line && !this.done && i >= 0 && rises(feel)) {
       // (as at a table: the chair scrapes back, and both palms come down on the wood)
       const p = this.crowd.people[i].pose.pos, y = this.crowd.group.position.y, up = first - RISE_LEAD;
-      if (perf.plan(line, this.sched).stand) this.audio.sfxAt('chair', { x: p.x, y: y + 0.4, z: p.z }, up + 0.05);
-      this.audio.sfxAt('thump', { x: spot.pos.x, y: y + 0.76, z: spot.pos.z }, up + 0.3);
-      this.onRow(spot, up + 0.3, feel.I);
+      const off = [this.audio.sfxAt('thump', { x: spot.pos.x, y: y + 0.76, z: spot.pos.z }, up + 0.3)];
+      if (perf.plan(line, this.sched).stand) off.push(this.audio.sfxAt('chair', { x: p.x, y: y + 0.4, z: p.z }, up + 0.05));
+      this.palms.push({ spot, at: up + 0.3, strong: feel.I, off });
     }
     const sp = this.spans.find((x) => x.i === said.i);
     if (sp) { sp.s1 = t; sp.partial = !!r.side.partial; } else this.spans.push({ i: said.i, s0: first, s1: t, partial: !!r.side.partial });

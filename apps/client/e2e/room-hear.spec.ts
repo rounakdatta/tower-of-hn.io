@@ -338,7 +338,7 @@ test('the sheet keeps the keyboard: on the same row as the words come in, and wh
   await page.evaluate(() => (document.activeElement as HTMLElement).blur()); expect(await keys(), 'the keyboard nowhere at all').toEqual(was);
   await page.keyboard.press('Escape'); await expect(sheet).toBeHidden(); await step(page, 2); expect({ ...(await state(page)), said: 0 }).toEqual({ ...was, said: 0 });
   // (and closed, the keys are the room's again)
-  await page.keyboard.press(' '); expect((await state(page)).pause).toBe('Play');
+  await page.keyboard.press(' '); await step(page, 1); expect((await state(page)).pause).toBe('Play');
 });
 
 test('at a table nothing in the sheet is what you\'re hearing; and Everyone has you up from it, the whole floor to hear', async ({ page }) => {
@@ -433,18 +433,31 @@ test('a palm comes down on the table and the camera feels it; not for anybody wh
   for (const reducedMotion of ['no-preference', 'reduce'] as const) {
     await page.emulateMedia({ reducedMotion }); await enter(page, 'onepassword', '&narrate&t=30m');
     await page.locator('#look').click(); await page.getByRole('dialog', { name: /^Find a comment/ }).getByRole('button', { name: /^Heated moments/ }).click();
-    // (from one frame to the next a camera at rest, or gliding, goes on as it was going: a jolt is where it doesn't)
+    // (a jolt is there and back from one frame to the next: nothing else the camera does is, whether it's still, on its way or turning)
     jolts[reducedMotion] = await page.evaluate(async () => {
       const t = (window as unknown as { __tohn: T }).__tohn, x: number[] = []; let most = 0, cuts = -1;
       for (let n = 0; n < 30 * 150; n++) {
         t.frame(1 / 30, false); if (n % 12 === 11) await new Promise((r) => setTimeout(r));
-        const v = t.floorView(); if (v.busy || v.cuts !== cuts) { x.length = 0; cuts = v.cuts; if (v.busy) continue; }
-        x.push(v.cam[0]); if (x.length > 3) { x.shift(); most = Math.max(most, Math.abs(x[2] - 2 * x[1] + x[0])); }
+        const v = t.floorView(); if (v.cuts !== cuts) { x.length = 0; cuts = v.cuts; }
+        x.push(v.cam[0]); if (x.length > 5) x.shift(); if (x.length < 5) continue;
+        const [a, b, c] = [1, 2, 3].map((k) => x[k + 1] - 2 * x[k] + x[k - 1]);
+        if (a * b < 0 && b * c < 0) most = Math.max(most, Math.min(Math.abs(a), Math.abs(b), Math.abs(c)));
       }
       return most;
     });
   }
-  expect(jolts['no-preference'], 'm').toBeGreaterThan(0.004); expect(jolts.reduce).toBeLessThan(0.001);
+  expect(jolts['no-preference'], 'm').toBeGreaterThan(0.005); expect(jolts.reduce).toBeLessThan(0.001);
+});
+
+test('on to the next in the last second before they get up: their chair and their palms are heard once, on foot and at a table', async ({ page }) => {
+  const more: Record<string, number> = {}, noises = () => page.evaluate(() => (window as unknown as { __tohn: T }).__tohn.timeline().filter((x: { url: string }) => /^sfx:(chair|thump)$/.test(x.url)).length);
+  for (const [where, t, k] of [['on foot', '134m', -1], ['at a table', '307m', 41]] as const) {
+    await enter(page, 'onepassword', `&narrate&t=${t}`); if (k >= 0) await call(page, 'sit', k);
+    const was = await until(page, 'somebody about to get up', (t) => { const s = t.saying(); return s && t.timeline().some((x: { url: string; when: number }) => x.url === 'sfx:thump' && x.when > t.clock() + 0.3) ? { id: s.id as number } : null; }, 0, 120, 1 / 30);
+    const planned = await noises(); expect(planned, where).toBeGreaterThan(1);
+    await press(page.locator('#skip')); await next(page, was.id); more[where] = (await noises()) - planned;
+  }
+  expect(more).toEqual({ 'on foot': 0, 'at a table': 0 });
 });
 
 /** The page as a visitor has it: in its own time, with their steps in its history; and it can be put behind another tab */

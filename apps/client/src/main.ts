@@ -239,7 +239,7 @@ floorVoice.onEnd = () => {
   after(2.9, () => enterFloor(next));
 };
 // (palms on the wood: felt too, if the camera is with them)
-floorVoice.onRow = (spot, at, strong) => { if (follow && spot === followSpot) after(Math.max(0, at - audio.now()), () => { if (follow && mode === 'floor') rig.shake(0.006 + strong * 0.008, 0.4); }); };
+floorVoice.onRow = (spot, strong) => { if (follow && spot === followSpot) rig.shake(0.006 + strong * 0.008, 0.4); };
 /** (seated in a building) the moment of the table's comment that's on its way: the room is there until it's said */
 let seatLead = -Infinity;
 director.onTurnAhead = (u) => {
@@ -816,7 +816,7 @@ function hearNew(ids: number[]) {
     const now = floorMode.clock;
     if (sp && now) { floorJumpAt = clock; floorShow(now.comments[at].at, true); sit(sp); }
     else if (was) hear(was, was.by && now ? saidBy(now, was.by) : them, at);   // (they may have said more meanwhile)
-    else if (builtFloor && now) floorVoice.start(builtFloor, now, spots, at);
+    else floorSeek(at);
   } }, st);
 }
 /** Is crowd person i in the middle of a comment, or on their feet only just done with it? They stay, though hours may go by

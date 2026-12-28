@@ -161,7 +161,7 @@ export class Director {
   stop(easing: number[] = []) {
     for (const s of this.sched) { try { s.src.stop(); } catch { /* already done */ } }
     this.sched = []; this.current = null; this.playing = false;
-    this.glances = []; this.events = [];
+    this.glances = []; this.events = []; this.callOff();
     this.rig.drop();                                     // (a cut that was waiting for the dark: the camera is someone else's)
     // only this table's people: the other tables in earshot are acting for themselves now
     this.crowd.settle(this.spot ? this.spot.seats.map((s) => this.ix(s.name)).filter((i) => i >= 0 && !easing.includes(i)) : []);
@@ -281,6 +281,9 @@ export class Director {
   private glances: { i: number; from: number; until: number; at: THREE.Vector3 }[] = [];
   private events: { at: number; fn: () => void }[] = [];
   private later(at: number, fn: () => void) { this.events.push({ at, fn }); }
+  /** the chair and the palms of whoever is getting up: how to call them off (the words they go with aren't said after all) */
+  private noises: (() => void)[] = [];
+  private callOff() { for (const off of this.noises) off(); this.noises = []; }
   private waitSince = 0;
   private callingSince = 0;
   /** person index for a name, if they're at this table (one person per commenter; people come and go) */
@@ -539,11 +542,11 @@ export class Director {
     this.heroAt = Math.max(now + (up.start - at) + 1.25, early ? this.shotUntil : 0); this.heroWho = plan.S; this.heroA = plan.A;
     this.shotUntil = 0; this.reactionAt = 0;
     const seat = this.spot!.seats.find((x) => x.name === this.crowd.people[plan.S].name);
-    if (seat) this.audio.sfxAt('chair', { x: seat.pos.x, y: this.roomY + 0.4, z: seat.pos.z }, up.start - RISE_LEAD + 0.05);
+    this.noises = seat ? [this.audio.sfxAt('chair', { x: seat.pos.x, y: this.roomY + 0.4, z: seat.pos.z }, up.start - RISE_LEAD + 0.05)] : [];
     // palms hit the table as they push up (a heavy one, if they're furious): sound, and the lens feels it
     const push = up.start - at - RISE_LEAD + 0.3;
     if (plan.I >= 0.6) {
-      this.audio.sfxAt('thump', { x: this.spot!.pos.x, y: this.roomY + 0.76, z: this.spot!.pos.z }, up.start - RISE_LEAD + 0.3);
+      this.noises.push(this.audio.sfxAt('thump', { x: this.spot!.pos.x, y: this.roomY + 0.76, z: this.spot!.pos.z }, up.start - RISE_LEAD + 0.3));
       this.later(now + push, () => this.rig.shake(0.006 + plan.I * 0.008, 0.4));
     }
     // and the room turns to look: nearest tables first, a ripple outwards
@@ -1005,7 +1008,7 @@ export class Director {
     k = Math.max(0, Math.min(turns.length - 1, k));
     for (const s of this.sched) { try { s.src.stop(); } catch { /* already done */ } }
     this.sched = []; this.current = null; this.ui.subtitle(null); this.ui.placard(null); this.ui.code(null); this.ui.waiting(null);
-    this.glances = []; this.events = []; this.breaking = []; this.turnStart.clear();
+    this.glances = []; this.events = []; this.callOff(); this.breaking = []; this.turnStart.clear();
     this.perf?.reset();
     this.turnIdx = k; this.clipsDone = 0; this.waitSince = 0; this.callingSince = 0; this.jumpTo = 0;
     this.heroAt = 0; this.staged.clear(); this.stirs.again(); this.reactionAt = 0; this.shotUntil = 0;

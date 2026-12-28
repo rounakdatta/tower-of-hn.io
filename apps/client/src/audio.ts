@@ -274,16 +274,18 @@ export class AudioEngine {
     }
   }
 
-  /** A sound placed in the room, on the scene's audio clock (recorded videos synthesize the same sound when muxing). */
-  sfxAt(kind: 'chair' | 'thump' | 'clink', pos: V3, when: number) {
-    if (this.virtual) { this.log.push({ url: 'sfx:' + kind, when }); return; }
+  /** A sound placed in the room, on the scene's audio clock (recorded videos synthesize the same sound when muxing). Returns
+   *  a way to call it off: what it goes with isn't happening after all. */
+  sfxAt(kind: 'chair' | 'thump' | 'clink', pos: V3, when: number): () => void {
+    if (this.virtual) { const it = { url: 'sfx:' + kind, when }; this.log.push(it); return () => { if (when > this.vclock) this.log = this.log.filter((x) => x !== it); }; }
     const ctx = this.ctx;
-    if (!ctx) return;
+    if (!ctx) return () => {};
     const t = Math.max(ctx.currentTime, when);
     const pan = ctx.createPanner();
     pan.panningModel = 'HRTF'; pan.refDistance = 1.6; pan.rolloffFactor = 0.9;
     pan.positionX.value = pos.x; pan.positionY.value = pos.y; pan.positionZ.value = pos.z;
     pan.connect(this.voiceBus); pan.connect(this.reverbSend);
+    const off = () => pan.disconnect();
     if (kind === 'clink') {
       // two glasses touching across the room: two inharmonic partials, a quick ring
       for (const [f, a, d] of [[2730, 0.05, 0.5], [4120, 0.03, 0.35], [6390, 0.012, 0.2]]) {
@@ -291,7 +293,7 @@ export class AudioEngine {
         const g = ctx.createGain(); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(a, t + 0.003); g.gain.exponentialRampToValueAtTime(0.0001, t + d);
         o.connect(g).connect(pan); o.start(t); o.stop(t + d + 0.05);
       }
-      return;
+      return off;
     }
     if (kind === 'thump') {
       // two palms on a wooden tabletop: a low body and a short knock
@@ -302,7 +304,7 @@ export class AudioEngine {
       const ng = ctx.createGain(); ng.gain.setValueAtTime(0.35, t); ng.gain.exponentialRampToValueAtTime(0.001, t + 0.07);
       o.connect(g).connect(pan); n.connect(lp).connect(ng).connect(pan);
       o.start(t); o.stop(t + 0.32); n.start(t); n.stop(t + 0.12);
-      return;
+      return off;
     }
     // a chair dragged on wood: stick-slip judder (a slowing saw) through two wooden resonances
     const o = ctx.createOscillator(); o.type = 'sawtooth';
@@ -317,6 +319,7 @@ export class AudioEngine {
     }
     g.connect(pan);
     o.start(t); o.stop(t + 0.5); n.start(t); n.stop(t + 0.5);
+    return off;
   }
 
   // ---------------------------------------------------------------- generated buffers
