@@ -63,11 +63,12 @@ export class LiveSync {
     // which answers these polls itself and is up to ~1 s behind the server: this wins that second back, at no cost to
     // the server); every 4 s on the tower (a window lighting a moment later is the same window); every 10 s from a
     // background tab that isn't playing (often left open for hours)
-    let quiet = 0;
+    let quiet = 0, asked = performance.now();
     setInterval(() => {
-      ++quiet;
-      const room = this.play('fast') ? 1 : 2;
-      if (quiet % (this.listening ? room : document.hidden ? 10 : this.relaxed ? 4 : room)) return;
+      const room = this.play('fast') ? 1 : 2, due = this.listening ? room : document.hidden ? 10 : this.relaxed ? 4 : room;
+      // (a browser lets a silent tab in the background have its seconds once a minute: ten of those were ten minutes)
+      if (++quiet < due && performance.now() - asked < due * 1000) return;
+      quiet = 0; asked = performance.now();
       this.poll().catch(() => {});
     }, 1000);
     document.addEventListener('visibilitychange', () => { quiet = 0; if (!document.hidden) this.poll().catch(() => {}); });

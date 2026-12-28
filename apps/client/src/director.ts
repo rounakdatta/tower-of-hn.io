@@ -5,7 +5,7 @@ import type { LiveSync, Floor, Sidecar, Clip, Turn } from './sync.ts';
 import { emoGain, type AudioEngine } from './audio.ts';
 import type { Crowd } from './people.ts';
 import { FACE, Stirs, tone, RISE_LEAD, Performer, type Plan, type Stir } from './performer.ts';
-import { BEAT, BREATH, HUSH, LOOK, MORE, floorLeft, goOn, lineEnd, pause, rises, talking } from './pace.ts';
+import { BEAT, BREATH, HUSH, LOOK, MORE, floorLeft, goOn, lineEnd, pause, rises, skipTo, talking } from './pace.ts';
 import { sayer } from './caption.ts';
 export { FACE };
 import type { TableSpot } from './interior.ts';
@@ -145,7 +145,7 @@ export class Director {
     this.perf?.reset();
     this.perf = new Performer(this.crowd, spot, (n) => this.ix(n), (c, k) => this.pushChair(c, k), (n, v) => this.where(n, v));
     // (a look at a listener that was due at the last table came up here, on top of the view of this one)
-    this.heroAt = 0; this.reactionAt = 0; this.staged.clear(); this.stirs.again();
+    this.heroAt = 0; this.reactionAt = 0; this.staged.clear(); this.stirs.again(); this.turnStart.clear();
     // let the establishing shot breathe (quick: the first voice comes in under the shot, so sitting down is answered at once)
     this.cursor = this.audio.now() + (this.sync.play('quick') ? 0.6 : 1.6);
     for (const s of spot.seats) { const i = this.ix(s.name); if (i >= 0) this.crowd.active.add(i); }
@@ -161,7 +161,7 @@ export class Director {
   stop(easing: number[] = []) {
     for (const s of this.sched) { try { s.src.stop(); } catch { /* already done */ } }
     this.sched = []; this.current = null; this.playing = false;
-    this.glances = []; this.events = [];
+    this.glances = []; this.events = []; this.callOff();
     this.rig.drop();                                     // (a cut that was waiting for the dark: the camera is someone else's)
     // only this table's people: the other tables in earshot are acting for themselves now
     this.crowd.settle(this.spot ? this.spot.seats.map((s) => this.ix(s.name)).filter((i) => i >= 0 && !easing.includes(i)) : []);
@@ -180,6 +180,8 @@ export class Director {
     this.prefetch();
   }
 
+  /** (FLOOR_TIMELINE) More has been said at this table (its spot has it already, after the rest). */
+  grew(more: readonly Turn[]) { for (const u of more) this.onNewReply(u.by); this.prefetch(); }
   /** A newer snapshot of this floor arrived (new turns, or audio became ready). */
   refresh(floor: Floor) {
     if (!this.spot || !this.floor) return;
@@ -279,6 +281,9 @@ export class Director {
   private glances: { i: number; from: number; until: number; at: THREE.Vector3 }[] = [];
   private events: { at: number; fn: () => void }[] = [];
   private later(at: number, fn: () => void) { this.events.push({ at, fn }); }
+  /** the chair and the palms of whoever is getting up: how to call them off (the words they go with aren't said after all) */
+  private noises: (() => void)[] = [];
+  private callOff() { for (const off of this.noises) off(); this.noises = []; }
   private waitSince = 0;
   private callingSince = 0;
   /** person index for a name, if they're at this table (one person per commenter; people come and go) */
@@ -537,11 +542,11 @@ export class Director {
     this.heroAt = Math.max(now + (up.start - at) + 1.25, early ? this.shotUntil : 0); this.heroWho = plan.S; this.heroA = plan.A;
     this.shotUntil = 0; this.reactionAt = 0;
     const seat = this.spot!.seats.find((x) => x.name === this.crowd.people[plan.S].name);
-    if (seat) this.audio.sfxAt('chair', { x: seat.pos.x, y: this.roomY + 0.4, z: seat.pos.z }, up.start - RISE_LEAD + 0.05);
+    this.noises = seat ? [this.audio.sfxAt('chair', { x: seat.pos.x, y: this.roomY + 0.4, z: seat.pos.z }, up.start - RISE_LEAD + 0.05)] : [];
     // palms hit the table as they push up (a heavy one, if they're furious): sound, and the lens feels it
     const push = up.start - at - RISE_LEAD + 0.3;
     if (plan.I >= 0.6) {
-      this.audio.sfxAt('thump', { x: this.spot!.pos.x, y: this.roomY + 0.76, z: this.spot!.pos.z }, up.start - RISE_LEAD + 0.3);
+      this.noises.push(this.audio.sfxAt('thump', { x: this.spot!.pos.x, y: this.roomY + 0.76, z: this.spot!.pos.z }, up.start - RISE_LEAD + 0.3));
       this.later(now + push, () => this.rig.shake(0.006 + plan.I * 0.008, 0.4));
     }
     // and the room turns to look: nearest tables first, a ripple outwards
@@ -599,7 +604,7 @@ export class Director {
       return;
     }
     const replyTo = s.turn.replyTo ? this.perf!.authorOf(s.turn.replyTo) : undefined;
-    const turnNo = this.spot!.table.turns.indexOf(s.turn);
+    const turnNo = this.spot!.table.turns.findIndex((u) => u.id === s.turn.id);
     if (first && turnNo > 0 && turnNo % 5 === 0) { this.wide(now); this.shotUntil = now + 2.4; }
     else if (first && replyTo !== undefined && replyTo >= 0 && replyTo !== s.who && Math.random() < 0.6) { this.overShoulder(replyTo, s.who); this.shotUntil = 0; }
     else {
@@ -950,8 +955,16 @@ export class Director {
     const at = this.audio.now(), turns = this.spot.table.turns;
     const cur = this.sched.find((s) => at >= s.start && at < s.end) ?? this.sched.find((s) => s.start > at);
     if (!cur) return { k: Math.min(this.turnIdx, turns.length - 1), into: 0 };
-    const k = turns.indexOf(cur.turn), t0 = this.turnStart.get(cur.turn.id) ?? cur.start;
+    const k = turns.findIndex((u) => u.id === cur.turn.id), t0 = this.turnStart.get(cur.turn.id) ?? cur.start;
     return { k: k < 0 ? Math.min(this.turnIdx, turns.length - 1) : k, into: Math.max(0, at - t0) };
+  }
+
+  /** Where a skip goes, on (1) or back (-1), along this table's comments (pace.ts). -1, or as many as there are: there's nothing
+   *  that way. */
+  skipTo(by: 1 | -1): number {
+    const turns = this.spot?.table.turns ?? [], now = this.audio.now(), line = talking(this.sched, now) ?? this.sched.find((s) => s.start > now), k = line ? turns.findIndex((u) => u.id === line.turn.id) : -1;
+    const at = k < 0 ? this.turnIdx : k, t0 = this.turnStart.get(turns[at]?.id ?? -1) ?? Infinity;
+    return skipTo(by, at, turns.length, now >= t0 ? now - t0 : null, !!line, (i) => Math.min(turns.length, i + 1), (i) => i - 1, (i) => !!turns[i].v);
   }
 
   /** The establishing shot again (scrubbing: the room filling and emptying is the thing to watch). */
@@ -995,7 +1008,7 @@ export class Director {
     k = Math.max(0, Math.min(turns.length - 1, k));
     for (const s of this.sched) { try { s.src.stop(); } catch { /* already done */ } }
     this.sched = []; this.current = null; this.ui.subtitle(null); this.ui.placard(null); this.ui.code(null); this.ui.waiting(null);
-    this.glances = []; this.events = []; this.breaking = []; this.turnStart.clear();
+    this.glances = []; this.events = []; this.callOff(); this.breaking = []; this.turnStart.clear();
     this.perf?.reset();
     this.turnIdx = k; this.clipsDone = 0; this.waitSince = 0; this.callingSince = 0; this.jumpTo = 0;
     this.heroAt = 0; this.staged.clear(); this.stirs.again(); this.reactionAt = 0; this.shotUntil = 0;

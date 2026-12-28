@@ -1704,7 +1704,7 @@ test('a note has its place to itself: no table\'s sign shows through it', async 
   }
 });
 
-for (const [width, height] of [[844, 390], [667, 375]]) test(`on a phone on its side (${width} × ${height}), the first time you come: the words are never across the face of whoever says them, or under the map`, async ({ page }) => {
+for (const [width, height] of [[844, 390], [667, 375]]) test(`on a phone on its side (${width} × ${height}), the first time you come: the words are never across the face of whoever says them, or under the map or the line's card`, async ({ page }) => {
   test.skip(!test.info().project.use.hasTouch, 'a phone');
   await page.setViewportSize({ width, height });
   await bend(page, /\/onepassword\/live\/head\.json$/, (head) => {
@@ -1733,8 +1733,9 @@ for (const [width, height] of [[844, 390], [667, 375]]) test(`on a phone on its 
       if (!h || t.floorView().busy) continue;
       // the words themselves (the box they're in is as wide as the picture), the middle of the face, the round map
       const words = wordsIn(subs), q = t.project(h.x, h.y - (t.scene().cam[1] - t.towerDebug().cam[1]) - t.towerDebug().roomY, h.z);
+      const line = document.querySelector('#timeline .tl-card')!, l = line.getBoundingClientRect(), under = getComputedStyle(line).visibility === 'visible' && words.some((w) => w.left < l.right && w.right > l.left && w.top < l.bottom - 1 && w.bottom > l.top + 1);
       rows.push({ at: n / 30, who: say.who, card: $('timeline').dataset.state === 'open', seat: $('sitdown').classList.contains('show'),
-        over: [q && across(words, q.x, q.y, q.r * 0.7) && 'their face', across(words, ...map()) && 'the map'].filter(Boolean).join(', ') });
+        over: [q && across(words, q.x, q.y, q.r * 0.7) && 'their face', across(words, ...map()) && 'the map', under && 'the line\'s card'].filter(Boolean).join(', ') });
     }
     return { title, rows };
   });

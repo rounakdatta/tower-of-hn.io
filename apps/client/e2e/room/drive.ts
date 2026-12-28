@@ -88,6 +88,7 @@ export async function drag(page: Page, from: number, to: number, steps = 12, fra
 /** A press on the floor's map, at (x, z) in the room. */
 export async function onMap(page: Page, to: { x: number; z: number }) {
   const map = page.locator('#map'), { R } = await floor(page), phone = !!test.info().project.use.hasTouch;
+  await expect(map, 'up: it fades in in the page\'s own time, however far the scene has been stepped').toBeVisible();
   const press = async () => {
     // (which way is up on it is which way you're looking)
     const b = (await map.boundingBox())!, { cam, target } = await call<{ cam: number[]; target: number[] }>(page, 'scene'), yaw = Math.atan2(target[0] - cam[0], target[2] - cam[2]), c = Math.cos(yaw), n = Math.sin(yaw), k = (b.width / 2 - 5) / R;

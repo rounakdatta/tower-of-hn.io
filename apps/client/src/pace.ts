@@ -34,6 +34,27 @@ export function goOn(i: number, n: number, quiet: number, coming: boolean, after
   return to >= n ? n : quiet > (steps <= NEAR || !coming ? BEAT : HUSH) ? to : -1;
 }
 
+/** back, once a comment has been going this long (s), is to its own start */
+const BACK = 3;
+/**
+ * Where a skip goes: on (`by` 1) to the comment after this one; back (-1) to its own start or, just after that, to the one
+ * before. To one that can be heard (`has`), if there's one close by: a skip into a silence is no skip. `i`: the comment
+ * being said or, with nobody speaking, the next (`n`: there's none left); `into`: how long ago it began (s; null: it
+ * hasn't); `lined`: its words are lined up, so it's what the pause is before (one that's only waited for is passed over).
+ * `n`, or -1: there's nothing that way.
+ */
+export function skipTo(by: 1 | -1, i: number, n: number, into: number | null, lined: boolean, after: (i: number) => number, before: (i: number) => number, has: (i: number) => boolean): number {
+  if (by < 0) {
+    if (into !== null && into > BACK) return i;
+    let to = before(i);
+    while (to >= 0 && !has(to)) to = before(to);
+    return to < 0 && into !== null ? i : to;
+  }
+  const next = into === null && lined ? i : after(i);
+  for (let k = 0, to = next; k < NEAR && to < n; k++, to = after(to)) if (has(to)) return to;
+  return next;
+}
+
 /** the same number for the same comment, 0..1 */
 const dice = (n: number) => { const x = Math.sin((n % 99991) * 12.9898) * 43758.5453; return x - Math.floor(x); };
 

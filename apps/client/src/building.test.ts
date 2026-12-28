@@ -5,9 +5,9 @@
 // way in. Run with: node --test apps/client/src/building.test.ts
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { planFloor, audit, frontOf, cardOf, cardsNear, tableUnder, posts, MOST_POSTS, PLAN, type PlanIn } from './building.ts';
+import { planFloor, growPlan, audit, frontOf, cardOf, cardsNear, tableUnder, posts, MOST_POSTS, PLAN, type Plan, type PlanIn, type PlanPerson, type PlanTable } from './building.ts';
 import { POSTS } from './city.ts';
-import { floorClock } from './floortime.ts';
+import { floorClock, grown, type FloorClock, type TFloor } from './floortime.ts';
 import { hnFloor } from './floorgen.ts';
 
 const planOf = (people: number, tables: number, seed = people) => {
@@ -214,4 +214,60 @@ test('pointing at a table top finds that table and no other, from wherever you l
   assert.ok(plan.tables.filter((t) => tableUnder(plan, eye, at(t.x, top(t), t.z), top)!.table === t.index).length > plan.tables.length * 0.8, 'nearly all can be pointed at from the door');
   assert.equal(tableUnder(plan, eye, { x: 0, y: 1, z: -1 }, top), null, 'the ceiling is no table');
   assert.equal(tableUnder(plan, eye, { x: 0, y: 0, z: -1 }, top), null, 'nor is the far wall');
+});
+
+/** turned to face the way somebody came in, as the building is before anybody sees it (floormode.ts) */
+function turn(plan: Plan, yaw: number) {
+  const c = Math.cos(yaw), s = Math.sin(yaw), at = (q: { x: number; z: number; facing?: number }) => { [q.x, q.z] = [q.x * c + q.z * s, q.z * c - q.x * s]; if (q.facing !== undefined) q.facing += yaw; };
+  for (const t of plan.tables) { at(t); t.seats.forEach(at); }
+  plan.people.forEach(at);
+  plan.yaw += yaw;
+  return plan;
+}
+
+test('whoever comes while you are there gets a place of their own, clear of everybody, and nobody who was there moves', () => {
+  for (const yaw of [0, 2.1]) for (const [people, tables, ago] of [[5, 2, 2], [50, 9, 12], [200, 34, 40], [356, 58, 120], [3000, 58, 60]] as const) {
+    const now = hnFloor({ people, tables, seed: people + 1 }), ids = new Set(floorClock(now)!.comments.slice(0, -ago).map((x) => x.id));
+    let f: TFloor = { tables: now.tables.map((t) => ({ ...t, turns: t.turns.filter((u) => ids.has(u.id)) })).filter((t) => t.turns.length) }, c: FloorClock = floorClock(f)!;
+    const plan = turn(planFloor(c), yaw), was = structuredClone(plan), you = { x: 1, z: 3, r: 0.9 };
+    // (a few at a time, as they land)
+    const all = floorClock(now)!.comments.slice(-ago).map((x) => x.id);
+    for (let k = 0; k < all.length; k += 3) {
+      all.slice(k, k + 3).forEach((id) => ids.add(id));
+      f = grown(f, c, { tables: now.tables.map((t) => ({ ...t, turns: t.turns.filter((u) => ids.has(u.id)) })) })!; c = floorClock(f)!;
+      growPlan(plan, c, [you]);
+    }
+    assert.equal(plan.people.length, c.people.length); assert.equal(plan.tables.length, c.tables.length);
+    assert.deepEqual(plan.people.slice(0, was.people.length), was.people, 'everybody is where they were');
+    assert.deepEqual(plan.tables.slice(0, was.tables.length), was.tables, 'every table is where it was');
+    assert.equal(plan.R, was.R, 'the walls too');
+    const a = audit(plan), fresh = plan.people.slice(was.people.length), at = `${people} people, ${plan.people.length - was.people.length} of them new, turned ${yaw}`;
+    assert.ok(a.closest >= 0.5, `${at}: the closest two are ${a.closest.toFixed(2)} m apart`);
+    assert.deepEqual([a.inLane, a.outside], [0, 0], `${at}: in a lane, or outside`);
+    for (const p of fresh) assert.ok(Math.hypot(p.x - you.x, p.z - you.z) >= you.r, `${at}: somebody came up in front of you`);
+    for (const t of plan.tables.slice(was.tables.length)) assert.ok(plan.tables.every((o) => o === t || Math.hypot(o.x - t.x, o.z - t.z) > o.r + t.r + 0.6), `${at}: a table you can't get round`);
+    // they face their table, and stand by it (a full ring sends them to the next)
+    for (const p of fresh) { const t = plan.tables[p.home], to = Math.atan2(t.x - p.x, t.z - p.z) - p.facing; assert.ok(p.seated || Math.abs(Math.atan2(Math.sin(to), Math.cos(to))) < 1.3, 'with their back to it'); }
+  }
+});
+
+test('an answer to somebody alone at a high table stands at it with them; a new conversation begins at a high table by the glass', () => {
+  const was: TFloor = { tables: [{ root: 1, turns: [{ id: 1, by: 'ann', at: 0 }, { id: 2, by: 'bob', at: 9, replyTo: 1 }] }, { root: 3, turns: [{ id: 3, by: 'cat', at: 20 }] }] }, c = floorClock(was)!, plan = planFloor(c);
+  const f = floorClock(grown(was, c, { tables: [{ root: 3, turns: [...was.tables[1].turns, { id: 4, by: 'dee', at: 30, replyTo: 3 }] }, { root: 5, turns: [{ id: 5, by: 'eve', at: 40 }] }] })!)!;
+  growPlan(plan, f);
+  const [, high, fresh] = plan.tables, [, , cat, dee, eve] = plan.people, edge = (p: PlanPerson, t: PlanTable) => Math.hypot(p.x - t.x, p.z - t.z) - t.r;
+  assert.ok(high.tall && fresh.tall);
+  assert.ok(Math.abs(edge(dee, high) - PLAN.STAND) < 1e-6 && dee.own, 'at the table itself');
+  assert.ok(Math.hypot(dee.x - cat.x, dee.z - cat.z) > 0.6);
+  assert.ok(Math.abs(Math.hypot(fresh.x, fresh.z) - (plan.R - PLAN.WINDOW)) < 1e-6, 'by the glass');
+  assert.equal(fresh.seats[0].who, 4); assert.ok(eve.own);
+});
+
+test('a big hall takes in a newcomer between two frames', () => {
+  const c = floorClock(hnFloor({ people: 3000, tables: 58, seed: 9 }))!, plan = planFloor(c), f = { tables: [...c.tables, { open: 1e6, people: [3000] }], people: [...c.people, { name: 'new', home: 58 }, { name: 'newer', home: 0 }] };
+  const a = performance.now();
+  growPlan(plan, f);
+  const ms = performance.now() - a;
+  assert.equal(plan.people.length, c.people.length + 2);
+  assert.ok(ms < 150, `${ms.toFixed(0)} ms`);
 });

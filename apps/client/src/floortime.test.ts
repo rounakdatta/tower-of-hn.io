@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  floorClock, uOf, tOf, latest, presentAt, openAt, tableAt, talkingAt, floorAt, floorText, stepFloor, flowIn, seatFrom, saidBy, saidAfter, sayIn, isHere,
+  floorClock, uOf, tOf, latest, presentAt, openAt, tableAt, talkingAt, floorAt, floorText, stepFloor, flowIn, seatFrom, saidBy, saidAfter, sayIn, isHere, grown, strandOf, saidBefore,
   RoomAt, DWELL, GLOW, TALKING, type TFloor, type TTurn, type FloorClock,
 } from './floortime.ts';
 
@@ -272,7 +272,7 @@ test('one person round the whole floor: everything they said and nothing else, i
 test('hearing one person, a hand on the line goes to their nearest mark and the card says which; left alone, it is in the comment being said', () => {
   const c = floorClock(hnFloor({ people: 356, tables: 58, seed: 7 }))!;
   const count = new Map<string, number>(); for (const x of c.comments) count.set(x.by, (count.get(x.by) ?? 0) + 1);
-  const [name] = [...count].sort((a, b) => b[1] - a[1])[0], theirs = c.comments.filter((x) => x.by === name), M = floorModel(c, undefined, name);
+  const [name] = [...count].sort((a, b) => b[1] - a[1])[0], theirs = c.comments.filter((x) => x.by === name), M = floorModel(c, undefined, { what: `only ${name}`, strand: saidBy(c, name)! });
   const marks = Array.from(M.marks!());
   assert.ok(marks.length > 2 && marks.length === theirs.length);
   let gaps = 0;
@@ -289,4 +289,86 @@ test('hearing one person, a hand on the line goes to their nearest mark and the 
   assert.ok(gaps > 1);
   // everyone's line has no marks: a hand there is in whichever comment was the latest
   const all = floorModel(c); assert.equal(all.marks, undefined); assert.equal(all.at(0.5, true), all.at(0.5));
+});
+
+test('hearing the top comments, whoever said them: the card names the one whose comment it would go to, and the line says what it shows', () => {
+  const c = floorClock(hnFloor({ people: 120, tables: 20, seed: 5 }))!, ids = c.comments.filter((x) => x.i % 9 === 4).map((x) => x.id);
+  const M = floorModel(c, undefined, { what: 'the top comments', strand: strandOf(c, ids) }), marks = Array.from(M.marks!());
+  assert.equal(M.label, 'Floor timeline, the top comments'); assert.equal(marks.length, ids.length);
+  const who = new Set<string>();
+  marks.forEach((u, i) => { const card = M.card(u, true); assert.equal(c.comments[card.k].id, ids[i]); assert.equal(card.by, c.comments[card.k].by); who.add(card.by); });
+  assert.ok(who.size > 1, 'and they are not all one person’s');
+});
+
+test('where it got heated is marked in the place it was said, whatever is being heard; a floor with nothing heated has no such marks', () => {
+  const c = floorClock(hnFloor({ people: 60, tables: 10, seed: 3 }))!, rows = [7, 2, 20];
+  for (const M of [floorModel(c, undefined, null, rows), floorModel(c, 1, null, rows)])
+    assert.deepEqual(Array.from(M.rows!()), [2, 7, 20].map((i) => uOf(c, c.comments[i].at)));
+  assert.equal(floorModel(c).rows, undefined);
+});
+
+test('going back is to the comment before this one, of everybody’s or of those being heard; before the first there is none', () => {
+  const c = floorClock(hnFloor({ people: 60, tables: 10, seed: 3 }))!, st = strandOf(c, [3, 9, 14].map((i) => c.comments[i].id));
+  assert.deepEqual([saidBefore(5), saidBefore(1), saidBefore(0)], [4, 0, -1]);
+  assert.deepEqual([saidBefore(14, st), saidBefore(12, st), saidBefore(9, st), saidBefore(3, st), saidBefore(0, st)], [9, 9, 3, -1, -1]);
+  assert.equal(saidBefore(c.comments.length, st), 14, 'from the end, the last of them');
+});
+
+/** the floor as it was `ago` comments before the end: what somebody who came in then was shown */
+function before(f: TFloor, ago: number): TFloor {
+  const ids = new Set(floorClock(f)!.comments.slice(0, -ago).map((x) => x.id));
+  return { tables: f.tables.map((t) => ({ ...t, turns: t.turns.filter((u) => ids.has(u.id)) })).filter((t) => t.turns.length) };
+}
+
+test('comments that land while you are there come after everything you have been shown, each in its own time, and nothing that was there moves', () => {
+  for (const [people, tables, ago] of [[2, 1, 1], [50, 9, 1], [200, 34, 25], [356, 58, 90]] as const) for (const seed of [1, 2, 3]) {
+    const now = hnFloor({ people, tables, seed }), was = before(now, ago), a = floorClock(was)!, f = grown(was, a, now)!, b = floorClock(f)!;
+    assert.equal(b.comments.length, a.comments.length + ago, 'every one of them');
+    a.comments.forEach((x, i) => assert.deepEqual({ ...b.comments[i], known: true }, { ...x, known: true }, `comment ${i} is where it was`));
+    a.people.forEach((p, i) => assert.deepEqual([b.people[i].name, b.people[i].enter, b.people[i].home], [p.name, p.enter, p.home], `person ${i} is who they were`));
+    a.tables.forEach((t, k) => assert.deepEqual([b.tables[k].root, b.tables[k].open], [t.root, t.open], `table ${k} is the table it was`));
+    // (and it's the floor somebody coming in now would be shown, but for the order of its tables)
+    const c = floorClock(now)!;
+    assert.deepEqual(b.comments.map((x) => [x.id, x.by, x.replyTo]), c.comments.map((x) => [x.id, x.by, x.replyTo]));
+    b.comments.forEach((x, i) => assert.ok(Math.abs(x.at - c.comments[i].at) < 0.2, `${x.at} is when it was written: ${c.comments[i].at}`));
+    assert.deepEqual(b.tables.map((t) => t.said.length).sort(), c.tables.map((t) => t.said.length).sort());
+  }
+});
+
+test('nothing new is nothing to do: voices landing, a thread re-ranked, comments taken down', () => {
+  const f = hnFloor({ people: 50, tables: 9, seed: 5 }), c = floorClock(f)!;
+  assert.equal(grown(f, c, f), null);
+  assert.equal(grown(f, c, { tables: [...f.tables].reverse().map((t) => ({ ...t, turns: t.turns.slice(0, 1) })) }), null);
+});
+
+test('one that turns up late, or without its time, is as if it had just been said; a reply is with what it answers; a comment taken down keeps its place', () => {
+  const was: TFloor = { tables: [{ root: 1, turns: [{ id: 1, by: 'ann', at: 100 }, { id: 5, by: 'bob', at: 900, replyTo: 1 }] }, { root: 7, turns: [{ id: 7, by: 'cat', at: 1000 }] }] }, a = floorClock(was)!;
+  const now: TFloor = { tables: [
+    { root: 9, turns: [{ id: 9, by: 'dee', at: 1500 }, { id: 11, by: 'eve', replyTo: 9 }] },                      // (nobody told us when)
+    { root: 7, turns: [{ id: 7, by: 'cat', at: 1000 }, { id: 3, by: 'fay', at: 400, replyTo: 7 }] },                // (dead, and vouched for since)
+    { root: 5, turns: [{ id: 5, by: 'bob', at: 900 }, { id: 12, by: 'gil', at: 1600, replyTo: 5 }] },              // (ann's was taken down, and bob's is a thread of its own)
+  ] };
+  const f = grown(was, a, now)!, b = floorClock(f)!;
+  assert.deepEqual(b.comments.map((x) => x.by), ['ann', 'bob', 'cat', 'fay', 'dee', 'gil', 'eve']);
+  assert.deepEqual(b.comments.map((x) => x.table), [0, 0, 1, 1, 2, 0, 2]);
+  assert.deepEqual(f.tables.map((t) => t.root), [1, 7, 9]);
+  assert.equal(b.comments[3].at > 1000 && b.comments[3].at < 1000.01, true, 'just after the last there was');
+  assert.deepEqual(b.comments.slice(4).map((x) => x.at), [1500, 1600, 1600.001]);
+  // (a hall holds so many tables: what doesn't fit is for the next visit, and replies to it with it)
+  assert.deepEqual(floorClock(grown(was, a, now, 2)!)!.comments.map((x) => x.by), ['ann', 'bob', 'cat', 'fay', 'gil']);
+});
+
+test('somebody who had gone and writes again has been there all along: at their own table, with everybody who was in the room still in it', () => {
+  const was: TFloor = { tables: [{ root: 1, turns: [{ id: 1, by: 'ann', at: 0 }, { id: 2, by: 'bob', at: 60, replyTo: 1 }] }] }, a = floorClock(was)!, t = 2 * DWELL;
+  assert.equal(presentAt(a, t), 0);
+  const b = floorClock(grown(was, a, { tables: [{ root: 1, turns: [...was.tables[0].turns, { id: 3, by: 'ann', at: t, replyTo: 2 }] }] })!)!;
+  assert.deepEqual(b.people.map((p) => [p.name, isHere(p, t), p.home]), [['ann', true, 0], ['bob', false, 0]]);
+});
+
+test('some comments of the floor, picked by id: in the order they were written, once each, whatever order they were picked in', () => {
+  const c = floorClock(hnFloor({ people: 50, tables: 9, seed: 5 }))!, pick = [7, 3, 20, 3].map((i) => c.comments[i].id), st = strandOf(c, [...pick, 999999999])!;
+  assert.deepEqual([...st.said as Int32Array], [3, 7, 20]);
+  assert.deepEqual([...st.times as Float64Array], [3, 7, 20].map((i) => c.comments[i].at));
+  assert.equal(saidAfter(c, 3, st), 7);
+  assert.equal(strandOf(c, [999999999]), null);
 });

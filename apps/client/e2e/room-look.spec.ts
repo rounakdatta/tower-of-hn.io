@@ -445,13 +445,13 @@ test('the keyboard finds everything on the screen that can be pressed, and nothi
   await call(page, 'enter', 0); await page.waitForFunction(() => (window as unknown as W).__tohn.mode() === 'floor'); await step(page, 180);
   // (the line's card is up as you arrive, where the button for a seat goes)
   await until(page, 'a seat on offer', () => document.getElementById('sitdown')!.classList.contains('show') && document.getElementById('timeline')!.dataset.state === 'rest');
-  expect(await stops(), 'on foot').toEqual([...corner, 'ftitle', 'back', 'sitdown', 'tl-knob']); await expect(map, 'the floor\'s map').toHaveCount(1);
+  expect(await stops(), 'on foot').toEqual([...corner, 'ftitle', 'look', 'back', 'sitdown', 'pause', 'skip', 'tl-knob']); await expect(map, 'the floor\'s map').toHaveCount(1);
   // (on a phone somebody's card has the bottom half of the screen, and the tables' signs make way for it)
   await meet(); expect(await stops(), 'somebody\'s card').toEqual(expect.arrayContaining(['x', 'back']));
   await card.getByRole('button', { name: 'Close' }).click(); await expect(card).toBeHidden();
   await call(page, 'sit'); await step(page, 90);
   const seated = await stops();
-  expect(seated, 'at a table').toEqual(['ftitle', 'back', 'pause', 'next', 'leave', 'tl-knob']); await expect(map, 'no map there').toHaveCount(0);
+  expect(seated, 'at a table').toEqual(['ftitle', 'look', 'back', 'pause', 'skip', 'next', 'leave', 'tl-knob']); await expect(map, 'no map there').toHaveCount(0);
   await meet(); await card.getByRole('button', { name: 'Close' }).click();
   expect(await stops(), 'somebody\'s card, closed').toEqual(seated);
 });
@@ -482,7 +482,7 @@ test('the pause button says what it will do, whatever paused the table; and Spac
   await page.keyboard.press('Space'); await is('Play', 'Space after a reply'); expect(await table(), 'and still that table').toBe(here);
   await page.keyboard.press('Space'); await is('Pause', 'and again');
   // the Tab key reaches it to press it
-  await page.keyboard.press('Shift+Tab'); await expect(button).toBeFocused(); await page.keyboard.press('Tab'); await expect(page.getByRole('button', { name: 'Next table' })).toBeFocused();
+  for (let n = 0; n < 2; n++) await page.keyboard.press('Shift+Tab'); await expect(button).toBeFocused(); for (let n = 0; n < 2; n++) await page.keyboard.press('Tab'); await expect(page.getByRole('button', { name: 'Next table' })).toBeFocused();
   await page.keyboard.press('Space'); await step(page, 60); expect(await table(), 'Space on it: the next table').not.toBe(here);
   await is('Pause', 'talking');
 });

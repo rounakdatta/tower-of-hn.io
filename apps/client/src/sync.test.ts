@@ -67,3 +67,14 @@ test('what changed while a floor was on its way to you comes with the next thing
   now(3, 2); await till('something happens on another', () => floors.length > 0); assert.deepEqual(floors, [2]);
   now(4, 2); await till('and again', () => heads.includes(4)); assert.deepEqual(floors, [2], 'once');
 });
+
+test('behind another tab it asks every ten seconds, by the clock: a browser gives a silent one its seconds once a minute, and then that\'s when it asks', { timeout: 20_000 }, async (t) => {
+  let ms = 0; t.mock.method(performance, 'now', () => ms); const page = document as unknown as { hidden: boolean };
+  const sync = new LiveSync('/live/'); now(1, 1); await sync.start(); page.hidden = true;
+  const asks = async (ticks: number, every: number) => { const was = asked.length; for (let k = 0; k < ticks; k++) { ms += every; mock.timers.tick(1000); await new Promise((r) => setTimeout(r)); } return asked.slice(was).filter((u) => u.endsWith('head.json')).length; };
+  // (the tests before this one have left a page each, asking as this one does)
+  const pages = await asks(1, 60_000);
+  assert.ok(pages >= 1, 'a minute gone, and it asks');
+  assert.equal(await asks(30, 1000), 3 * pages); assert.equal(await asks(5, 60_000), 5 * pages);
+  page.hidden = false;
+});

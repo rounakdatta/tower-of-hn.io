@@ -60,7 +60,7 @@ export class UI {
     const c = $('card'), w = c.offsetWidth, h = c.offsetHeight;
     const up = (id: string, by: number) => { const e = $(id); return e.classList.contains('show') ? { x: e.offsetLeft - by, y: e.offsetTop - by, w: e.offsetWidth + by * 2, h: e.offsetHeight + by * 2 } : null; };
     this.title = { x: (innerWidth - w) / 2 - 14, y: innerHeight * 0.4 - h / 2 - 14, w: w + 28, h: h + 28 };
-    this.note = up('toast', 4); this.panel = up('code', 10);
+    this.note = up('toast', 4); this.panel = up('code', 10); this.person = up('profile', 8);
     // (a hint only where it's up under the title, on a phone or in a small window: elsewhere it's along the bottom)
     const words = document.createRange(); words.selectNodeContents($('hint'));
     const b = words.getBoundingClientRect();
@@ -71,6 +71,7 @@ export class UI {
   private note: Box | null = null;
   private hinted: Box | null = null;
   private panel: Box | null = null;
+  private person: Box | null = null;
   /** the window has changed size: what's measured is measured again */
   resized() { this.under = 0; this.sized = ''; this.standing(); this.subs.resized(); }
   private toastTimer = 0;
@@ -186,9 +187,9 @@ export class UI {
    * one-line summary of what they talk about with a few interests (written by AI from their public comments, and
    * labelled so), their own bio, and what they've said on this floor. `refresh`: the summary arrived for an open card.
    */
-  profile(p: { name: string; said: number; tables: number; go?: () => void; hear?: () => void; reply?: () => void; data: null | { karma?: number; created?: number; about?: string; brief?: string; interests?: string[]; role?: string } } | null, refresh = false) {
+  profile(p: { name: string; said: number; tables: number; go?: () => void; hear?: () => void; reply?: () => void; /** the other floors they're talking on */ also?: { floor: number; title: string; said: number; go: () => void }[]; data: null | { karma?: number; created?: number; about?: string; brief?: string; interests?: string[]; role?: string } } | null, refresh = false) {
     const el = $('profile');
-    if (!p) { el.classList.remove('show'); el.dataset.name = ''; document.body.classList.remove('card-open'); return; }
+    if (!p) { el.classList.remove('show'); el.dataset.name = ''; document.body.classList.remove('card-open'); this.person = null; return; }
     if (refresh && el.dataset.name !== p.name) return;          // they closed it, or opened someone else's
     document.body.classList.add('card-open');
     el.dataset.name = p.name;
@@ -204,14 +205,17 @@ export class UI {
     el.innerHTML = `<button class="x" type="button" aria-label="Close">×</button>
       <div class="who">${shot ? '<span class="ava" aria-hidden="true"></span>' : avatar(p.name)}<div><h2>${esc(p.name)}</h2>${d?.role ? `<div class="role">${esc(d.role)}</div>` : ''}<div class="meta">${esc(meta)}</div></div></div>
       ${brief}${about}
+      ${p.also?.length ? `<div class="also"><p>Also talking on</p>${p.also.map((f, n) => `<button type="button" data-n="${n}"><b>${f.floor}</b><span>${esc(f.title)}</span><i>${count(f.said, 'comment')}</i></button>`).join('')}</div>` : ''}
       <div class="foot">${p.hear ? `<button class="hear" type="button">${p.said === 1 ? 'Hear their comment' : `Hear all ${p.said} comments`} →</button>` : p.go ? `<button class="hear" type="button">Hear them at their table →</button>` : `<span class="here">${esc(here)}</span>`}<span class="acts">${p.reply ? `<button class="answer" type="button">Reply</button>` : ''}<a href="https://news.ycombinator.com/user?id=${encodeURIComponent(p.name)}" target="_blank" rel="noopener">On Hacker News ↗</a></span></div>`;
     const answer = el.querySelector('.answer') as HTMLElement | null;
     if (answer && p.reply) { const r = p.reply; answer.onclick = (e) => { e.stopPropagation(); this.profile(null); r(); }; }
     const hear = el.querySelector('.hear') as HTMLElement | null;
     if (hear && (p.hear || p.go)) { const go = (p.hear ?? p.go)!; hear.onclick = (e) => { e.stopPropagation(); this.profile(null); go(); }; }
+    for (const b of el.querySelectorAll<HTMLElement>('.also button')) b.onclick = (e) => { e.stopPropagation(); this.profile(null); p.also![Number(b.dataset.n)].go(); };
     (el.querySelector('.x') as HTMLElement).onclick = () => this.profile(null);
     if (shot?.done) el.querySelector('.ava')!.append(shot.done);
     el.classList.add('show');
+    this.standing();
   }
 
   private shot: { name: string; done: HTMLCanvasElement | null } | null = null;
@@ -229,12 +233,13 @@ export class UI {
   }
 
   private header: { rank: number; title: string; id: number; url?: string } | null = null;
-  /** Hearing one person: the bar says whom, and how far through, and its button is the way back to everyone (null) */
-  hearing(p: { name: string; at: number; of: number } | null) {
+  /** Hearing only some of the floor: the bar says what (`one`: whom), and how far through, and its button is the way back to
+   *  everyone, or (`back`) to where you were before. Null: everyone. */
+  hearing(p: { name: string; one: boolean; at: number; of: number; back: boolean } | null) {
     const back = $('back');
-    back.textContent = p ? 'Everyone' : 'Back';
-    if (p) back.setAttribute('aria-label', 'Hear everyone again'); else back.removeAttribute('aria-label');
-    if (p) $('ftitle').firstElementChild!.innerHTML = `<span class="only">Only</span> ${esc(p.name)} <span class="nth">${p.at} of ${p.of}</span>`;
+    back.textContent = !p ? 'Back' : p.back ? 'Resume' : 'Everyone';
+    if (p) back.setAttribute('aria-label', p.back ? 'Resume where you were' : 'Hear everyone again'); else back.removeAttribute('aria-label');
+    if (p) $('ftitle').firstElementChild!.innerHTML = `<span class="what">${p.one ? `<span class="only">Only</span> ${esc(p.name)}` : `<span class="only">${esc(p.name)}</span>`}</span> <span class="nth">${p.at} of ${p.of}</span>`;
     else if (this.header) this.floorHeader(this.header);
   }
   floorHeader(f: { rank: number; title: string; id: number; url?: string } | null) {
@@ -323,6 +328,7 @@ export class UI {
     if (performance.now() < this.titled) this.rects.push(this.title);
     if (this.note) this.rects.push(this.note);
     if (this.hinted) this.rects.push(this.hinted);
+    if (this.person) this.rects.push(this.person);
     const under = this.hinted ? Math.max(this.under, this.hinted.y + this.hinted.h + 5) : this.under;
     let used = 0;
     // (a building's whole floor can be in view: a few more than fit are tried, the nearest first, and the rest wait)
@@ -414,7 +420,9 @@ export class UI {
 
   /** what's being said, and by whom (subtitles.ts) */
   subs = new Subtitles($('subs'));
-  subtitle(s: Caption | null) { this.subs.show(s && { ...s, met: this.met.has(s.name) }); }
+  subtitle(s: Caption | null) { this.subs.show(s && { ...s, met: this.met.has(s.name), again: this.again?.(s.name) }); }
+  /** (main.ts) where you've heard this person before, the first time they speak on this floor ('': nowhere) */
+  again: ((name: string) => string) | null = null;
 
   /** (`at` is asked every frame: whoever brought it up may get up to say it, and it lay across their eyes) */
   placard(p: { url: string; domain: string; at: () => THREE.Vector3 } | null) {
@@ -451,6 +459,7 @@ export class UI {
   update() {
     this.over.length = 0;
     if (this.panel) this.over.push(this.panel);
+    if (this.person) this.over.push(this.person);
     if (!this.camera || !this.pinned.length) return;
     // (straight to a table, no sign has needed to know where the title bar ends)
     const b = $('floorbar'); this.under ||= Math.max(64, b.offsetTop + b.offsetHeight + 8);

@@ -52,8 +52,11 @@ body:is(.reply-open, .card-open) .tl * { pointer-events:none }
 .tl:is([data-state="open"], [data-state="drag"]) .tl-band { opacity:.7 }
 /* the one person being heard: a mark across the line at everything they said, at rest too */
 .tl-marks { position:absolute; left:0; right:0; top:calc(var(--hair) / 2 - 3px); height:6px; pointer-events:none }
-.tl-mark { position:absolute; left:0; top:0; width:100%; height:100%; display:block; overflow:visible }
+.tl-mark, .tl-row { position:absolute; left:0; top:0; width:100%; height:100%; display:block; overflow:visible }
 .tl-mark path { fill:var(--hn) }
+/* where it got heated: red, as a row is everywhere else (a floor's tick by the lift, a table's sign). Quiet at rest */
+.tl-row path { fill:#ff5a4e } .tl-row { opacity:.5; transition:opacity .2s }
+.tl:is([data-state="open"], [data-state="drag"]) .tl-row { opacity:1 }
 /* the rule the floor's line keeps where Hacker News says nothing (when people leave), under the card's words, once */
 .tl-note { margin-top:5px; font-size:11.5px; line-height:1.35; color:var(--mute); white-space:normal }
 .tl-note:empty { display:none }
@@ -84,6 +87,9 @@ body:is(.reply-open, .card-open) .tl * { pointer-events:none }
 .tl-says { display:flex; gap:.55em; margin-top:3px; font-size:13.5px; line-height:1.4; white-space:nowrap }
 .tl-by { flex:none; max-width:55%; overflow:hidden; text-overflow:ellipsis; font-weight:700 }
 .tl-words { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; color:#d9cfc4; opacity:0; transition:opacity .25s } .tl-words.in { opacity:1 }
+/* a phone on its side has no height to spare: the moment and who's speaking then are one line (two of them, over the pills, had
+   the caption up across the speaker's face) */
+@media (max-height: 500px) { .tl-card { display:flex; flex-wrap:wrap; align-items:baseline; column-gap:14px; padding:6px 12px 7px } .tl-says { flex:1; min-width:0; margin:0 } .tl-note { flex-basis:100% } }
 
 /* what takes the finger or the pointer: a band round the line (taller once it is up, so moving up to look at a tall bar doesn't let go of it);
    on a phone it reaches down over the whole letterbox, so a short pull up from the bar finds it. The pills (#controls) sit above it,

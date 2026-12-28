@@ -102,7 +102,7 @@ test('the corner\'s icons go when the corner does: a name made transparent must 
   // on a phone's floors, where the title bar has its place
   assert.match(INDEX, /body\.door :is\(#brand, #lean\) \{ opacity:0; visibility:hidden/);
   assert.match(INDEX, /body\[data-mode="table"\] #brand \{ opacity:0; visibility:hidden \}/);
-  assert.match(INDEX, /@media \(max-width: 700px\), \(hover: none\) \{[^@]*body:not\(\[data-mode="tower"\]\) :is\(#brand, #scrim\) \{ opacity:0; visibility:hidden \}/);
+  assert.match(INDEX, /@media \(max-width: 699px\), \(hover: none\) \{[^@]*body:not\(\[data-mode="tower"\]\) :is\(#brand, #scrim\) \{ opacity:0; visibility:hidden \}/);
   assert.ok(!/\.gifts?\b[^{}]*\{[^}]*visibility:visible/.test(css), 'and the icons don\'t show themselves again');
   // a finger finds them: each target at least 24 px (WCAG 2.2, 2.5.8), a little air between the two
   const icon = Number(/\.gift svg\{width:(\d+)px/.exec(css)![1]), pad = Number(/\.gifts \.gift\{[^}]*padding:(\d+)px/.exec(css)![1]);
@@ -245,7 +245,7 @@ test('a hand-made config still cannot break out of its attribute or its line of 
 test('the credit takes the hint\'s baseline, and only the widths where the hint has moved away from it', () => {
   const css = withSupport(INDEX, on).match(/<style>\n#splash[\s\S]*?<\/style>/)![0];
   // at or below this width the page moves the hint to the credit's own left; above it, the hint is centred
-  const [, w, left] = /@media \(max-width: (\d+)px\) \{ body\[data-mode="table"\] #hint \{ left:([^;]+);/.exec(INDEX)!;
+  const [, w, left] = /@media \(max-width: (\d+)px\) \{ body:is\(\[data-mode="table"\][^{]*#hint \{ left:([^;]+);/.exec(INDEX)!;
   // (`not all and (max-width)`, not `width >`: range syntax is lost on Chrome 94–103, which still runs the tower)
   assert.ok(css.includes(`@media not all and (max-width: ${w}px) { body[data-mode="table"]:not(.reply-open) #credit { visibility:visible`), w);
   const [, bottom] = /body\[data-mode="table"\] #hint \{ bottom:([^}]+?) \}/.exec(INDEX)!;

@@ -7,7 +7,7 @@ import { speech, wordAt, type Said, type Speech } from './say.ts';
 import { besideHead, captionLines, leftOf, lineOfWord, type Box, type Face, type Line, type Spot } from './caption.ts';
 
 export interface Caption {
-  name: string; to?: string; /** whose words they're reading out */ quoting?: string; text: string; color: string; emotion: string; stance?: string; intensity?: number; you?: boolean; met?: boolean;
+  name: string; to?: string; /** whose words they're reading out */ quoting?: string; text: string; color: string; emotion: string; stance?: string; intensity?: number; you?: boolean; met?: boolean; /** where you've heard them before ("heard on floor 4") */ again?: string;
   /** the clip being heard (its words light up as they're said: said()); without one, the first line, all of it lit */
   clip?: Said;
   onWho?: () => void;
@@ -53,7 +53,7 @@ export class Subtitles {
     // how it's being said, in the mood's colour (nothing for a plain line)
     const word = deliveryWord(s.emotion, s.stance, s.intensity), m = moodOf(s.emotion, s.stance, s.intensity);
     const how = word ? `<span class="how" style="color:${MOOD[m].color};border-color:${MOOD[m].color}55">${esc(word)}</span>` : '';
-    el.innerHTML = `<span class="who${s.met ? ' met' : ''}${s.you ? ' you' : ''}" style="color:${s.color}">${esc(s.name)}${s.to && s.to !== s.name ? `<span class="to"> → ${esc(s.to)}</span>` : s.quoting ? `<span class="to"> quoting ${esc(s.quoting)}</span>` : ''}</span>${how}<span class="said">${
+    el.innerHTML = `<span class="who${s.met ? ' met' : ''}${s.you ? ' you' : ''}" style="color:${s.color}">${esc(s.name)}${s.to && s.to !== s.name ? `<span class="to"> → ${esc(s.to)}</span>` : s.quoting ? `<span class="to"> quoting ${esc(s.quoting)}</span>` : ''}</span>${s.again ? `<span class="again">${esc(s.again)}</span>` : ''}${how}<span class="said">${
       this.lines.map((l) => `<span class="ln">${words.slice(l.from, l.to).map((w) => `<i${/[-/]/.test(w) && w.length < 22 ? ' class="one"' : ''}>${esc(w)}</i>`).join(' ')}</span>`).join(' ')}</span>`;
     this.rows = [...el.querySelectorAll<HTMLElement>('.ln')]; this.words = [...el.querySelectorAll<HTMLElement>('.ln i')];
     // the name is a way in: their card, ready to answer this very line

@@ -66,6 +66,8 @@ export class Room {
 
   /** They're speaking (somewhere) until `until`: nobody calls them away mid-sentence. */
   speaking(i: number, until: number) { this.busyUntil.set(i, Math.max(this.busyUntil.get(i) ?? 0, until)); }
+  /** ...or they were: cut off, they can be called to another table from now on. */
+  cutOff(i: number, now: number) { if ((this.busyUntil.get(i) ?? 0) > now) this.busyUntil.set(i, now); }
 
   /**
    * Make sure `name` is at `spot` to speak. 'here': go ahead. 'coming': they're on their way (from another table,
