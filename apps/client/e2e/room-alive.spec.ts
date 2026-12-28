@@ -1425,9 +1425,10 @@ test('a link someone brings up floats over their hair, not across a face, howeve
   });
   await fixed(page);
   await enter(page, 'onepassword', '&narrate&t=1h');
-  // (the first words are slow to come: the lens has settled on the table by then, and whoever says them has to walk up to it)
+  // (the first words are half a second late: whoever says them is called over meanwhile, and is still on their way as they begin.
+  // Two seconds late, as they were here, they're at the table by then)
   late = new Promise((r) => { come = r; });
-  await call(page, 'sit'); await step(page, 60); come();
+  await call(page, 'sit'); await step(page, 16); come();
   const got = await page.evaluate(async () => {
     const t = (window as unknown as { __tohn: T }).__tohn, $ = (id: string) => document.getElementById(id)!, link = $('placard'), bar = $('floorbar'), subs = $('subs');
     const rows: { near: number; size: number; close: boolean; under: boolean; coming: boolean; up: boolean }[] = [], over: number[] = []; let hidden = 0, longest = 0;

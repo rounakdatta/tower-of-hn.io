@@ -326,6 +326,9 @@ export class Director {
       if (!r || r.side.clips.length <= this.clipsDone) {
         this.prefetch();
         if (this.cursor < at) {             // we've run dry: show who we're waiting for
+          // (the first you sat down to hear, and their own place is at another table: they come over, as whoever is next does
+          // while somebody speaks. It was twelve seconds of silence, and nobody to look at)
+          if (!this.clipsDone && this.room && !this.spot.bar && this.sync.play('cue')) this.bring(turn.by, at, at + 1);
           const i = this.ix(turn.by);
           this.ui.waiting(i >= 0 ? this.crowd.headPos(i) : null);
           if (!this.waitSince) this.waitSince = now;
@@ -395,11 +398,7 @@ export class Director {
         for (const u of turns.slice(this.turnIdx + 1, this.turnIdx + 3)) {
           until += (u.v?.[1] ?? 10) + 1;
           if (u.by === turn.by || this.skipIds.has(u.id)) continue;
-          const coming = this.room.callOver(u.by, this.spot, at);
-          // theirs is the next word here: once here or on their way, no other table calls them away meanwhile (they'd
-          // walk off, and back); someone still busy elsewhere is left free to come when they're done
-          const i = this.room.who(u.by);
-          if (i >= 0 && (coming === 'here' || coming === 'coming')) this.room.speaking(i, until);
+          this.bring(u.by, at, until);
         }
       }
       if (r.side.partial) { this.clipsDone = r.side.clips.length; this.partialId = turn.id; continue; }   // the rest is on its way
@@ -417,6 +416,13 @@ export class Director {
       this.playing = false;
       this.onEnd();
     }
+  }
+
+  /** Theirs is the next word here: they come over. Once here or on their way, no other table calls them away till then (they'd
+   *  walk off, and back); someone still busy elsewhere is left free to come when they're done. */
+  private bring(name: string, at: number, until: number) {
+    const coming = this.room!.callOver(name, this.spot!, at), i = this.room!.who(name);
+    if (i >= 0 && (coming === 'here' || coming === 'coming')) this.room!.speaking(i, until);
   }
 
   /** Every few seconds another table's real conversation drifts across the room. */

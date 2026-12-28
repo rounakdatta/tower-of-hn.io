@@ -60,6 +60,8 @@ export class FloorVoice {
   private asked = new Map<number, number>();
   private stage = '';
   private waitFrom = 0;
+  /** since when it's been this comment, whatever of it (its voice; and then that, on its way here) */
+  private dryFrom = 0;
   /** speakers at a front, and when they last finished (they go home LINGER after) */
   private fronts = new Map<number, number>();
   /** whoever is being let go, since when: back in the audience once they're at their ease */
@@ -298,7 +300,7 @@ export class FloorVoice {
   /** Whose words are being waited for, long enough to wonder (null: nobody's): somebody you asked to hear, or who has just
    *  come in with a new comment, that has no voice yet; or whoever is in the middle of one the rest of which is on its way. */
   get awaited(): string | null {
-    if (!this.playing || this.paused || !(this.done || (this.announced === this.k && /^(voice|load)/.test(this.stage))) || this.audio.now() - Math.max(this.waitFrom, this.cursor) < 0.7) return null;
+    if (!this.playing || this.paused || !(this.done || (this.announced === this.k && /^(voice|load)/.test(this.stage))) || this.audio.now() - Math.max(this.dryFrom, this.cursor) < 0.7) return null;
     return this.c!.comments[this.k]?.by ?? null;
   }
 
@@ -497,7 +499,8 @@ export class FloorVoice {
   private kept = new Map<number, Sidecar>();
 
   private waited(stage: string, now: number) {
-    if (this.stage !== stage) { this.stage = stage; this.waitFrom = now; }
+    // (its voice has landed: the dots over them went out, and came back for a blink before they spoke)
+    if (this.stage !== stage) { if (!this.stage.startsWith('voice')) this.dryFrom = now; this.stage = stage; this.waitFrom = now; }
     return now - this.waitFrom;
   }
 
